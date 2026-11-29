@@ -1,0 +1,44 @@
+# 0077. A design summary sent for information is confirmed as delivered to the client before `conventions`
+
+- Status: accepted
+- Date: 2026-11-29
+
+## Context
+
+Found in the end-to-end rehearsal of a look change (delivery-3). `design` changed the design summary for requirements version 3 (a new decision on the styling method, and a new test tool), with nothing under "Must agree" waiting and no card. `deliver` recorded the step as done and went straight on to `conventions` and `implement`. The person running `deliver` was never asked to send the summary, so the client learned nothing about how their screens would be styled, although the summary answered the recommendation they had asked for on a decision card.
+
+`skills/design/SKILL.md` step 7 says that such a summary is sent for information only, but `skills/deliver/SKILL.md` stopped after `design` only when something waits for the client. Delivering documents to the client is the maintainer's part: keyturn has no channel of its own to the client until the client portal (phase 8).
+
+What constrains the answer:
+
+- The client gives no answer to a summary sent for information, so the task must not wait for one ([ADR 0031](0031-documents-fixed-once-implement-starts.md): the client may still object, which goes through "Changing the design" before `implement`).
+- What a later session or `resume` needs must be in the repository ([ADR 0011](0011-task-state-file.md)).
+- `task_state.py check` accepts `Stopped because: waiting for the maintainer` only with `Can continue: when the maintainer decides: <what>`; a new reason or form would change the script and `resume`.
+
+## Options considered
+
+1. **Only tell the person, and go on.** Nothing is recorded, and a session that ends loses it, as in the rehearsal.
+2. **Always stop**, and go on through `resume` once the maintainer says it was sent. Recorded, but a person who sends it at once still needs a resume each time.
+3. **Ask, and stop only when there is no answer.** `deliver` asks the person to send it; when they say in the same session that it reached the client, it is recorded and the task goes on; otherwise the task stops, waiting for the maintainer, and `resume` records it later.
+
+## Decision
+
+Option 3.
+
+- After `design`, when its report says the design summary changed and its status is `not yet sent (for information)` ([ADR 0076](0076-design-summary-status-says-what-the-client-saw.md)), `deliver` does not go on to `conventions`. It tells the person to send the summary (in English-only mode, its translation) to the client, with what changed in it, from `design`'s report.
+- **In the same session**: when the person says it reached the client, `deliver` has `design` set the status to `sent for information on <date>` (its step 9), writes `summary sent for information <time>` in the `design` row's "Notes", and records the step as done.
+- **Otherwise** the task stops in `design`, with the row `in progress`: `Stopped because: waiting for the maintainer`, `Can continue: when the maintainer decides: the design summary of requirements version <v> reached the client (sent for information)`. Nothing is added to "Open questions": the client is asked nothing.
+- **On a resume**: the maintainer's word that it reached the client is recorded on the resume's History line, ` (design summary of requirements version <v> sent to the client, by the maintainer's decision)`. `deliver` reruns `design`, which leaves an unchanged summary as it is, then has it set the status as above, with the History line's time.
+- A rerun of `design` that leaves the summary unchanged, with its status already `sent for information on <date>` or `agreed`, needs no new confirmation.
+
+## Reasons
+
+- The person who delivers documents to the client is asked at the point where it matters, and the record survives the session either way.
+- A person who sends it at once loses no time; a session that ends before they do leaves a stop that `resume` explains.
+- The stop uses the reason and the form of `Can continue` that `task_state.py check` and `resume` already accept, so no script changes.
+
+## Consequences
+
+- `skills/deliver/SKILL.md` ("design", "After it"), `skills/design/SKILL.md` (step 7, its report, and step 9), and `skills/resume/SKILL.md` (the maintainer's decisions, and the History line) say it.
+- `docs/design/resuming-work.md` says it.
+- When the client portal exists (phase 8), it may record the delivery itself; this decision then needs revisiting.

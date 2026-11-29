@@ -11,7 +11,13 @@ Template: design summary (client-facing). Filled in by the architect.
 
 # Design summary: <name of what is being built>
 
-Status: <draft | waiting for agreement | agreed>
+<!--
+Status (keyturn's ADR 0076): waiting for agreement while anything under "Must agree" waits; not yet sent (for information) when nothing needs agreement and no card waits;
+sent for information on <YYYY-MM-DD> once whoever sends it says it reached the client; agreed only once the client's answer is recorded and every decision is agreed.
+Writing or rewriting the summary never keeps agreed or sent for information. A rerun that changes nothing leaves the status as it is.
+-->
+
+Status: <draft | waiting for agreement | not yet sent (for information) | sent for information on <YYYY-MM-DD> | agreed>
 
 Based on requirements version <n>.
 

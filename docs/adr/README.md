@@ -91,3 +91,5 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0073](0073-design-weighs-maintainability-after-delivery.md) | The design weighs how easily the client's people can maintain each choice after delivery, with a weight set from the request | accepted |
 | [0074](0074-decisions-the-client-asked-to-be-consulted-on-need-agreement.md) | A decision the client asked to be consulted on needs their agreement, whatever its kind | accepted |
 | [0075](0075-design-summary-shows-the-maintainability-comparison.md) | The design summary shows the client how the options compare for whoever maintains the deliverable | accepted |
+| [0076](0076-design-summary-status-says-what-the-client-saw.md) | The design summary's status says what the client saw, and a rewrite never keeps `agreed` | accepted |
+| [0077](0077-summary-sent-for-information-confirmed-before-conventions.md) | A design summary sent for information is confirmed as delivered to the client before `conventions` | accepted |
