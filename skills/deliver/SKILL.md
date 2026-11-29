@@ -201,7 +201,7 @@ The client's words say what is wrong; which case it is, the client decides, on a
 
 After each step, check what it left, then record it.
 
-1. **What it committed.** `git status --porcelain` must print nothing: a role commits everything it writes. If it prints anything, follow "Interrupted outputs". List the step's commits: `git rev-list --reverse <the head before the step>..HEAD`. A step with no commit is right only for a rerun of `security-review` or `review` that found the same (it gives the commit of its earlier report), and for a step that waits (`design`); any other step with no commit: stop and ask the maintainer.
+1. **What it committed.** `git status --porcelain` must print nothing: a role commits everything it writes. If it prints anything, follow "Interrupted outputs". List the step's commits: `git rev-list --reverse <the head before the step>..HEAD`. A step with no commit is right only for a rerun of `security-review` or `review` that found the same (it gives the commit of its earlier report), for a step that waits (`design`), and for a `design` step done by the maintainer's decision to go on without sending the summary (keep the commit already in "Commit"); any other step with no commit: stop and ask the maintainer.
 2. **Approved input.** If an output of the step says that it is not based on approved requirements, or the test report says `Specification: none`, stop and ask the maintainer: such an output is never taken in.
 3. **The row.** Set it to `done` (or as the step says above), with links to its outputs, the step's last commit (or the earlier report's commit it gave) in "Commit", and a few words in "Notes" (for example "gate passed", "3 of 9 criteria fail", "1 high, 2 low").
 4. **The commits**: add the lines "The commits" says.

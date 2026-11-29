@@ -31,7 +31,7 @@ Option 3.
 | `waiting for agreement` | anything under "Must agree", or a decision card, waits for the client | `design`, step 7 and "Changing the design" |
 | `not yet sent (for information)` | written or rewritten, with nothing waiting for agreement and no card, before anyone has said that it reached the client | `design`, step 7 and "Changing the design" |
 | `sent for information on <YYYY-MM-DD>` | the person who sends it said it reached the client (ADR 0077), or the last card is answered, nothing is under "Must agree", and the answers left the summary as it was sent with the cards: the client had it, so the date is the answer's | `design`, step 9 |
-| `agreed` | the client's answer is recorded, no card waits, and every decision under "Must agree" is agreed, for the version of the summary the client saw | `design`, step 9 only |
+| `agreed` | the client's answer is recorded, no card waits, every decision under "Must agree" is agreed, and the answers changed nothing in the summary but the recorded answers: the version the client saw. When an answer changed the summary otherwise (for example, "Summary" after an answer on who maintains the deliverable), the status is `not yet sent (for information)`, and decisions that did not change keep "Agreement: agreed" | `design`, step 9 only |
 
 When the last card is answered, nothing is under "Must agree", and the answers changed the summary, the status is `not yet sent (for information)`: the client has not seen the new content, and ADR 0077 asks for it to be sent.
 
