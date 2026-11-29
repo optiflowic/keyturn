@@ -409,6 +409,48 @@ class ConsistencyTest(unittest.TestCase):
         text = WORKED_EXAMPLE.read_text(encoding="utf-8").replace("| deliver | done |", "| deliver | in progress |")
         self.assertIn('step "deliver": should be done or skipped when Status is done', check(text))
 
+    def test_a_document_role_after_the_conventions_commit_is_refused(self):
+        # delivery-3: the commit that sends the documents for acceptance was listed as spec's, the skill that made it.
+        listed = ("- `b7e44103f31bad9654d8e75f3a7bc30708f7732d`: conventions, round 1\n"
+                  "- `3d5e7a1464974925b6d36c0104ff54f817f8f2bd`: implement, round 1\n"
+                  "- `2f6a9d1c4e8b07a3d5f2c9e6b1a4d7c0e3f8b562`: {role}, round 1")
+        text = ACCEPTING.replace("- `3d5e7a1`: implement, round 1", listed.format(role="spec"))
+        self.assertEqual([p for p in check(text) if "after the conventions commit" in p], [
+            "line 35: commit `2f6a9d1c4e8b07a3d5f2c9e6b1a4d7c0e3f8b562` comes after the conventions commit `b7e4410`, so it "
+            "should not be named as spec's, which the checks in CI never trust after conventions (in the merge step, list it as merge's)"])
+        for role in ("design", "conventions"):
+            self.assertTrue(any(f"named as {role}'s" in p for p in check(ACCEPTING.replace("- `3d5e7a1`: implement, round 1",
+                                                                                           listed.format(role=role)))))
+        self.assertEqual(check(ACCEPTING.replace("- `3d5e7a1`: implement, round 1", listed.format(role="merge"))), [])
+
+    def test_document_roles_up_to_the_conventions_commit_pass(self):
+        listed = ("- `1f3d2b8e5b75ce3bc4c423479b8aa9aafecfaf19`: spec, round 1\n"
+                  "- `a51f0c27e759f74e2ce038fe33bff98d285bd039`: design, round 1\n"
+                  "- `b7e44103f31bad9654d8e75f3a7bc30708f7732d`: conventions, round 1\n"
+                  "- `3d5e7a1464974925b6d36c0104ff54f817f8f2bd`: implement, round 1")
+        self.assertEqual(check(STOPPED.replace("- `3d5e7a1`: implement, round 1", listed)), [])
+
+    def test_a_redo_before_implement_is_not_refused(self):
+        # The redo sets the conventions row back, so the design commits after its earlier commit are not refused.
+        listed = ("- `b7e44103f31bad9654d8e75f3a7bc30708f7732d`: conventions, round 1\n"
+                  "- `5d0b9e2fb4b1acd5d12d215a84bb0e366c210e15`: design, round 1")
+        redo = (STOPPED.replace("- `3d5e7a1`: implement, round 1", listed)
+                .replace("- Current step: implement", "- Current step: conventions")
+                .replace("| conventions | done | `conventions.md` | `b7e4410` | |",
+                         "| conventions | not started | `conventions.md` | `b7e4410` | redone before implement |")
+                .replace("| implement | in progress | | | second round |", "| implement | not started | | | |"))
+        self.assertEqual(check(redo), [])
+        # Once conventions is done again, the line of its new commit is the one compared.
+        done_again = (redo.replace("- Current step: conventions", "- Current step: implement")
+                      .replace("| conventions | not started | `conventions.md` | `b7e4410` | redone before implement |",
+                               "| conventions | done | `conventions.md` | `c2e6a94` | redone before implement |")
+                      .replace(listed, listed + "\n- `c2e6a9490d77165021aa86ad78556983eb42de92`: conventions, round 1"))
+        self.assertEqual(check(done_again), [])
+        later = done_again.replace("- `c2e6a9490d77165021aa86ad78556983eb42de92`: conventions, round 1",
+                                   "- `c2e6a9490d77165021aa86ad78556983eb42de92`: conventions, round 1\n"
+                                   "- `0e6a3b9c33d58aeca742d5316b9189c3fc351413`: design, round 1")
+        self.assertTrue(any("named as design's" in p for p in check(later)), check(later))
+
     def test_rework_above_limit(self):
         self.assertIn('field "Rework": "4 of 3" should not count more than the limit', check(STOPPED.replace("Rework: 1 of 3", "Rework: 4 of 3")))
 
