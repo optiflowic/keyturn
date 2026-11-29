@@ -41,7 +41,7 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -319,6 +319,7 @@ class StateFile:
     open_questions: list[str]
     history_kinds: list[str]
     title_task: str | None = None
+    commits: list[tuple[int, str, str]] = dataclass_field(default_factory=list)  # (line, hash without backticks, role) of each line in its form
 
 
 def check_head(head: list[tuple[int, str]], template: Template, state: StateFile) -> list[str]:
@@ -424,7 +425,7 @@ def blocks_problems(number: int, blocks: str, steps: list[str]) -> list[str]:
     return problems
 
 
-def check_commits(lines: list[tuple[int, str]], template: Template) -> list[str]:
+def check_commits(lines: list[tuple[int, str]], template: Template, state: StateFile) -> list[str]:
     """Each line names a commit, the step that made it, and the round: "- `<commit>`: <step>, round <n>" (ADR 0029)."""
     content = [(number, line.strip()) for number, line in lines if line.strip()]
     if [line for _, line in content] == ["None."]:
@@ -448,6 +449,7 @@ def check_commits(lines: list[tuple[int, str]], template: Template) -> list[str]
             problems.append(f'line {number}: "{step}" is not a step of the template, or answer')
         if int(round_number) < 1:
             problems.append(f"line {number}: the round should be 1 or more")
+        state.commits.append((number, commit.strip("`"), step))
     return problems
 
 
@@ -543,6 +545,8 @@ def consistency_problems(state: StateFile, file_name: str | None) -> list[str]:
         if step and step != "none" and state.steps:
             problems += current_step_problems(state, step)
 
+    problems += documents_after_conventions_problems(state)
+
     if reason == "usage limit" and can_continue and not can_continue.startswith("after "):
         problems.append(f'field "Can continue": should be "after {TIME_FORM}" (when the limit resets) for a usage limit, not "{can_continue}"')
     if reason == "waiting for the client" and can_continue and not can_continue.startswith("when the client "):
@@ -560,6 +564,28 @@ def consistency_problems(state: StateFile, file_name: str | None) -> list[str]:
         elif not any(re.search(rf"\b{re.escape(waited_for)}\b", line) for line in state.open_questions):
             problems.append(f'Open questions: should list "{waited_for}", which the task waits for')
     return problems
+
+
+DOCUMENT_ROLES = ("spec", "design", "conventions")
+
+
+def documents_after_conventions_problems(state: StateFile) -> list[str]:
+    """Once conventions is done, no later line names a document role (ADR 0043, ADR 0057).
+
+    The gate and the conditions in CI never trust such a line, so it is refused here, before it is pushed, rather than at
+    the merge. A redo before implement sets the conventions row back, and the line of its new commit is the one compared.
+    Nothing is compared when the row's commit is not listed.
+    """
+    row = state.steps.get("conventions")
+    if not row or row["Status"] != "done" or not COMMIT_RE.fullmatch(row["Commit"]):
+        return []
+    row_commit = row["Commit"].strip("`")
+    listed = [index for index, (_, commit, _) in enumerate(state.commits) if commit.startswith(row_commit)]
+    if not listed:
+        return []
+    return [f'line {number}: commit `{commit}` comes after the conventions commit `{row_commit}`, so it should not be named as '
+            f'{role}\'s, which the checks in CI never trust after conventions (in the merge step, list it as merge\'s)'
+            for number, commit, role in state.commits[listed[-1] + 1:] if role in DOCUMENT_ROLES]
 
 
 def current_step_problems(state: StateFile, step: str) -> list[str]:
@@ -600,7 +626,7 @@ def check_state(text: str, template: Template, file_name: str | None = None) -> 
     if "Steps" in by_name:
         problems += check_steps(by_name["Steps"], template, state)
     if "Commits" in by_name:
-        problems += check_commits(by_name["Commits"], template)
+        problems += check_commits(by_name["Commits"], template, state)
     if "Open questions" in by_name:
         problems += check_open_questions(by_name["Open questions"], template, state)
     if "History" in by_name:
