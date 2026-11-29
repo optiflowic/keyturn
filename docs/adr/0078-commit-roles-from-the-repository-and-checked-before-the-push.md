@@ -20,7 +20,7 @@ What constrains the answer: the gate and the conditions in CI stay as they are (
 
 ## Decision
 
-Option 2. `deliver` decides each line under "Commits" from what the commit changes and from the state file at it, never from which skill made it or what the session remembers: in the `merge` step, a commit that changes only `keyturn/client/approvals.md` or only one decision card is `merge`'s, though the `spec` or `design` skill made it; a commit that changes only the state file and whose state file lists its parent as the last line (or says `None.` there, with the task's base as its parent) is a state commit, `deliver`'s, which covers the resume commit. `task_state.py check` refuses, when the `conventions` row is `done`, a line naming `spec`, `design`, or `conventions` after the line of that row's commit.
+Option 2. `deliver` decides each line under "Commits" from what the commit changes and from the state file at it, never from which skill made it or what the session remembers: in the `merge` step, a commit that changes only `keyturn/client/approvals.md` or only one decision card is `merge`'s, though the `spec` or `design` skill made it; every commit a role's run made in the step (the range from the head before it to the head after it) is that step's, whatever it changes, so a state-only commit a developer made stays the developer's; any other commit that changes only the state file and whose state file lists its parent as the last line (or says `None.` there, with the task's base as its parent) is a state commit, `deliver`'s, which covers the resume commit. `task_state.py check` refuses, when the `conventions` row is `done`, a line naming `spec`, `design`, or `conventions` after the line of that row's commit.
 
 ## Reasons
 
@@ -32,4 +32,4 @@ Option 2. `deliver` decides each line under "Commits" from what the commit chang
 
 - `skills/deliver/SKILL.md` ("The lines" and "Other roles' commits") names the lines from the repository; `skills/resume/scripts/task_state.py` has the new check, with tests.
 - The check compares nothing when the `conventions` row's commit is not listed under "Commits"; the gate and the conditions in CI still check every line there.
-- A state commit made by hand that lists its parent as the last line is taken as `deliver`'s, and the gate checks that it changes only what `deliver` may write. A deliberate forgery stays the known gap of the MVP that ADR 0029 names, closed by the sandbox.
+- A commit outside a role's run that changes only the state file and lists its parent as the last line (for example, one made by hand between a stop and a resume) is taken as `deliver`'s, and the gate checks that it changes only what `deliver` may write. A deliberate forgery stays the known gap of the MVP that ADR 0029 names, closed by the sandbox.
