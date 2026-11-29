@@ -237,7 +237,7 @@ Tell whoever asked for the design (the client, or `deliver`, which records the s
 - the stack profile used, or "No profile" and what that means for verification;
 - dependencies that could not be checked, and the access the check needs;
 - what is waiting for the client (decisions to agree to, cards to answer) and the work that waits for each. The design step is not finished while any of them waits; the work that does not depend on them may go on;
-- whether this run changed the design summary, and its status; when it is `not yet sent (for information)`, what changed in it, one line per decision or tool added or changed (ADR 0077).
+- whether this run changed the design summary, and its status (the template's English value, in any language); when it is `not yet sent (for information)`, what changed, one line per decision or tool (ADR 0077).
 
 This skill does not write the task's state file.
 
@@ -247,10 +247,10 @@ When the client answers:
 
 1. **In English-only mode, if the answer is not in English**, translate it with the `localize` skill ("Writing into English"). An answer to a card, or a change to a decision, changes what will be built, so it gets the back-translation and the client's confirmation before anything based on it is committed. A short "agreed" is handed back without one.
 2. **A card**: fill in "Your answer" and set the status to answered. Apply the answer to the design, the ADRs that wait for it, and the threat model (for an accepted risk: "Remaining risk: accepted on <date>" with a link to the card, and "Status: accepted" if nothing is implemented). The acceptance holds only once the security role confirms that the threat is low: nothing that contains the threat is delivered before then, and if the security role finds it is not low, the acceptance no longer holds and the threat needs a mitigation or a new card (ADR 0010 in keyturn's `docs/adr/`). If the client chose to change a requirement, the change goes to the `spec` skill, and the design waits for the new approved version. If a "Must agree" entry links the card as the way to agree to its decision (step 7, "Never ask the same thing twice"), the answer is also the answer to that decision: record it as in item 3.
-3. **A decision**: set its "Agreement" to agreed, and its ADR to `accepted`. If it is not agreed, rework the decision as the client asked (its ADR was never accepted, so revise it), set "Agreement" back to waiting, and send it again with step 7. When everything is agreed, set the design summary's status to agreed. When the last card is answered and nothing is under "Must agree", set it to `not yet sent (for information)` (ADR 0076).
+3. **A decision**: set its "Agreement" to agreed, and its ADR to `accepted`. If it is not agreed, rework the decision as the client asked (its ADR was never accepted, so revise it), set "Agreement" back to waiting, and send it again with step 7.
 4. **Who maintains it** (an answer to "Summary"): once `implement` has started, change nothing; the task stops for the maintainer (ADR 0031). Before, with item 1's confirmation, set the weight again, write it with the answer's date in "Summary", and supersede each ADR whose choice it changes (an ADR whose choice stays is left as it is); a changed "Must agree" decision goes back to waiting. Unanswered, the assumption stands.
 5. **A summary sent for information** (when `deliver` passes on, with a time, that it reached the client): set its status to `sent for information on <that date>`, and nothing else. It is not the client's agreement.
-6. Commit, translate again in English-only mode, and report as in step 8.
+6. After items 2 to 4, once no card and nothing under "Must agree" waits, set the summary's status: `agreed` when "Must agree" has entries, all agreed, otherwise `not yet sent (for information)` (ADR 0076). Commit, translate again in English-only mode, and report as in step 8.
 
 ### Changing the design
 
@@ -259,7 +259,7 @@ When the requirements change (a new approved version), when a step is rerun, or 
 - Read the existing documents first. A rerun keeps what is already committed and finishes what is missing.
 - Update "Based on requirements version <n>" in every output, and the parts, areas, and coverage the change affects.
 - Never change or reuse a T-n, ADR, or card number. A changed decision that was accepted gets a new ADR that supersedes it, and replaces its entry in the design summary, with "Agreement" back to waiting if it needs agreement.
-- A rewritten design summary gets its status from step 7, never keeping `agreed` or `sent for information on <date>`; a decision agreed earlier that did not change keeps "Agreement: agreed". A rerun that changes nothing in the summary leaves its status (ADR 0076).
+- A rewritten summary gets its status from step 7, never keeping `agreed` or `sent for information on <date>`; an unchanged decision keeps "Agreement: agreed", and a rerun that changes nothing leaves the status (ADR 0076).
 - A changed misuse case, or a changed requirement a threat comes from, means the threat is checked again. A risk the client accepted no longer holds when its threat, its severity, or its requirement changes, and needs a new card.
 - A token added by an answer in `keyturn/internal/design-answers.md` (`Adds token:`, ADR 0068) is written into "Tokens" in the design's "Look", as the answer gives it, and widths an answer added (`Adds checked widths:`, ADR 0069) into "Checked widths".
 - A rating answer in `keyturn/internal/design-answers.md` that raised a threat's rating in an earlier task ("Answering questions once implement has started", item 5) is written into the threat model: set the threat's "Severity" to the raised rating, with the answer linked (ADR 0060 in keyturn's `docs/adr/`). Never lower it there.
