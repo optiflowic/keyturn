@@ -250,7 +250,7 @@ When the client answers:
 3. **A decision**: set its "Agreement" to agreed, and its ADR to `accepted`. If it is not agreed, rework the decision as the client asked (its ADR was never accepted, so revise it), set "Agreement" back to waiting, and send it again with step 7.
 4. **Who maintains it** (an answer to "Summary"): once `implement` has started, change nothing; the task stops for the maintainer (ADR 0031). Before, with item 1's confirmation, set the weight again, write it with the answer's date in "Summary", and supersede each ADR whose choice it changes (an ADR whose choice stays is left as it is); a changed "Must agree" decision goes back to waiting. Unanswered, the assumption stands.
 5. **A summary sent for information** (when `deliver` passes on, with a time, that it reached the client): set its status to `sent for information on <that date>`, and nothing else. It is not the client's agreement.
-6. After items 2 to 4, once no card and nothing under "Must agree" waits, set the summary's status: `agreed` when "Must agree" has entries, all agreed, otherwise `not yet sent (for information)` (ADR 0076). Commit, translate again in English-only mode, and report as in step 8.
+6. After items 2 to 4, once no card and nothing under "Must agree" waits, set the summary's status: `agreed` when "Must agree" has entries, all agreed; otherwise `sent for information on <the answer's date>` when the answers left it as it was sent with the cards, or else `not yet sent (for information)` (ADR 0076). Commit, translate again in English-only mode, and report as in step 8.
 
 ### Changing the design
 

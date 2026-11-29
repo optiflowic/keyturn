@@ -13,7 +13,8 @@ Template: design summary (client-facing). Filled in by the architect.
 
 <!--
 Status (keyturn's ADR 0076): waiting for agreement while anything under "Must agree", or a decision card, waits; not yet sent (for information) when nothing needs agreement and no card waits;
-sent for information on <YYYY-MM-DD> once whoever sends it says it reached the client; agreed only once the client's answer is recorded and every decision is agreed.
+sent for information on <YYYY-MM-DD> once whoever sends it says it reached the client, or, with nothing under "Must agree", on the date of the last card's answer when the answers left the summary as it was sent with the cards;
+agreed only once the client's answer is recorded, no card waits, and every decision is agreed.
 Writing or rewriting the summary never keeps agreed or sent for information. A rerun that changes nothing leaves the status as it is.
 -->
 

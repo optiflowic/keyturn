@@ -26,9 +26,10 @@ What constrains the answer:
 Option 3.
 
 - After `design`, when its report says the design summary changed and its status is `not yet sent (for information)` ([ADR 0076](0076-design-summary-status-says-what-the-client-saw.md)), `deliver` does not go on to `conventions`. It tells the person to send the summary (in English-only mode, its translation) to the client, with what changed in it, from `design`'s report.
-- **In the same session**: when the person says it reached the client, `deliver` has `design` set the status to `sent for information on <date>` (its step 9), writes `summary sent for information <time>` in the `design` row's "Notes", and records the step as done.
+- **In the same session**: when the person says it reached the client, `deliver` has `design` set the status to `sent for information on <date>` (its step 9), writes `summary sent for information <time>, by the maintainer` in the `design` row's "Notes", the way "History" names who decided, and records the step as done.
 - **Otherwise** the task stops in `design`, with the row `in progress`: `Stopped because: waiting for the maintainer`, `Can continue: when the maintainer decides: the design summary of requirements version <v> reached the client (sent for information)`. Nothing is added to "Open questions": the client is asked nothing.
 - **On a resume**: the maintainer's word that it reached the client is recorded on the resume's History line, ` (design summary of requirements version <v> sent to the client, by the maintainer's decision)`. `deliver` reruns `design`, which leaves an unchanged summary as it is, then has it set the status as above, with the History line's time. The word counts only when that rerun did not change the summary, and only from a resume after the latest stop in `design` waiting for the maintainer, so a later stop (for example, for usage) does not lose it, and a summary rewritten after it is asked about again.
+- **Going on without sending it.** The maintainer may decide that the task goes on although the summary was not sent (for example, the client cannot be reached, or was told another way). `resume` records it on the History line, ` (design summary of requirements version <v> not sent, by the maintainer's decision: <why>)`, under the same conditions as the word that it was sent. The summary's status stays `not yet sent (for information)`, the `design` row's "Notes" say `summary not sent, by the maintainer's decision`, and the step is done. The delivery report then says in its "Summary" that the design summary was not sent before the work went on, and why, with a link to it, so that the client learns it at the latest when they decide on the delivery.
 - A rerun of `design` that leaves the summary unchanged, with its status already `sent for information on <date>` or `agreed`, needs no new confirmation.
 
 ## Reasons
@@ -39,6 +40,7 @@ Option 3.
 
 ## Consequences
 
-- `skills/deliver/SKILL.md` ("design", "After it"), `skills/design/SKILL.md` (step 7, its report, and step 9), and `skills/resume/SKILL.md` (the maintainer's decisions, and the History line) say it.
+- `skills/deliver/SKILL.md` ("design", "After it", and the delivery report's "Summary"), `skills/design/SKILL.md` (step 7, its report, and step 9), and `skills/resume/SKILL.md` (the maintainer's decisions, and the History line) say it.
+- A summary that was never sent is not hidden: the status keeps saying so, and the delivery report tells the client.
 - `docs/design/resuming-work.md` says it.
 - When the client portal exists (phase 8), it may record the delivery itself; this decision then needs revisiting.
