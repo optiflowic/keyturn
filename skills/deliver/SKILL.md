@@ -7,7 +7,7 @@ description: Run keyturn's delivery pipeline for one task, from the client's req
 
 Take one task through every role, in order, and keep its state in the repository so that it can stop at any step boundary and go on later. This is keyturn's pipeline. It does none of the roles' work itself: it runs each role's skill in a context of its own, checks what the step left, runs the gate on the developer's work, decides from the results whether the work goes back to the developer, and records every step in the task state file. Its own `deliver` step, in a context of its own, writes the client's acceptance guide and delivery report from the committed records; its `merge` step sends them for the client's acceptance and, once the client accepts, merges the task's pull request.
 
-Paths below that start with `../` or `../../` are relative to the folder of this `SKILL.md` file. Paths that start with `keyturn/` are in the project's repository. Everything this skill needs is in this file, the skills and scripts it names, and the templates they name. The background is in keyturn's `docs/design/` (`roles.md`, `guardrails.md`, `resuming-work.md`, and "Client attention budget" in `documents.md`) and ADRs 0009, 0011, 0013, 0029, 0030, 0031, 0032, 0033, 0034, 0041, 0042, 0044, 0045, 0046, 0047, 0057, 0058, 0064, and 0065 in keyturn's `docs/adr/`, for whoever has them; the procedure does not depend on reading them.
+Paths below that start with `../`, `../../`, or `references/` are relative to the folder of this `SKILL.md` file. Paths that start with `keyturn/` are in the project's repository. Everything this skill needs is in this file, the skills and scripts it names, and the templates they name. The background is in keyturn's `docs/design/` (`roles.md`, `guardrails.md`, `resuming-work.md`, and "Client attention budget" in `documents.md`) and ADRs 0009, 0011, 0013, 0029, 0030, 0031, 0032, 0033, 0034, 0041, 0042, 0044, 0045, 0046, 0047, 0057, 0058, 0064, and 0065 in keyturn's `docs/adr/`, for whoever has them; the procedure does not depend on reading them.
 
 ## Rules
 
@@ -54,7 +54,7 @@ Run every command from the top folder of the project's repository. Below, `task_
 
 ### 1. Start the task
 
-When `resume` continues a task, skip to step 2 at the step it names.
+When `resume` continues a task, skip to step 2 at the step it names; when the last line of "History" is its ``(redo of <steps> before implement, by the maintainer's decision: <what>)`` line, follow "Redoing the documents before implement" first.
 
 1. Run `git status --porcelain`. If it prints anything, stop and ask the person what to do with those changes; never discard them.
 2. Find the default branch: the remote ref that `git symbolic-ref --short refs/remotes/origin/HEAD` names (for example `origin/main`). A task is delivered through a pull request on `origin`, so if there is no remote named `origin`, or its default branch is not known, stop and ask the person (they add the remote, or run `git remote set-head origin --auto`). Run `git fetch --all --prune`; if that fails, ask whether to start from the local default branch, which may not be the latest.
@@ -238,7 +238,7 @@ After the first `implement` step has started, the requirements, the design, and 
 
 ### Redoing the documents before implement
 
-Applies before the first `implement` step has started, from `resume`'s ``(redo of <steps> before implement, by the maintainer's decision: <what>)`` line in "History" until `implement` starts after it ("Before it" in the `implement` step; ADR 0057). Read `references/redo-before-implement.md` and follow it.
+Applies before the first `implement` step has started, from `resume`'s ``(redo of <steps> before implement, by the maintainer's decision: <what>)`` line in "History" until `implement` starts after it (step 1, and "Before it" in the `implement` step; ADR 0057). Read `references/redo-before-implement.md` and follow it.
 
 A question `qa` or `implement` can settle within the approved documents (for example, a missing step in "How to run") is not one of these, and neither is a question `design` answered: it goes back with the next round, or, if nothing else sends the work back, it is listed in the report.
 
