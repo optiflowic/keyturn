@@ -21,8 +21,8 @@ SKILL_MD_LIMIT = 30_000
 # the next 1,000. Lower an entry as its skill shrinks, and remove it once the skill is at
 # SKILL_MD_LIMIT or less. Raise one only with the reason in the pull request.
 INTERIM_SKILL_MD_LIMITS = {
-    "deliver": 108_000,
-    "design": 69_500,  # raised by #211 (maintainability after delivery) and #216 (the summary's status), used on every design
+    "deliver": 91_000,  # lowered by #227 (rare branches moved to references/): its size plus 5,000
+    "design": 60_000,  # lowered by #227 (rare branches moved to references/), after #211 and #216 raised it
     "qa": 50_000,
     "security-review": 48_000,
     "review": 40_000,
