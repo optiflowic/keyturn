@@ -294,7 +294,8 @@ def check_documents(root: Path, head: str, task: str, commits: list[str], others
     if documents is None:
         return Result("documents", [f"no commit on the task branch adds any of {', '.join(DOCUMENTS)}; "
                                     "deliver's last step commits them"])
-    problems: list[str] = []
+    problems: list[str] = [f"{path}: missing at the head; deliver's last step writes it"
+                           for path in DOCUMENTS if blob(root, head, path) is None]
     recorded = deliver_row_commit(gate.file_at(root, head, state) or "")
     if recorded is None or not documents.startswith(recorded):
         problems.append(f"{state}: the deliver step's \"Commit\" is {recorded or '(none)'}, not the newest commit that "

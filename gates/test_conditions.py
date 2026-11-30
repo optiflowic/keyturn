@@ -329,6 +329,17 @@ class ConditionsTest(unittest.TestCase):
         self.step("review")
         self.assert_fails(self.before_acceptance(), "FAIL documents: ")
 
+    def test_before_the_acceptance_a_missing_delivery_document_fails(self):
+        self.reports()
+        self.put("keyturn/client/acceptance-guide.md", GUIDE)
+        self.put("keyturn/internal/gate/t1.json", "{}\n")
+        commit = self.commit("deliver")
+        self.roles[commit] = "deliver"
+        self.done.add("deliver")
+        self.deliver_commit = commit
+        self.record()
+        self.assert_fails(self.before_acceptance(), "FAIL documents: keyturn/client/test-report.md: missing at the head")
+
     def test_others_without_base_or_both_branch_options_stop(self):
         for args in (["--default-branch", "main", "--others", "qa:HEAD"], ["--default-branch", "main", "--base", "main"],
                      []):
