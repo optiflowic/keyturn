@@ -28,6 +28,8 @@ The rest of ADR 0059's rule is unchanged, and the rule cites both ADRs.
 
 To read one section of a file, a role searches the file for its headings with the file operations, to learn their line numbers, and reads only the lines of that section. `qa` reads "How to run" this way instead of with `awk`, and `security-review` reads it this way from the checkout of the change's head that its manual check runs from.
 
+`deliver`'s last step writes the client documents in a context of its own, which gets only what the step lists and no skill, and reads only one section of the handoff and of each profile's README. In the rehearsal it was that context that read a file with `sed -n` and stopped. The step gives it this rule in one item: read and search files as this ADR says, through the file operations, and one section by its headings' line numbers.
+
 ## Reasons
 
 - Reading is the commonest file action a role takes, and the one the rule left open; the agent filled the gap with a shell command, as it did for writing.
