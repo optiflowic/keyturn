@@ -95,3 +95,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0077](0077-summary-sent-for-information-confirmed-before-conventions.md) | A design summary sent for information is confirmed as delivered to the client before `conventions` | accepted |
 | [0078](0078-commit-roles-from-the-repository-and-checked-before-the-push.md) | `deliver` names each commit's role from the repository alone, and `task_state.py check` refuses a document role after `conventions` | accepted |
 | [0079](0079-review-reports-and-the-other-conditions-checked-before-ci.md) | The review reports' form, and every merge condition but the acceptance, are checked before CI, with the conditions' own code | accepted |
+| [0080](0080-roles-read-and-search-files-through-file-operations.md) | The roles also read and search files through the tool's file operations | accepted |

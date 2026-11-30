@@ -1,0 +1,40 @@
+# 0080. The roles also read and search files through the tool's file operations
+
+- Status: accepted
+- Date: 2026-11-30
+
+## Context
+
+[ADR 0059](0059-roles-write-through-file-operations-and-never-delete-recursively.md) gave every role that writes files or runs commands in a task the rule "Files through the file operations, and no recursive deletes": files are written and changed with the file operations of the tool the role runs in, never through the shell. It says nothing about reading a file.
+
+In the end-to-end rehearsal of a look change (delivery-3, keyturn `239c528`), an agent read a repository file with `sed -n`, the command was denied, and the step stopped (#224). With no rule for reading, the agent picked a shell command, as it did for writing before ADR 0059. A shell command that reads a file is one more command the person's permission rules, or the tool's own checks, may refuse, and a refused command stops the step ("A script the tool refuses to run did not run" in `deliver`). The tool's file operations read and search files without that risk, and each read is visible to the tool's checks.
+
+Some steps do tell a role to run a shell command on a file: `qa` reads only the "How to run" section of the handoff with `awk`, so that it never sees the developer's reasoning, and the roles read files at a commit with `git show`.
+
+## Options considered
+
+1. **Add reading and searching to ADR 0059's rule, in a new ADR**: the first sentence of the rule names reading and searching too, with examples of the shell commands it means, and says that the commands a skill or the conventions tell the role to run (keyturn's scripts, the gate, `git`, the part's tools) are not this. ADR 0059 stays accepted: nothing it decided is replaced.
+2. **Supersede ADR 0059** with an ADR that restates its whole rule with reading added: the same result, but it repeats every part of ADR 0059 that does not change (scratch folders, deletes, bundled commands), and the reader has to compare the two to find what changed.
+3. **Allow the reading commands in the recommended permission rules**: the rules are the person's, and other tools and settings can still refuse them; the role would still pick a shell command where a file operation does the job. It is also out of #224's scope.
+
+## Decision
+
+Option 1. In every role that has the rule (`spec`, `design`, `conventions`, `implement`, `qa`, `security-review`, `review`, `deliver`, `resume`), the rule's first sentences read, the same in each:
+
+- Read, search, write, and change files with the file operations of the tool you run in, never through the shell (to read or search: `cat`, `head`, `tail`, `sed -n`, `awk`, `grep`, or `find` on the files; to write: the forms ADR 0059 names).
+- The commands this skill or the conventions tell you to run are not this: keyturn's scripts, the gate, `git`, and the part's tools, such as a formatter's write mode or the package manager.
+
+The rest of ADR 0059's rule is unchanged, and the rule cites both ADRs.
+
+## Reasons
+
+- Reading is the commonest file action a role takes, and the one the rule left open; the agent filled the gap with a shell command, as it did for writing.
+- The exception keeps the commands a skill deliberately names, such as `qa`'s `awk` on one section of the handoff and `git show` at a commit, so the rule does not contradict any step.
+- Extending the rule in a new ADR keeps ADR 0059 as the record of the rest of the rule, and this ADR as the record of what was added and why.
+- Saying it without naming a tool keeps the skills tool-neutral.
+
+## Consequences
+
+- The rule grows by about 160 bytes in each of the nine skills; each stays within its size limit ([ADR 0071](0071-size-limits-for-agents-md-and-skills.md)).
+- Agents can still read a file another way; as with ADR 0059, the rule leads the role to the file operations and does not enforce them.
+- A step that needs a shell command to read a file names it in its skill, or the role uses the file operations.
