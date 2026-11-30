@@ -9,7 +9,7 @@
 
 In the end-to-end rehearsal of a look change (delivery-3, keyturn `239c528`), an agent read a repository file with `sed -n`, the command was denied, and the step stopped (#224). With no rule for reading, the agent picked a shell command, as it did for writing before ADR 0059. A shell command that reads a file is one more command the person's permission rules, or the tool's own checks, may refuse, and a refused command stops the step ("A script the tool refuses to run did not run" in `deliver`). The tool's file operations read and search files without that risk, and each read is visible to the tool's checks.
 
-Some steps do tell a role to run a shell command on a file: `qa` reads only the "How to run" section of the handoff with `awk`, so that it never sees the developer's reasoning, and the roles read files at a commit with `git show`.
+Some steps read a file in a way the rule must allow. The roles read files at a commit with `git show`. `qa` and `security-review` read only the "How to run" section of the handoff, so that they never see the developer's reasoning: `qa` gave `awk` as an example of how, and `security-review`, which reads it at the change's head, said nothing of how.
 
 ## Options considered
 
@@ -22,19 +22,22 @@ Some steps do tell a role to run a shell command on a file: `qa` reads only the 
 Option 1. In every role that has the rule (`spec`, `design`, `conventions`, `implement`, `qa`, `security-review`, `review`, `deliver`, `resume`), the rule's first sentences read, the same in each:
 
 - Read, search, write, and change files with the file operations of the tool you run in, never through the shell (to read or search: `cat`, `head`, `tail`, `sed -n`, `awk`, `grep`, or `find` on the files; to write: the forms ADR 0059 names).
-- The commands this skill or the conventions tell you to run are not this: keyturn's scripts, the gate, `git`, and the part's tools, such as a formatter's write mode or the package manager.
+- The commands this skill or the conventions tell you to run, such as keyturn's scripts, the gate, `git`, and the part's tools (a formatter's write mode or the package manager), are not this.
 
 The rest of ADR 0059's rule is unchanged, and the rule cites both ADRs.
+
+To read one section of a file, a role searches the file for its headings with the file operations, to learn their line numbers, and reads only the lines of that section. `qa` reads "How to run" this way instead of with `awk`, and `security-review` reads it this way from the checkout of the change's head that its manual check runs from.
 
 ## Reasons
 
 - Reading is the commonest file action a role takes, and the one the rule left open; the agent filled the gap with a shell command, as it did for writing.
-- The exception keeps the commands a skill deliberately names, such as `qa`'s `awk` on one section of the handoff and `git show` at a commit, so the rule does not contradict any step.
+- The exception keeps the commands a skill deliberately names, such as `git show` at a commit, so the rule does not contradict any step; reading one section through the file operations keeps `qa` and `security-review` from seeing the rest of the handoff without a shell command.
 - Extending the rule in a new ADR keeps ADR 0059 as the record of the rest of the rule, and this ADR as the record of what was added and why.
 - Saying it without naming a tool keeps the skills tool-neutral.
 
 ## Consequences
 
 - The rule grows by about 160 bytes in each of the nine skills; each stays within its size limit ([ADR 0071](0071-size-limits-for-agents-md-and-skills.md)).
+- `qa`'s step that reads "How to run" no longer names `awk`, and `security-review`'s says how to read it at the change's head.
 - Agents can still read a file another way; as with ADR 0059, the rule leads the role to the file operations and does not enforce them.
 - A step that needs a shell command to read a file names it in its skill, or the role uses the file operations.
