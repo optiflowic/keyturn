@@ -33,6 +33,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import task_branch  # noqa: E402  (the same checks of the branch, origin, and pull request as the push)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "gates"))
+import conditions  # noqa: E402  (the one reader of the "Reviewed change" line, #229)
 from task_branch import EXIT_DONE, EXIT_REFUSED, EXIT_SETUP, Refused, SetupError, git, run  # noqa: E402
 
 REPORTS = {"review": "keyturn/internal/review.md", "security-review": "keyturn/internal/security-review.md"}
@@ -41,7 +44,6 @@ NAMES = {"review": "reviewer", "security-review": "security role"}
 END_MARKER_RE = re.compile(r"<!-- keyturn-findings: (review|security-review) ([0-9a-f]{40}) ([0-9a-f]{40}) -->\Z")
 FINDING_RE = re.compile(r"^### (F-\d+): *(.*)$", re.MULTILINE)
 FIELD_RE = re.compile(r"^- ([A-Za-z ]+): *(.*)$")
-RANGE_RE = re.compile(r"^- Reviewed change: *`?([0-9a-f]{7,40})`?\.\.`?([0-9a-f]{7,40})`?", re.MULTILINE)
 LOCATION_RE = re.compile(r"^`?([^`:\s][^`:]*?):(\d+)(?:-(\d+))?`?$")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 # GitHub refuses a text longer than this; the rest is in the committed report, which the post links.
@@ -248,11 +250,12 @@ def cmd_post(root: Path, task: str, role: str, commit: str) -> None:
         return
 
     link = f"https://github.com/{task_branch.origin_repository(root)}/blob/{commit}/{path}"
-    reviewed = RANGE_RE.search(text)
+    # Read as the merge conditions read it: a line they refuse places no finding and is not shown as the range.
+    reviewed = conditions.reviewed_range(text)
     comments, in_text = [], []
     target = None
     if reviewed:
-        target = run(["git", "rev-parse", "--verify", "--quiet", f"{reviewed.group(2)}^{{commit}}"], root).stdout.strip()
+        target = run(["git", "rev-parse", "--verify", "--quiet", f"{reviewed[1]}^{{commit}}"], root).stdout.strip()
         if not target or run(["git", "merge-base", "--is-ancestor", target, commit], root).returncode != 0:
             target = None
     lines = {}
@@ -275,7 +278,10 @@ def cmd_post(root: Path, task: str, role: str, commit: str) -> None:
         title = text.splitlines()[0].lstrip("# ").strip() if text.strip() else role
         parts = [f"**keyturn {NAMES[role]}**: {title}", ""]
         if reviewed:
-            parts += [f"Reviewed change: `{reviewed.group(1)}`..`{reviewed.group(2)}`", ""]
+            parts += [f"Reviewed change: `{reviewed[0]}`..`{reviewed[1]}`", ""]
+        else:
+            parts += ["Reviewed change: not read: the report does not have exactly one \"Reviewed change\" line of the "
+                      "form <base>..<head>, so the merge conditions will not hold until its role writes it so.", ""]
         summary = section(text, "Summary")
         if summary:
             parts += [summary, ""]

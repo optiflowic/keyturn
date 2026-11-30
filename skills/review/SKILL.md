@@ -30,6 +30,7 @@ Paths below that start with `../../` are relative to the folder of this `SKILL.m
 - An earlier `keyturn/internal/review.md`, if there is one (a rerun), and the commit this skill reported for it.
 - The task's state file `keyturn/internal/state/<task>.md`, if there is one: whether the design and conventions steps are done ("When inputs are missing").
 - `../../templates/internal/review.md` in keyturn, not in the project. Follow every comment in it.
+- keyturn's report check, `gates/conditions.sh` in keyturn (two folders above this skill's folder), run in step 5.
 
 ## Outputs
 
@@ -102,11 +103,13 @@ Status is `open` for a new finding, on the first run and on a rerun, except that
 
 Start from `../../templates/internal/review.md`, write `keyturn/internal/review.md` in English, delete the "Security" section, and remove the template's comments and placeholders.
 
-- Title `# Review: <task or issue>`, "Reviewed by: reviewer", "Reviewed change: `<base>`..`<head>`", and "Compared against": the documents you used, with links (the design, the conventions, and every ADR you checked the change against).
+- Title `# Review: <task or issue>`, "Reviewed by: reviewer", "Reviewed change: `<base>`..`<head>`", and "Compared against": the documents you used, with links (the design, the conventions, and every ADR you checked the change against). The "Reviewed change" line has the range and nothing after it, on a rerun too: the merge conditions read it, and refuse a line with more. Anything you need to say about the range goes on a line of its own, or under "Missing inputs" or "Summary".
 - If the review is not based on approved requirements ("When inputs are missing"), say so in a line right under the title.
 - **Missing inputs**: every input that was missing, and what you reviewed instead. Delete the line when nothing was missing.
 - **Summary**: the number of findings by severity, and whether any blocks delivery.
 - **Findings**: "None." when there are none.
+
+Before committing, check the report's form with keyturn's report check, using its full path: `conditions.sh --report keyturn/internal/review.md`. It reads the report as the merge conditions do (ADR 0079 in keyturn's `docs/adr/`) and prints `ok`, or each problem on a line of its own (for example, a "Reviewed change" line with text after the range, or a status that is not `open`, `fixed`, or `accepted: decision card <n>` on a medium finding). Fix every problem it prints, in the report only, and run it again until it prints `ok`. Fix only the report's form: the range's line, the headings, and the words of each field. Never change a finding's severity, category, or text, never set a finding to `fixed` you have not checked, and never replace findings with "None." to get `ok`: a finding that the check says may not be accepted becomes `open`. An open finding is not a problem it prints. When it cannot run (any exit but 0 or 1), say so in step 6, with what it printed, and commit anyway.
 
 Commit the report, and only it, so that uncommitted work of anyone else stays out of the commit: `git add -- keyturn/internal/review.md`, then `git commit -m "docs(review): review <task or issue>" -- keyturn/internal/review.md`. The report is new on the first review, so it must be added first. If the report did not change (a rerun that found the same), there is nothing to commit: say so, and give the commit of the earlier report.
 
