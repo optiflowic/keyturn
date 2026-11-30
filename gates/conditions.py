@@ -204,12 +204,12 @@ def read_report(text: str, role: str, path: str) -> tuple[list[str], tuple[str, 
             problems.append(f"{path}: {number}: the status is {status or '(missing)'!r}; use open, fixed, "
                             "or accepted: decision card <n>")
         elif role != "review":
-            problems.append(f"{path}: {number}: a security finding is never accepted; it is fixed (ADR 0042)")
+            problems.append(f"{path}: {number}: a security finding is never accepted; it stays open until it is fixed (ADR 0042)")
         elif severity != "medium":
             problems.append(f"{path}: {number}: only a medium finding may be accepted on a decision card, "
-                            f"not a {severity} one (ADR 0042)")
+                            f"not a {severity} one; it stays open until it is fixed (ADR 0042)")
         elif fields.get("Category", "").strip().lower() == "security":
-            problems.append(f"{path}: {number}: a security finding is never accepted; it is fixed (ADR 0042)")
+            problems.append(f"{path}: {number}: a security finding is never accepted; it stays open until it is fixed (ADR 0042)")
         else:
             read.append((number, severity, status))
     return problems, (ranges[0] if len(ranges) == 1 else None), read
