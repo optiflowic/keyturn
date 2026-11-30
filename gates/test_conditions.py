@@ -99,9 +99,22 @@ class ConditionsTest(unittest.TestCase):
         self.put(APPROVALS, header + waiting.replace("| waiting | none | |", f"| {answer} | {words} | 2026-11-23 |"))
         self.step("merge")
 
-    def conditions(self) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(CONDITIONS), "--task", "t1", "--default-branch", "main"],
+    def conditions(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(CONDITIONS), "--task", "t1", "--default-branch", "main", *args],
                               cwd=self.root, env=self.env, capture_output=True, text=True)
+
+    def before_acceptance(self, *args: str) -> subprocess.CompletedProcess:
+        """The check deliver runs after the documents commit, before it sends the documents (#229)."""
+        return self.conditions("--before-acceptance", *args)
+
+    def given(self, *args: str) -> subprocess.CompletedProcess:
+        """The same, with the base and the other roles' commits given, as deliver gives them to the gate."""
+        # Every commit but the developer's, the state commits as deliver's (as the state file lists them).
+        commits = self.git("rev-list", "--reverse", f"{self.base}..HEAD").split()
+        roles = [f"--others={self.roles.get(commit, 'deliver')}:{commit}" for commit in commits
+                 if self.roles.get(commit) != "implement"]
+        return subprocess.run([sys.executable, str(CONDITIONS), "--task", "t1", "--base", self.base, *roles,
+                               "--before-acceptance", *args], cwd=self.root, env=self.env, capture_output=True, text=True)
 
     def finished(self, review: tuple = (), security: tuple = ()) -> subprocess.CompletedProcess:
         self.reports(review, security)
@@ -113,8 +126,8 @@ class ConditionsTest(unittest.TestCase):
     def test_a_task_with_its_findings_fixed_and_the_acceptance_recorded_passes(self):
         result = self.finished((("medium", "fixed"), ("low", "open")), (("high", "fixed"),))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.splitlines()[:3],
-                         ["PASS findings [review]", "PASS findings [security-review]", "PASS acceptance"])
+        self.assertEqual(result.stdout.splitlines()[:4], ["PASS findings [review]", "PASS findings [security-review]",
+                                                          "PASS documents", "PASS acceptance"])
 
     def test_a_medium_review_finding_accepted_on_an_answered_card_passes(self):
         result = self.finished((("medium", "accepted: decision card 1"),))
@@ -243,7 +256,7 @@ class ConditionsTest(unittest.TestCase):
         self.acceptance(self.documents())
         self.put("keyturn/internal/gate/t1.json", "{\"again\": true}\n")
         self.step("deliver")
-        self.assert_fails(self.conditions(), "FAIL acceptance: ")
+        self.assert_fails(self.conditions(), "FAIL documents: ")
 
     def test_documents_the_deliver_step_did_not_record_fail(self):
         self.reports()
@@ -251,7 +264,7 @@ class ConditionsTest(unittest.TestCase):
         self.put("keyturn/client/acceptance-guide.md", GUIDE + "edited later\n")
         later = self.step("deliver")
         self.acceptance(later, guide=GUIDE + "edited later\n")
-        self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/internal/state/t1.md: the deliver step's \"Commit\" is")
+        self.assert_fails(self.conditions(), "FAIL documents: keyturn/internal/state/t1.md: the deliver step's \"Commit\" is")
         self.assertTrue(documents)
 
     def test_an_indented_heading_still_counts(self):
@@ -279,6 +292,50 @@ class ConditionsTest(unittest.TestCase):
         self.step("merge")
         self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/client/approvals.md: the newest acceptance row of t1 has 4 cells")
 
+    # Before the acceptance (#229)
+
+    def test_before_the_acceptance_the_other_conditions_pass_and_the_acceptance_is_not_checked(self):
+        self.reports()
+        self.documents()
+        result = self.before_acceptance()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[:3], ["PASS findings [review]", "PASS findings [security-review]", "PASS documents"])
+        self.assertTrue(lines[3].startswith("NOT CHECKED acceptance"), result.stdout)
+        self.assertTrue(lines[4].startswith("conditions before the acceptance: hold"), result.stdout)
+        self.assertEqual(self.conditions().returncode, 1)  # the full check still waits for the acceptance
+
+    def test_before_the_acceptance_with_the_roles_given_passes(self):
+        self.reports()
+        self.documents()
+        result = self.given()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_before_the_acceptance_a_report_with_text_after_its_range_fails(self):
+        # The rehearsal's line (delivery-3): an explanation after the range, on the same line.
+        self.reports()
+        text = (self.root / "keyturn/internal/security-review.md").read_text()
+        line = f"- Reviewed change: `{self.base[:7]}`..`{self.developer[:7]}`"
+        self.put("keyturn/internal/security-review.md", text.replace(line, line + " (round 3, after the earlier report)"))
+        self.step("security-review")
+        self.documents()
+        for result in (self.before_acceptance(), self.given()):
+            self.assert_fails(result, "FAIL findings [security-review]: keyturn/internal/security-review.md: not exactly one")
+
+    def test_before_the_acceptance_a_commit_after_the_documents_that_is_not_deliver_s_fails(self):
+        self.reports()
+        self.documents()
+        self.put("keyturn/internal/review.md", (self.root / "keyturn/internal/review.md").read_text() + "\nMore.\n")
+        self.step("review")
+        self.assert_fails(self.before_acceptance(), "FAIL documents: ")
+
+    def test_others_without_base_or_both_branch_options_stop(self):
+        for args in (["--default-branch", "main", "--others", "qa:HEAD"], ["--default-branch", "main", "--base", "main"],
+                     []):
+            result = subprocess.run([sys.executable, str(CONDITIONS), "--task", "t1", *args],
+                                    cwd=self.root, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, (args, result.stdout + result.stderr))
+
     # Setup
 
     def test_a_branch_without_a_developer_commit_stops(self):
@@ -286,6 +343,72 @@ class ConditionsTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(CONDITIONS), "--task", "t2", "--default-branch", "main"],
                                 cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+
+class ReportTest(unittest.TestCase):
+    """`--report`: the form of one report in the working tree, before its role commits it (#229)."""
+
+    BASE, HEAD = "80e4c1d93ba50d8c39610b06dcec8931e55f9b43", "cde319f50caabd22827698c78507ee8fea4ad238"
+
+    def check(self, text: str, name: str = "security-review.md") -> subprocess.CompletedProcess:
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / name
+            path.write_text(text, encoding="utf-8")
+            return subprocess.run([sys.executable, str(CONDITIONS), "--report", str(path)], capture_output=True, text=True)
+
+    def test_a_report_in_the_template_s_form_is_ok_with_an_open_finding(self):
+        result = self.check(report("Security review", self.BASE, self.HEAD, ("high", "open"), ("low", "fixed")))
+        self.assertEqual((result.returncode, result.stdout), (0, "ok\n"), result.stderr)
+
+    def test_full_hashes_without_backticks_are_ok(self):
+        text = report("Review", self.BASE, self.HEAD).replace(f"`{self.BASE[:7]}`..`{self.HEAD[:7]}`", f"{self.BASE}..{self.HEAD}")
+        self.assertEqual(self.check(text, "review.md").returncode, 0)
+
+    def test_the_rehearsal_s_line_with_text_after_the_range_fails(self):
+        line = (f"- Reviewed change: {self.BASE}..{self.HEAD} (documents and content read at the documents' commit "
+                "ed19fc8…; the change reviewed is ed19fc8…..cde319f…; round 3)")
+        text = report("Security review", self.BASE, self.HEAD).replace(
+            f"- Reviewed change: `{self.BASE[:7]}`..`{self.HEAD[:7]}`", line)
+        result = self.check(text)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("not exactly one \"Reviewed change\" line", result.stdout)
+        self.assertNotIn("ok", result.stdout.splitlines())
+
+    def test_two_ranges_or_none_fail(self):
+        text = report("Review", self.BASE, self.HEAD)
+        line = f"- Reviewed change: `{self.BASE[:7]}`..`{self.HEAD[:7]}`"
+        self.assertEqual(self.check(text.replace(line, line + "\n" + line), "review.md").returncode, 1)
+        self.assertEqual(self.check(text.replace(line, "- Reviewed change: the whole branch"), "review.md").returncode, 1)
+
+    def test_a_finding_the_conditions_cannot_read_fails(self):
+        cases = [
+            (report("Review", self.BASE, self.HEAD, ("severe", "open")), "review.md", "F-1: the severity is 'severe'"),
+            (report("Review", self.BASE, self.HEAD, ("low", "wontfix")), "review.md", "F-1: the status is 'wontfix'"),
+            (report("Review", self.BASE, self.HEAD, ("high", "accepted: decision card 1")), "review.md",
+             "only a medium finding may be accepted"),
+            (report("Security review", self.BASE, self.HEAD, ("medium", "accepted: decision card 1")),
+             "security-review.md", "a security finding is never accepted"),
+            (report("Review", self.BASE, self.HEAD).replace("None.", "Nothing to report."), "review.md",
+             "its \"Findings\" section cannot be read"),
+        ]
+        for text, name, expected in cases:
+            result = self.check(text, name)
+            self.assertEqual(result.returncode, 1, (expected, result.stdout))
+            self.assertIn(expected, result.stdout)
+
+    def test_a_medium_finding_accepted_on_a_card_is_ok_in_the_review(self):
+        result = self.check(report("Review", self.BASE, self.HEAD, ("medium", "accepted: decision card 2")), "review.md")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_another_file_or_another_option_stops(self):
+        self.assertEqual(self.check("# Notes\n", "notes.md").returncode, 2)
+        result = subprocess.run([sys.executable, str(CONDITIONS), "--report", "review.md", "--task", "t1"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        result = subprocess.run([sys.executable, str(CONDITIONS), "--report", "/nonexistent/review.md"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
 
 
 class CardTest(unittest.TestCase):

@@ -172,6 +172,19 @@ class PostFindingsTest(unittest.TestCase):
         self.assertIn(f"<!-- keyturn-findings: review {blob} {commit} -->", post["body"])
         self.assertIn(f"https://github.com/owner/project/blob/{commit}/keyturn/internal/review.md", post["body"])
 
+    def test_a_range_the_merge_conditions_refuse_is_not_read_here_either(self):
+        # The rehearsal's line (#229): text after the range. The conditions count no range on it, so neither does this.
+        self.put("keyturn/internal/review.md", REPORT.format(base=self.base, head=self.developer, status="open").replace(
+            f"`{self.developer}`\n", f"`{self.developer}` (round 3, after the earlier report)\n"))
+        commit = self.commit("docs(review): review delivery-1")
+        self.pushed()
+        result = self.run_script("delivery-1", "review", commit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [post] = self.posts()
+        self.assertFalse(post.get("comments"), post)
+        self.assertIn("#### F-1: Unclear name", post["body"])
+        self.assertIn("Reviewed change: not read", post["body"])
+
     def test_a_mention_in_the_report_notifies_nobody(self):
         commit = self.report()
         self.assertEqual(self.run_script("delivery-1", "review", commit).returncode, 0)
