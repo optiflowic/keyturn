@@ -34,6 +34,7 @@ Paths below that start with `../../` are relative to the folder of this `SKILL.m
 - An earlier `keyturn/internal/security-review.md`, if there is one (a rerun), and the commit this skill reported for it.
 - The task's state file `keyturn/internal/state/<task>.md`, if there is one: whether the design step is done ("When inputs are missing"). Not which commits are QA's: `deliver` names them (step 3).
 - `../../templates/internal/review.md` in keyturn, not in the project. Follow every comment in it.
+- keyturn's report check, `gates/conditions.sh` in keyturn (two folders above this skill's folder), run in step 8.
 
 ## Outputs
 
@@ -147,10 +148,12 @@ Until the gate exists, there are no scan results. Write, under "Scan triage", wh
 
 Start from `../../templates/internal/review.md`, write `keyturn/internal/security-review.md` in English, and remove the template's comments and placeholders.
 
-- Title `# Security review: <task or issue>`, "Reviewed by: security", "Reviewed change: `<base>`..`<head>`", and "Compared against": the documents you used, with links.
+- Title `# Security review: <task or issue>`, "Reviewed by: security", "Reviewed change: `<base>`..`<head>`", and "Compared against": the documents you used, with links. The "Reviewed change" line has the range and nothing after it, on a rerun too: the merge conditions read it, and refuse a line with more. Anything you need to say about the range (the round, the documents' commit, an earlier report) goes on a line of its own, or under "Missing inputs" or "Summary".
 - **Missing inputs**: every input that was missing or not run, and what you did instead.
 - **Summary**: the number of findings by severity, whether any blocks delivery, and what was not verified (scans that did not run, threats with no evidence, parts you could not run).
 - Keep the "Security" section; this report is the security role's.
+
+Before committing, check the report's form with keyturn's report check, using its full path: `conditions.sh --report keyturn/internal/security-review.md`. It reads the report as the merge conditions do (ADR 0079 in keyturn's `docs/adr/`) and prints `ok`, or each problem on a line of its own (for example, a "Reviewed change" line with text after the range, or a severity or status that is not one of the template's words). Fix every problem it prints, in the report only, and run it again until it prints `ok`. An open finding is not a problem it prints: open findings are what the report is for. When it cannot run (its exit 2), say so in step 9, with what it printed, and commit anyway.
 
 Update each threat's "Status" in the threat model (step 5). Commit the report and the threat model together, and only them, so that uncommitted work of anyone else stays out of the commit: `git add -- keyturn/internal/security-review.md keyturn/internal/threat-model.md`, then `git commit -- keyturn/internal/security-review.md keyturn/internal/threat-model.md`. Give the commit a message, so that it does not open an editor: `git commit -m "docs(security-review): review <task or issue>" -- <the same paths>`. The report is new on the first review, so it must be added first. Without a threat model, leave its path out of both commands. If neither file changed (a rerun that found the same), there is nothing to commit: say so, and give the commit of the earlier report.
 

@@ -11,6 +11,7 @@ Template: review findings (internal). Filled in by the reviewer, or by the secur
 # <Review | Security review>: <task or issue>
 
 - Reviewed by: <reviewer | security>
+<!-- Nothing after the range on this line: the merge conditions read it as exactly <base>..<head>. -->
 - Reviewed change: <base commit>..<head commit>
 - Compared against: <the documents used, with links: design.md, conventions.md, threat-model.md, ADRs>
 
