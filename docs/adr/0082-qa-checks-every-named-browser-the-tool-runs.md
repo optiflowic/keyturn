@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-01
-- Supersedes: in [0069](0069-qa-checks-the-screens-end-to-end-in-a-browser.md), that QA uses one browser engine unless the design names more: it uses every browser the requirements name that the tool can run, and the profile's default one only when they name none of those; and how many screenshots it takes (one set per browser for the look)
+- Supersedes: in [0069](0069-qa-checks-the-screens-end-to-end-in-a-browser.md), that QA uses one browser engine unless the design names more: it uses every browser the requirements name that the tool can run, and the profile's default one only when they name none of those; how many screenshots it takes (one set per browser for the look); and that a browser that cannot be installed, downloaded, or started leaves its criteria `not tested`, when another browser ran (they are `partly tested`)
 
 ## Context
 
@@ -27,7 +27,7 @@ Option 1.
 
 **Which browsers.** The named browsers are those `requirements.md` says must work, by name or by the system or device they run on (for example "Firefox", "Safari on an iPhone"), in a requirement, a criterion, or the look, and not those it puts out of scope. They apply to every criterion done on the screens and every look criterion, unless the text limits them to some. Words such as "a phone" or "a computer", with no browser, system, or device named, mean the design's checked widths, not a device.
 
-QA checks each of those criteria in every named browser the tool can run. The tool can run a named browser when the profile (or the tool's ADR) says that a browser the tool drives stands for it: the same engine, on a kind of system the profile names, at a version the requirements allow. QA never decides it itself, and an emulated device never stands for the device. When the requirements name no browser, or none the tool can run, QA uses the profile's default one.
+QA checks each of those criteria in every named browser the tool can run. The tool can run a named browser when the profile (or the tool's ADR) says that a browser the tool drives stands for it: the same engine, on a kind of system the profile names, at a version the requirements allow. QA never decides it itself, and an emulated device never stands for the device. When the requirements name no browser, or none the tool can run, QA uses the profile's default one. Named browsers that the same browser of the tool stands for run once.
 
 **The result.** `pass` needs the whole criterion to pass in every named browser. A failure in any browser is `fail`, with the browser named. When everything passed in the browsers that ran but a named one is left (a real device, a browser the tool does not support or that stands only for another system, a version it does not have), the criterion is `partly tested`, never `pass`. "Untested areas" names the browser, why the tool cannot run it, and the criteria and their requirements' priorities. It goes to the client as a check of the acceptance guide, one check per browser or device, whose steps cover all its criteria.
 
