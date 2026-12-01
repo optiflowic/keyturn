@@ -105,7 +105,7 @@ Leave "None." only when every criterion was tested.
 ## Working tree after the run
 
 <!--
-What `git status --porcelain` showed after the deliverable ran as "How to run" says and every test ran, outside QA's own work (tests in QA's folders, this report, the screenshots) (ADR 0081 in keyturn's `docs/adr/`).
+What `git status --porcelain` showed after the deliverable ran as "How to run" says and every test ran: only the paths the deliverable wrote, not QA's own work (tests in QA's folders, this report, the screenshots) or what the test tools write (ADR 0081 in keyturn's `docs/adr/`).
 "Clean." when it showed nothing else. Otherwise one line per path the run left, with the step of "How to run" that was running when it appeared:
 the client would leave the same file when trying the deliverable, so, with `deliver`, the work goes back to the developer.
 -->
