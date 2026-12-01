@@ -30,6 +30,7 @@ Based on requirements version <n>. Test report: <link to test-report.md>. Delive
 <!--
 Only the acceptance criteria that QA's test report marks `not tested` or `partly tested`, when the client can check them before accepting. A criterion that needs what comes after the delivery (for example, the client's own server) is not a check here: the test report and the delivery report say what was not checked and what the client can do.
 - One heading per check, the checks of Must requirements first. One check can cover several criteria only when the same steps check all of them.
+- A browser or device the requirements name that our tester could not use is one check of its own, which covers every criterion it leaves: its steps open each page there once and do what those criteria say, and its priority is the highest of their requirements'. A check with steps the tester already passed in other browsers says so in "Why we ask you" (ADR 0082).
 - "Why we ask you" says, in plain words, why our tester could not check it (from QA's "Untested areas"), and for "partly tested", which part the tester checked.
 - "Priority" is the requirement's approved priority. A check of a Nice to have requirement may be skipped; a skipped check does not block acceptance.
 - Steps are things the client does and sees, numbered, one action per step. The expected result must be something the client can observe, not "works correctly".

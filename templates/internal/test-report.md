@@ -31,7 +31,7 @@ Otherwise delete the note.
 
 <!--
 One row per acceptance criterion that is not removed.
-- Result is pass, fail, partly tested (tests ran and passed for only part of the expected result), or not tested. A "partly tested" or "not tested" row is also listed under "Untested areas" with what was not tested and why.
+- Result is pass, fail, partly tested (tests ran and passed for only part of the expected result, or in only some of the browsers the requirements name), or not tested. A "partly tested" or "not tested" row is also listed under "Untested areas" with what was not tested and why.
 - "Tests" says where the tests for the criterion are (files or test names). QA's tests are only in the folders listed under "QA's tests" in design.md.
 Without a specification, use one row per observed behavior instead, with a short name in place of the AC-n ID.
 -->
@@ -59,9 +59,25 @@ Without a specification, use one heading per observed behavior, with its short n
 - Observed: <what the tests saw>
 - Screenshots: `ac-<n>-<what>.png`: <what it shows> | none
 
+## Browsers
+
+<!--
+The browsers the criteria done on the screens and the look's criteria were checked in (ADR 0082 in keyturn's `docs/adr/`).
+One row per browser or device the requirements name as one that must work. "Ran" is the browser the E2E tool drove that stands for it, with its version, or "left to the client: <why the tool cannot run it>", or "not run: <why>" for one it can run that was not downloaded or did not start.
+When the requirements name none, or none the tool can run, add a row with "none named" (or "none the tool can run") and the default one that ran.
+Every criterion of a row that did not run is "partly tested" ("fail" or "not tested" where that applies), never "pass", and is under "Untested areas".
+Without screens, replace the line and the table with "None (no screens)."
+-->
+
+- E2E tool: <the tool and its version | none: <why>>
+
+| Named in the requirements | Ran | Criteria |
+|---|---|---|
+| <browser or device> | <browser and version \| left to the client: why \| not run: why> | <AC-n, ... \| every criterion done on the screens, and the look's> |
+
 ## Failures
 
-<!-- One heading per failed criterion: what was done, what was expected, and what happened. Leave "None." when nothing failed. -->
+<!-- One heading per failed criterion: what was done, what was expected, and what happened, and in which browser, when it was not all of them. Leave "None." when nothing failed. -->
 
 ### AC-<n>: <short title>
 
@@ -74,14 +90,13 @@ Without a specification, use one heading per observed behavior, with its short n
 <!--
 The look's criteria, checked end to end on the screens in a real browser, with the E2E tool the design lists (ADR 0069 in keyturn's `docs/adr/`): one row per acceptance criterion that the design's "How the look's criteria are met" has a row for, in this task's scope.
 - "Widths" are the design's "Checked widths": the phone and desktop widths, and each breakpoint and one pixel below it.
-- "Measured" is what the tests measured in the browser and its result, the values from the design's row included (for example, "4 px between each label and its field: pass").
+- "Measured" is what the tests measured in each browser under "Browsers" and its result (said once when it was the same in all of them), the values from the design's row included (for example, "4 px between each label and its field: pass").
 - "Judged from the screenshots" is what no measurement covers, and QA's judgment of it from the screenshots.
 - "Screenshots" names the files in `keyturn/client/evidence/<task>/` that show the criterion, each with what it shows (for example, "`sign-in-360-focus.png`: the username field marked").
 - A criterion that could not be checked (no browser, no checked widths, no E2E tool) has "not tested: <why>" in "Measured" and "Judged from the screenshots", and no screenshots; it is under "Untested areas" too.
-The criterion's result is in "Results" too. Without screens, replace the table and the browser line with "None (no screens)."
+The criterion's result is in "Results" too. Without screens, replace the table and the screenshots line with "None (no screens)."
 -->
 
-- Browser: <the browser and its version, and the E2E tool that drove it | none: <why>>
 - Screenshots: `keyturn/client/evidence/<task>/`
 
 | Criterion | Widths | Measured | Judged from the screenshots | Screenshots |
