@@ -117,8 +117,8 @@ A change comes from the developer (in the handoff notes), the reviewer, or the a
 
 1. Decide whether the change is needed. Code that breaks a rule is fixed in the code; "to make the check pass" is never a reason to change a rule. If it is not needed, report why and stop.
 2. Write an ADR in `keyturn/internal/adr/` from `templates/internal/adr.md`: the rule, the options considered, and why the change keeps the code readable and safe. For a suppression, name the file, the rule, and why the code cannot meet it. If the change touches anything in "Guardrails" 2 (dependencies, external services, authentication, authorization, data handling, deleting data), set "Needs client agreement" to yes; nothing that depends on it starts before the client agrees.
-3. Change the tool configs and `conventions.md` as the ADR says. Never change or reuse a checklist ID; mark a removed check "(removed)" with its ADR. Add a row under "Changes".
-4. Check as in step 6, and commit the ADR, `conventions.md`, and the configs together.
+3. Change the tool configs, the `.gitignore` files (step 4, "What Git ignores", for example for a folder the design's "Files it writes when it runs" now names), and `conventions.md` as the ADR says. Never change or reuse a checklist ID; mark a removed check "(removed)" with its ADR. Add a row under "Changes".
+4. Check as in step 6, and commit the ADR, `conventions.md`, the configs, and the `.gitignore` files together.
 
 ## When inputs are missing
 
