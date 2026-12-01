@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-01
+- Supersedes: [0039](0039-conventions-writes-gitignore.md) in part (the entries `conventions` may write in a `.gitignore`)
 
 ## Context
 
@@ -22,7 +23,7 @@ Option 1:
 - `design` names, in a section "Files it writes when it runs", every file or folder the deliverable writes when it runs (a database with the files its engine writes next to it, logs, uploads, caches), with its part, its default path, and how a person sets another path. The default is either outside the repository, or a folder of its own at the top of the part's folder (for example `api/data/`), which the deliverable creates when it is missing, and which is neither inside "Areas the work may change" nor inside "QA's tests". The section says "None." when the deliverable writes nothing.
 - `conventions` adds each such folder inside the repository to the part's `.gitignore`, next to the profile's entries and the build output. These are the only other entries "Ignore nothing else" allows.
 - The developer uses the design's defaults in the code, in "How to run", and in every document of theirs that says how to start the deliverable (such as the README), and, after following "How to run" in a fresh clone, checks that `git status --porcelain` there prints nothing.
-- QA runs the deliverable with the paths "How to run" gives, as the client will, instead of moving its data out of the repository. After its run, every path `git status --porcelain` shows that the deliverable wrote (not QA's own work, and not what its test tools write) is listed in the test report under "Working tree after the run", and then deleted. A listed path sends the work back to the developer, as a failing criterion does.
+- QA keeps the files the design names in a new folder outside the repository, so that each run starts with no data and never touches data someone left in the repository, and runs every other step as "How to run" says. After its run, every path `git status --porcelain` shows that a step or the deliverable left (not QA's own work, and not what its test tools write) is listed in the test report under "Working tree after the run", and then removed. A listed path sends the work back to the developer, as a failing criterion does.
 - The acceptance guide uses the paths "How to run" gives, so following it, for its checks or for "Try it yourself", leaves the working tree clean.
 - The profiles' `README.md` give an example: for `go`, a SQLite database in `data/`; for `react-spa`, nothing by default, since the pages keep their data in the browser.
 
@@ -30,7 +31,7 @@ Option 1:
 
 - The design is where every other part of the deliverable's shape is decided, and the only role before `conventions` that knows what the deliverable writes. Naming the files there lets `conventions` ignore them without guessing, and lets QA tell a leftover from a named file.
 - A folder of its own covers the files a database engine writes next to its main file (for SQLite, `-wal`, `-shm`, and `-journal`), which a single file entry would miss, and keeps the `.gitignore` entry from hiding anything else. Outside the areas and QA's folders, it never hides code or tests from the tools that skip ignored files.
-- QA runs the deliverable as the client does, so its check is the one that catches what the client would hit, before the client sees it. Moving its data out of the repository hid exactly that.
+- QA runs every step of "How to run" as the client does, so its check catches a file the design does not name, or a leftover of a build step, before the client sees it. The named files' defaults are checked where nothing is at stake: in the developer's fresh clone, and by the `.gitignore` `conventions` writes from the design. QA keeps the named files out of the repository, so that a rerun never sees an earlier run's data, or the client's.
 
 ## Consequences
 
