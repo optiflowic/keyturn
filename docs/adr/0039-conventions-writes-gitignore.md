@@ -1,6 +1,6 @@
 # 0039. `conventions` writes the project's `.gitignore` files
 
-- Status: accepted; what a `conventions` commit may change superseded by [0040](0040-profile-tools-at-conventions-versions.md) (also the files a profile installs its tools with)
+- Status: accepted; what a `conventions` commit may change superseded by [0040](0040-profile-tools-at-conventions-versions.md) (also the files a profile installs its tools with); the entries `conventions` may write in a `.gitignore` superseded by [0081](0081-files-the-deliverable-writes-when-it-runs.md) (also the folders the deliverable writes in when it runs)
 - Date: 2026-11-22
 
 ## Context

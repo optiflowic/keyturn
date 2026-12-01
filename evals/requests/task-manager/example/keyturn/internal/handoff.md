@@ -37,8 +37,8 @@ Changing, deleting, and hiding tasks (R-5, R-6, R-9) are left for delivery 2. Th
 
 1. Install the Go version required by `api/go.mod` and the Node.js version required by `web/package.json` (its `engines` field).
 2. In `web/`, run `npm ci --ignore-scripts` and `npm run build`.
-3. In `api/`, run `go run ./cmd/server -db ./tasks.db -addr localhost:8080`.
-4. Open `http://localhost:8080` in a browser. The database file is created on first start.
+3. In `api/`, run `go run ./cmd/server -addr localhost:8080`.
+4. Open `http://localhost:8080` in a browser. The database is created in `api/data/` on first start, which Git ignores.
 5. Run the existing tests with `go test ./...` in `api/` and `npm test` in `web/`.
 
 ## Notes for the next role

@@ -85,6 +85,12 @@ Sign-up, sign-in, and task list pages. Task titles are rendered as React text, n
 | due_date | date | optional |
 | done | boolean | |
 
+## Files it writes when it runs
+
+| What | Part | Default path | How to change it |
+|---|---|---|---|
+| the SQLite database, `tasks.db`, and the `tasks.db-wal` and `tasks.db-shm` files SQLite writes next to it | Storage | `api/data/` (`data/tasks.db`, from `api/`, where the server is started; the server creates the folder when it is missing) | the `-db` option |
+
 ## Libraries and external services
 
 | Name | Version | Kind | Purpose | Serves | New | Check |

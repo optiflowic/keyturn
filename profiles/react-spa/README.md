@@ -85,6 +85,10 @@ The design's "Look" section names the styling method and the token file the code
 
 A method or UI library whose theme cannot take the values the design's tokens decide from the token file without repeating them does not keep the principles; the design asks the client on a decision card when the client named it.
 
+## Files the deliverable writes when it runs
+
+A single-page application writes no file when it runs: the pages keep what they store in the browser, and the development server writes only under `node_modules/`. So the design's "Files it writes when it runs" is "None." for a `react-spa` part by default ([ADR 0081](../../docs/adr/0081-files-the-deliverable-writes-when-it-runs.md)). The build output, `dist/`, is in the `.gitignore` already.
+
 ## QA's tests
 
 QA's tests live in `qa/` at the root of the part (for a part `web`, `web/qa/**`), as Vitest test files whose names end in `.test.ts` or `.test.tsx`. They test the pages and the code through what the application's modules export (for example, rendering an exported component with Testing Library in `jsdom`), never by changing the application's code. `vitest run` runs them with the rest, so a failing QA test fails the `test` check. QA's Playwright E2E tests are in `qa/e2e/` (below). The design names this folder under "QA's tests", and never under "Areas the work may change": list the developer's paths in the part one by one (`web/src/**`, `web/index.html`, `web/package.json`, `web/package-lock.json`, `web/vite.config.ts`, `web/public/**`), never `web/**`.

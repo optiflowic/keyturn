@@ -50,6 +50,10 @@ Go modules have no install scripts: `go get`, `go mod download`, `go build`, and
 
 Every file named under `protected` in `profile.json` may change only in the standards role's commits: the `golangci-lint` configs (`.golangci.yml`, `.yaml`, `.toml`, `.json`), `staticcheck.conf`, and Semgrep rule files (`.semgrep.yml`, `.semgrep.yaml`, `.semgrep/`), wherever they are in the repository. A config `conventions` writes under any other name stops the gate (the commit changes a path a `conventions` commit may not), so write the rules only in these files. The gate does not run Semgrep during the MVP: a rule only Semgrep can express is not enforced yet, and is listed in `conventions.md` as waiting.
 
+## Files the deliverable writes when it runs
+
+The design names every file a Go part writes when it runs, under "Files it writes when it runs", with its default path ([ADR 0081](../../docs/adr/0081-files-the-deliverable-writes-when-it-runs.md)). For example, a SQLite database goes in a folder of its own at the top of the part, `data/` (for a part `api`, `api/data/tasks.db`, which SQLite writes `tasks.db-wal`, `tasks.db-shm`, or `tasks.db-journal` next to), and the server creates the folder when it is missing (`os.MkdirAll`). `conventions` adds `/data/` to the part's `.gitignore`, so running the server leaves the working tree clean. This profile names no other `.gitignore` entry. A plain `go build` of a command writes its binary into the current folder, so "How to run" starts the server with `go run`, or builds it with `-o` to a path outside the repository.
+
 ## QA's tests
 
 QA's tests live in `qa/` at the root of the part (for a part `api`, `api/qa/**`), as a Go package of their own whose files all end in `_test.go`. They test the deliverable through what it exports or through its HTTP interface (for example, with `net/http/httptest` on the exported handler), never through its unexported code. `go test ./...` runs them with the rest, so a failing QA test fails the `test` check. The design names this folder under "QA's tests", and never under "Areas the work may change".

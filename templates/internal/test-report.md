@@ -102,6 +102,16 @@ Leave "None." only when every criterion was tested.
 - <what was not tested>: <why>
   - Question for the design: <what the design leaves open that a test needs, only when the design leaves it open; otherwise delete this line>
 
+## Working tree after the run
+
+<!--
+What `git status --porcelain` showed after the deliverable ran as "How to run" says and every test ran: every path a step of "How to run" left (a built program) or the deliverable wrote, not QA's own work (tests in QA's folders, this report, the screenshots) or what the test tools write (ADR 0081 in keyturn's `docs/adr/`).
+"Clean." when it showed nothing else. Otherwise one line per path the run left, with the step of "How to run" that was running when it appeared:
+the client would leave the same file when trying the deliverable, so, with `deliver`, the work goes back to the developer.
+-->
+
+- <path>: <the step of "How to run">
+
 ## Test counts
 
 <!-- Used by the gate to detect dropped tests or coverage (phase 4). Leave a value as "not measured" if the stack cannot measure it. -->

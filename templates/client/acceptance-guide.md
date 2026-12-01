@@ -54,6 +54,8 @@ Expected result: <what the client sees or what happens>
 
 <!--
 What the client needs to open the deliverable, for the checks above and for trying it: how to open or start it, test accounts, sample data, in numbered steps.
+Start it with the paths "How to run" gives for the files it writes when it runs (a database, uploads), never another path inside the repository,
+so that following this guide, for the checks or for trying it, as often as the client likes, leaves their working tree clean (ADR 0081 in keyturn).
 Never write a real password or secret here; say where to find it instead.
 Leave the section with "Nothing to prepare." when there is nothing.
 -->
