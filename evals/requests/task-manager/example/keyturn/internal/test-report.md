@@ -105,6 +105,10 @@ None.
 - The look (R-10, Must) and the steps of AC-1 to AC-4, AC-7, and AC-9 in Firefox and Safari: the browser tests ran in Chromium only.
 - The `Secure` cookie over HTTPS: the tests run on `localhost` without HTTPS. The client sets up HTTPS on their server, after the delivery.
 
+## Working tree after the run
+
+Clean.
+
 ## Test counts
 
 - Tests: 97 (33 Go, 7 web, 57 browser: 6 for the steps of AC-1 to AC-4, AC-7, and AC-9, and 51 for the look)

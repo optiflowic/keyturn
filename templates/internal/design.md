@@ -63,6 +63,23 @@ Leave the section with "No stored data." when there is none.
 |---|---|---|
 | <field> | <type> | <notes> |
 
+## Files it writes when it runs
+
+<!--
+Every file or folder the deliverable writes when it runs: a database (with the files its engine writes next to it), logs, uploads, caches (ADR 0081 in keyturn).
+Build output and what the package manager installs are not listed here: the stack profile names them for the .gitignore.
+- Default path: relative to the repository root, and the folder the part is started in when the path is relative.
+  Either outside the repository, or a folder of its own at the top of the part's folder (for example `api/data/`), never a file alone in the part's folder.
+  A folder inside the repository is never inside "Areas the work may change" or "QA's tests", directly or through a glob;
+  the deliverable creates it when it is missing, and conventions adds it to the part's .gitignore, so running the deliverable leaves the working tree clean.
+- How to change it: the option or environment variable a person uses to set another path.
+Leave the section with "None." when the deliverable writes nothing when it runs.
+-->
+
+| What | Part | Default path | How to change it |
+|---|---|---|---|
+| <what is written, for example the SQLite database and its -wal and -shm files> | <part> | `<folder>/` | <for example the `-db` option> |
+
 ## Libraries and external services
 
 <!--
