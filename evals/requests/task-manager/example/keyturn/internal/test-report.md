@@ -89,7 +89,7 @@ See Look.
 
 | Named in the requirements | Ran | Criteria |
 |---|---|---|
-| none named | Chrome Headless Shell | AC-1 to AC-4, AC-7, AC-9, and AC-10 to AC-13 |
+| none named | Chrome Headless Shell, on macOS: the same engine as Chrome (Chromium); Chrome itself did not run | AC-1 to AC-4, AC-7, AC-9, and AC-10 to AC-13 |
 
 ## Failures
 

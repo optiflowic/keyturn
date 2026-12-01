@@ -63,8 +63,8 @@ Without a specification, use one heading per observed behavior, with its short n
 
 <!--
 The browsers the criteria done on the screens and the look's criteria were checked in (ADR 0082 in keyturn's `docs/adr/`).
-One row per browser or device the requirements name as one that must work. "Ran" is the browser the E2E tool drove that stands for it, with its version, or "left to the client: <why the tool cannot run it>", or "not run: <why>" for one it can run that was not downloaded or did not start.
-When the requirements name none, or none the tool can run, add a row with "none named" (or "none the tool can run") and the default one that ran.
+One row per browser or device the requirements name as one that must work. "Ran" is the browser the E2E tool drove that stands for it, with its version and the system it ran on, and, when it is not the named browser itself, that it has the same engine and the named browser itself did not run (the client's test report says so too), or "left to the client: <why the tool cannot run it>", or "not run: <why>" for one it can run that was not downloaded or did not start.
+When the requirements name none, or none the tool can run, add a row with "none named" (or "none the tool can run") and the default one that ran, with the browser whose engine it has.
 Every criterion of a row that did not run is "partly tested" ("fail" or "not tested" where that applies), never "pass", and is under "Untested areas".
 Without screens, replace the line and the table with "None (no screens)."
 -->
@@ -73,7 +73,7 @@ Without screens, replace the line and the table with "None (no screens)."
 
 | Named in the requirements | Ran | Criteria |
 |---|---|---|
-| <browser or device> | <browser and version \| left to the client: why \| not run: why> | <AC-n, ... \| every criterion done on the screens, and the look's> |
+| <browser or device> | <browser, version, and system; same engine as <named browser>, which did not run \| left to the client: why \| not run: why> | <AC-n, ... \| every criterion done on the screens, and the look's> |
 
 ## Failures
 
