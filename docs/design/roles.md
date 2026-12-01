@@ -41,7 +41,7 @@ Quality and security checks are split between mechanical gates and separate role
 | Tests pass, lint, formatting, complexity limits | Gate (mechanical) |
 | Known vulnerability patterns (SAST), vulnerable dependencies (SCA), leaked secrets | Gate (mechanical) |
 | Behavior matches the requirements | QA |
-| The screens, end to end in a real browser, with the E2E tool the stack profile or the design names, and screenshots as evidence for the client: every criterion done on the screens, and the look's criteria at the design's checked widths | QA ([ADR 0069](../adr/0069-qa-checks-the-screens-end-to-end-in-a-browser.md), [ADR 0070](../adr/0070-client-test-report-and-acceptance-without-required-checks.md)) |
+| The screens, end to end in a real browser, with the E2E tool the stack profile or the design names, and screenshots as evidence for the client: every criterion done on the screens, and the look's criteria at the design's checked widths, in every browser the requirements name that the tool can run, the rest left `partly tested` for the client ([ADR 0082](../adr/0082-qa-checks-every-named-browser-the-tool-runs.md)) | QA ([ADR 0069](../adr/0069-qa-checks-the-screens-end-to-end-in-a-browser.md), [ADR 0070](../adr/0070-client-test-report-and-acceptance-without-required-checks.md)) |
 | Security issues tools cannot find (authorization logic, data isolation between users, business-logic abuse), and whether the threat model's mitigations are implemented | Security |
 | Design fit, readability, conventions | Reviewer |
 

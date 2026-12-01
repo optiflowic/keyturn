@@ -1,6 +1,6 @@
 # 0070. The client gets a test report with evidence for every criterion, the acceptance guide asks only for what QA could not check, and a delivery is limited by its number of acceptance criteria
 
-- Status: accepted
+- Status: accepted; one check per criterion, or per criteria the same steps check, and the maintainer's decision to go on without QA's check of the screens holding for the rest of the task, superseded by [0082](0082-qa-checks-every-named-browser-the-tool-runs.md) for browsers left
 - Date: 2026-11-27
 - Supersedes: in [0033](0033-delivery-documents-from-the-records.md), what `deliver`'s last step writes and may commit (also the client's test report), and what it does with more than about five "Must check" items; in [0046](0046-acceptance-record-conditions-check-and-merge-script.md), the documents the acceptance row covers (also the client's test report); in [0048](0048-default-branch-guarded-in-three-layers.md), that the detecting workflow checks from a fixed starting commit: the maintainer moves it, with the keyturn commit the workflows run, to a tip a passing run checked; in [0069](0069-qa-checks-the-screens-end-to-end-in-a-browser.md), "What the client gets": the screenshots are shown in the client's test report, not in the acceptance guide, and the client writes no result for them
 

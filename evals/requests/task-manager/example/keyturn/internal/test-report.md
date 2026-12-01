@@ -83,13 +83,20 @@ See Look.
 
 See Look.
 
+## Browsers
+
+- E2E tool: Playwright, the E2E tool of the `react-spa` profile, at the version pinned in `web/package.json` (the versions Playwright printed are not written in this example)
+
+| Named in the requirements | Ran | Criteria |
+|---|---|---|
+| none named | Chrome Headless Shell, on macOS: the same engine as Chrome (Chromium); Chrome itself did not run | AC-1 to AC-4, AC-7, AC-9, and AC-10 to AC-13 |
+
 ## Failures
 
 None.
 
 ## Look
 
-- Browser: Chrome Headless Shell, driven by Playwright, the E2E tool of the `react-spa` profile, at the versions pinned in `web/package.json` (the versions Playwright printed are not written in this example)
 - Screenshots: `keyturn/client/evidence/delivery-1/`
 
 | Criterion | Widths | Measured | Judged from the screenshots | Screenshots |
@@ -102,7 +109,7 @@ None.
 ## Untested areas
 
 - AC-5 (R-5, Must), AC-6 (R-6, Must), AC-8 (R-9, Nice): not in delivery 1 (planned for delivery 2).
-- The look (R-10, Must) and the steps of AC-1 to AC-4, AC-7, and AC-9 in Firefox and Safari: the browser tests ran in Chromium only.
+- The look (R-10, Must) and the steps of AC-1 to AC-4, AC-7, and AC-9 in Firefox and Safari: the requirements name no browser, and the browser tests ran in Chromium only.
 - The `Secure` cookie over HTTPS: the tests run on `localhost` without HTTPS. The client sets up HTTPS on their server, after the delivery.
 
 ## Working tree after the run

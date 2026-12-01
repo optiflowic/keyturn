@@ -32,7 +32,8 @@ Based on requirements version <n>. Acceptance guide: <link to acceptance-guide.m
 In a few lines, in plain words:
 - who tested: an independent tester who wrote the tests from the requirements only, without seeing the code;
 - what was tested: the version (the tested commit's short hash) and the date, from QA's report;
-- how: the deliverable was started and used as a person uses it (for screens, in a real web browser, named with its version from QA's report, at the widths it gives), plus tests through the deliverable's other interfaces where QA's report has them;
+- how: the deliverable was started and used as a person uses it (for screens, in real web browsers, at the widths QA's report gives: for each browser the requirements name, from "Browsers" in QA's report, what it was checked in, or that it was left and why; when they name none, what ran), plus tests through the deliverable's other interfaces where QA's report has them;
+- when what ran is not the named browser itself, a sentence that says so in words the client understands, never an engine's name alone: for example, "<browser>: we checked it in <engine, version>, a browser with the same engine (the part that shows the pages) as <browser>. We did not check it in <browser> itself." A system the requirements name that it did not run on is left: say which system it ran on, and that it did not run on the named one. When they name no browser, the same sentence about the browser whose engine ran;
 - the automated checks: the tests ran again, with the code style checks, on the final version (from the gate's log), and the result.
 -->
 
@@ -80,6 +81,7 @@ What we saw: <what the check observed>
 <!--
 The screenshots QA took when it checked the look's criteria on the pages (ADR 0069 in keyturn's `docs/adr/`), from `keyturn/client/evidence/<task>/`, so the client can see how the pages look before opening the deliverable.
 - One heading per page, in the order a person meets them. Under it, each screenshot as an image, with a short caption that says the width (for example, "On a phone (360 px wide)", "On a computer (1280 px wide)", "With the Tab key on the first field").
+- With more than one browser, one `####` heading per browser under each page, and the browser in each caption.
 - Say in one or two lines what QA checked on them, in plain words, and which criteria they are evidence for.
 Leave the section with "No screens in this delivery." only when the deliverable has none (QA's report says `None (no screens).`). When it has screens and QA's report names no screenshots, say that the tester could not take screenshots of the screens, and why, from QA's report; never write that there are no screens.
 -->
@@ -96,9 +98,9 @@ Leave the section with "No screens in this delivery." only when the deliverable 
 
 <!--
 Everything QA's report lists under "Untested areas" that concerns this delivery, in plain words, and why:
-- a criterion "partly checked" or "not checked", with the acceptance guide's check that asks you to check it;
+- a criterion "partly checked" or "not checked", with the acceptance guide's check that asks you to check it; a browser, system, or device the requirements name that was left is one item, with the criteria it leaves;
 - what needs what comes after the delivery (for example, your own server), with what you can do then;
-- what the checks did not cover (for example, other web browsers), when a reader could assume it was checked.
+- what the checks did not cover (for example, web browsers the requirements do not name, and each browser that was checked only in one with the same engine, by its own name: "<browser> itself"), when a reader could assume it was checked.
 Requirements outside this delivery are named in "Summary", not here.
 Leave "None." only when QA's report lists nothing for this delivery.
 -->
