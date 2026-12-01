@@ -33,7 +33,7 @@ In a few lines, in plain words:
 - who tested: an independent tester who wrote the tests from the requirements only, without seeing the code;
 - what was tested: the version (the tested commit's short hash) and the date, from QA's report;
 - how: the deliverable was started and used as a person uses it (for screens, in real web browsers, at the widths QA's report gives: for each browser the requirements name, from "Browsers" in QA's report, what it was checked in, or that it was left and why; when they name none, what ran), plus tests through the deliverable's other interfaces where QA's report has them;
-- when what ran is not the named browser itself, a sentence that says so in words the client understands, never an engine's name alone: for example, "<browser>: we checked it in <engine, version>, a browser with the same engine (the part that shows the pages) as <browser>. We did not check it in <browser> itself." When the requirements name a system and it ran on another one, say which it ran on, and that it did not run on the named one. When they name no browser, the same sentence about the browser whose engine ran;
+- when what ran is not the named browser itself, a sentence that says so in words the client understands, never an engine's name alone: for example, "<browser>: we checked it in <engine, version>, a browser with the same engine (the part that shows the pages) as <browser>. We did not check it in <browser> itself." A system the requirements name that it did not run on is left: say which system it ran on, and that it did not run on the named one. When they name no browser, the same sentence about the browser whose engine ran;
 - the automated checks: the tests ran again, with the code style checks, on the final version (from the gate's log), and the result.
 -->
 
@@ -98,7 +98,7 @@ Leave the section with "No screens in this delivery." only when the deliverable 
 
 <!--
 Everything QA's report lists under "Untested areas" that concerns this delivery, in plain words, and why:
-- a criterion "partly checked" or "not checked", with the acceptance guide's check that asks you to check it; a browser or device the requirements name that was left is one item, with the criteria it leaves;
+- a criterion "partly checked" or "not checked", with the acceptance guide's check that asks you to check it; a browser, system, or device the requirements name that was left is one item, with the criteria it leaves;
 - what needs what comes after the delivery (for example, your own server), with what you can do then;
 - what the checks did not cover (for example, web browsers the requirements do not name, and each browser that was checked only in one with the same engine, by its own name: "<browser> itself"), when a reader could assume it was checked.
 Requirements outside this delivery are named in "Summary", not here.
