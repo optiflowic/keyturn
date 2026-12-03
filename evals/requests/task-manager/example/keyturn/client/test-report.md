@@ -5,7 +5,7 @@ Based on requirements version 2. Acceptance guide: [acceptance-guide.md](accepta
 ## Summary
 
 Our tester checked all 10 acceptance criteria of delivery 1, and all of them passed. Each one below says how it was checked and shows what the tester saw.
-Not checked: the app in Chrome itself (the tester used a browser with the same engine), in Firefox, and in Safari, and signing in on your own server over HTTPS. Changing, deleting, and hiding tasks (R-5, R-6, R-9) come in delivery 2.
+Not checked: the app in Chrome itself (the tester used a browser with the same engine) and on a real phone (the tester checked the pages at a phone's width), and signing in on your own server over HTTPS. Changing, deleting, and hiding tasks (R-5, R-6, R-9) come in delivery 2.
 
 ## What you need to do
 
@@ -17,7 +17,7 @@ Not checked: the app in Chrome itself (the tester used a browser with the same e
 - **Who**: an independent tester, who wrote the tests from the requirements only, without seeing the code.
 - **What**: the version of 2026-11-08 (`9b02d4f`), the final one of delivery 1.
 - **How**: the tester started the app as the programmer's instructions say, and used its pages in a web browser as a person does: opening pages, typing, and pressing buttons, on a screen as wide as a computer's (1280 px). For how the pages look, they also opened every page as narrow as a phone (360 px). Where a page cannot show something, such as a block that ends after 15 minutes, the tests also asked the app directly, with a clock they can move.
-- **Browser**: the requirements name no browser, so the tester used one with the same engine as Chrome (the engine is the part that shows the pages; this one is called Chromium). They did not use Chrome itself.
+- **Browser**: Chrome on a computer, as the requirements say: we checked it in a browser with the same engine as Chrome (the engine is the part that shows the pages; this one is called Chromium). We did not check it in Chrome itself. On a phone, the requirements ask only that the pages fit its screen, which the tester checked at a phone's width, not on a phone.
 - **Automated checks**: the programmer's and the tester's tests ran again on the final version, with the code style checks, and passed.
 
 ## Results
@@ -208,5 +208,5 @@ Our tester opened each page in a web browser, as narrow as a phone (360 px) and 
 
 ## What we did not check
 
-- The pages in Chrome itself, Firefox, and Safari: our tester used only a browser with the same engine as Chrome (Chromium). You can open the pages in the browser you use, as the acceptance guide says under "Try it yourself".
+- The pages in Chrome itself, and on a real phone: our tester used only a browser with the same engine as Chrome (Chromium), and checked the pages at a phone's width. The requirements name no other browser. You can open the pages in the browser you use, as the acceptance guide says under "Try it yourself".
 - Signing in on your own server over HTTPS: the tests ran on one computer, without HTTPS. Signing in works only over HTTPS (or on the computer the app runs on), on purpose, to protect it. When you put the app on your server with HTTPS, sign in once to check it.

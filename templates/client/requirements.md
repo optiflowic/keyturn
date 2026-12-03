@@ -30,6 +30,7 @@ This status, and "What you need to do", describe this version as it was sent to 
 > [!IMPORTANT]
 > - <for example: read R-1 to R-6 and AC-1 to AC-9, check the priority of each requirement, and approve them, or tell us what to change>
 > - <with screens, in the first version: answer decision card n about the look. If you choose another option than our recommendation, we send a new version with it, and this one is not approved as it is>
+> - <when a card asks where it runs, or which browsers and devices must work: answer it, in the same way>
 
 ## Background
 
@@ -108,6 +109,40 @@ Required. How the screens should look, so that they are judged by criteria the c
 - UI library: <none | name | chosen by the architect>
 - Decided on: <decision card n: what you chose, or that you left it to us | our proposal; decision card n decides it>
 - Requirements: <R-n>, with <AC-n to AC-n>
+
+## Where it runs
+
+<!--
+Required, in every version, whether or not the request mentions it: where the deliverable will run, so that it is designed for an
+environment the client confirmed (keyturn's ADR 0083), and, with screens, the browsers and devices that must work (ADR 0084).
+- The PM proposes the most likely answer from the request: approving these requirements confirms it. When the request gives nothing
+  to propose from, or a wrong guess would change the structure a lot, the PM asks once, on one decision card with a recommendation,
+  sent with this version; the fields then give the recommendation, as a proposal. "Leave it to you" is a valid answer.
+- Where: "only on your own computer", "in the cloud", or "on your own servers (on-premises)".
+- Cloud: in the cloud, the provider, and whether you already use it (an account, services, people who know it), or "not decided"
+  (you leave it to the architect, and agree to it with the design); otherwise "not in the cloud".
+- Operated by: who runs it after delivery: your own people, another company, or nobody (for example, a tool you run by hand).
+- Constraints: your internal rules, where data may be kept (a country or region, an approved provider), and anything else
+  the environment must meet, or "none you told us".
+- Decided on: where these four come from: your request, which approving this version confirms; the decision card and what you chose
+  or that you left it to us; or "our proposal; decision card n decides it".
+- Browsers and devices: with screens, those that must work, by name or by the system or device they run on, the current version
+  unless you need an older one. Without screens: "none (no screens)", and no line after it.
+- What our tests cannot check: which of those our tester cannot use (any browser on a real phone or tablet, an operating system
+  named), and what it means for you: a check you do by hand at acceptance, one per browser or device. Say also that browsers on a
+  computer are checked with browsers of the same engine, not the branded ones. "Nothing" when nothing is left to you.
+- Browsers decided on: as "Decided on", for the browsers and devices.
+- Deploying is not part of the work: you, or whoever you choose, do it. A change to this section later is a change to the requirements.
+-->
+
+- Where: <only on your own computer | in the cloud | on your own servers (on-premises)>
+- Cloud: <provider, and whether you already use it | not decided | not in the cloud>
+- Operated by: <your own people | another company | nobody: you run it by hand>
+- Constraints: <what the environment must meet | none you told us>
+- Decided on: <your request: what it says, confirmed by approving this version | decision card n: what you chose, or that you left it to us | our proposal; decision card n decides it>
+- Browsers and devices: <for example: the current Chrome and Safari on a computer, and Safari on an iPhone | none (no screens)>
+- What our tests cannot check: <which of them, and what it means for you | nothing>
+- Browsers decided on: <your request: what it says, confirmed by approving this version | decision card n: what you chose, or that you left it to us | our proposal; decision card n decides it>
 
 ## Out of scope
 

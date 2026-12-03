@@ -176,6 +176,17 @@ Every page is laid out neatly, on a computer and on a phone: labels sit with the
 - Decided on: decision card 3: you left it to us, so we took our recommendation, a tidy minimum without a UI library
 - Requirements: R-10, with AC-10 to AC-13
 
+## Where it runs
+
+- Where: on your own servers (on-premises): one small server you run yourself
+- Cloud: not in the cloud
+- Operated by: you
+- Constraints: none you told us
+- Decided on: your request: "I will run it myself on a small server, so I do not need help with hosting", confirmed by approving this version
+- Browsers and devices: the current Chrome on a computer. On a phone, only that the pages fit its screen (AC-12), in any browser.
+- What our tests cannot check: nothing is left to you. Our tester checks Chrome with a browser of the same engine, not Chrome itself, and checks the pages at a phone's width, not on a real phone. You may open the pages in your Chrome and on your phone when we deliver, as the acceptance guide says, but you do not have to.
+- Browsers decided on: decision card 4: Chrome on a computer, and the pages fit a phone's screen
+
 ## Out of scope
 
 - Resetting a forgotten password
@@ -189,4 +200,4 @@ Every page is laid out neatly, on a computer and on a phone: labels sit with the
 | Version | Date | Change |
 |---|---|---|
 | 1 | 2026-11-08 | First version |
-| 2 | 2026-11-08 | R-1, R-2, AC-1, AC-9: sign up and sign in with a username instead of an email address, so that the app keeps no email address; a username cannot contain `@`, so that it is never an email address (AC-9 added); Misuse and Out of scope updated to match. The PM proposed it. Look: your answer on decision card 3 written in. |
+| 2 | 2026-11-08 | R-1, R-2, AC-1, AC-9: sign up and sign in with a username instead of an email address, so that the app keeps no email address; a username cannot contain `@`, so that it is never an email address (AC-9 added); Misuse and Out of scope updated to match. The PM proposed it. Look: your answer on decision card 3 written in. Where it runs: the browsers and devices you chose on decision card 4 written in. |

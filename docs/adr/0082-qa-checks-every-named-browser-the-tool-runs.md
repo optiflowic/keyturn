@@ -1,6 +1,6 @@
 # 0082. QA checks the screens in every browser the requirements name that the E2E tool can run, and a criterion with a browser left is partly tested
 
-- Status: accepted
+- Status: accepted; where the named browsers are written superseded by [0084](0084-requirements-name-the-browsers-and-devices.md): also in the requirements' "Where it runs" section
 - Date: 2026-12-01
 - Supersedes: in [0069](0069-qa-checks-the-screens-end-to-end-in-a-browser.md), that QA uses one browser engine unless the design names more: it uses every browser the requirements name that the tool can run, and the profile's default one only when they name none of those; how many screenshots it takes (one set per browser for the look); and that a browser that cannot be installed, downloaded, or started leaves its criteria `not tested`, when another browser ran (they are `partly tested`); in [0070](0070-client-test-report-and-acceptance-without-required-checks.md), one check of the acceptance guide per criterion, or per criteria the same steps check: a browser or device left is one check for all the criteria it leaves; and that the maintainer's one decision to go on without QA's check of the screens holds for the rest of the task
 
