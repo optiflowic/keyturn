@@ -28,7 +28,7 @@ Anything you try here is up to you; there is nothing to record. Anyone can see w
 - Sign-up and sign-in pages: open `http://localhost:8080`, sign up with a username of your choice, sign out, and sign in again.
 - Your task list: add a few tasks, with and without a due date, and reload the page.
 - Privacy: sign up a second account in another browser, or after signing out, and look at its list.
-- In your own browser and on your phone: open the pages in the browser you use every day, and on your phone if the app runs where your phone can reach it. Our tester used only a browser with the same engine as Chrome, not Chrome itself.
+- In your own browser and on your phone: open the pages in the browser you use every day, and on your phone if the app runs where your phone can reach it. Our tester used only a browser with the same engine as Chrome, not Chrome itself, and checked the pages at a phone's width, not on a phone.
 
 ## If something is wrong
 

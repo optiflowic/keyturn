@@ -7,7 +7,7 @@
 
 ## Context
 
-Accounts and tasks must be stored. The client runs the app on one small server for a few people, and does not want to manage extra services. Storing data needs a new dependency, which always needs the client's approval.
+Accounts and tasks must be stored. The client runs the app on one small server for a few people, on their own servers and operated by them ("Where it runs" in the requirements), and does not want to manage extra services. Storing data needs a new dependency, which always needs the client's approval.
 
 ## Options considered
 

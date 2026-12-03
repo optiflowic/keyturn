@@ -9,6 +9,8 @@ Based on requirements version 2.
 The app is one program that serves the pages and keeps the data in a single file on your server. People sign in with a username and a password, and the server checks on every request that a person only reaches their own tasks.
 You agreed to the three decisions that needed your agreement: where the data is kept, how signing in works, and the components the web pages are built with.
 
+You run the app yourself, on one small server ("Where it runs" in the requirements), so it is one program with its data in one file: there is nothing else for you to install or run, and only that file to back up.
+
 You did not say who will maintain the app's code after delivery, so in every choice we weighed how easily other people could maintain it as much as how well it fits. If your own team, or another company, will maintain it, or already works with particular tools, tell us before the work starts: it can change our choices.
 
 ## What you need to do
@@ -148,4 +150,4 @@ These tools only check, format, and test the code; none of them is part of the a
 - golangci-lint: reads the code of the server part and points out common mistakes.
 - Vitest: runs automatic tests of the parts of the web pages.
 - Testing Library and jsdom: let the automatic tests show the web pages and use them the way a person would, without a real browser.
-- Playwright: lets our tester open the web pages in a real browser (Chrome's engine), at the size of a phone and of a computer screen, to check how they look and take the screenshots you see at delivery.
+- Playwright: lets our tester open the web pages in a real browser, at the size of a phone and of a computer screen, to check how they look and take the screenshots you see at delivery. Chrome, which the requirements name, is checked in a browser with the same engine as Chrome (Chromium), not in Chrome itself, so nothing is left to you.

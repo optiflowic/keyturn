@@ -38,7 +38,7 @@ R-5, R-6, and R-9 are planned for delivery 2, so that each delivery covers no mo
 ## What was not verified
 
 - The app behind HTTPS on your server: the tests ran on one computer without HTTPS. The sign-in only works over HTTPS (or on `localhost`), on purpose, to protect it.
-- The pages in Chrome itself, Firefox, and Safari: our tester used them only in a browser with the same engine as Chrome (Chromium). A later change that breaks the pages is found by our tester's next check, not by the automatic checks that run on every change, which do not use a browser.
+- The pages in Chrome itself, and on a real phone: our tester used them only in a browser with the same engine as Chrome (Chromium), and at a phone's width. A later change that breaks the pages is found by our tester's next check, not by the automatic checks that run on every change, which do not use a browser.
 - R-5, R-6, and R-9: not part of this delivery.
 - Blocking changes to the main version of the code that skip keyturn's checks: your repository on GitHub has no branch protection, so such a change is noticed afterwards and reported to the maintainer, not blocked. GitHub offers branch protection on public repositories and on paid plans.
 

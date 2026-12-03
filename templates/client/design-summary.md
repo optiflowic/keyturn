@@ -26,12 +26,15 @@ Based on requirements version <n>.
 
 <!--
 About three lines: the overall shape of the design, and how many decisions need the client's agreement.
+Then one line on how where it runs (the requirements' "Where it runs": where, who operates it, constraints) led to that shape (keyturn's ADR 0083).
 Then one line on who we assumed maintains the app after delivery (your own team, another company, or nobody, from the requirements, or "you did not say"),
 how much that counted in the choices, and that the client can tell us otherwise before the work starts, if someone else will maintain it or their team already works with other tools (keyturn's ADR 0073).
 When the client has told us, say what they said and on which date: a rerun keeps it.
 -->
 
 <summary>
+
+<how where it runs led to the design>
 
 <who we assumed maintains it after delivery, and what that meant for the choices>
 
