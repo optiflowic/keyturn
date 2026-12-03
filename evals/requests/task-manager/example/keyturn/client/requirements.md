@@ -183,7 +183,7 @@ Every page is laid out neatly, on a computer and on a phone: labels sit with the
 - Operated by: you
 - Constraints: none you told us
 - Decided on: your request: "I will run it myself on a small server, so I do not need help with hosting", confirmed by approving this version
-- Browsers and devices: the current Chrome on a computer. On a phone, only that the pages fit its screen (AC-12), in any browser.
+- Browsers and devices: the current Chrome on a computer. No browser on a phone is named: the pages only need to fit a phone's width (AC-12).
 - What our tests cannot check: nothing is left to you. Our tester checks Chrome with a browser of the same engine, not Chrome itself, and checks the pages at a phone's width, not on a real phone. You may open the pages in your Chrome and on your phone when we deliver, as the acceptance guide says, but you do not have to.
 - Browsers decided on: decision card 4: Chrome on a computer, and the pages fit a phone's screen
 
