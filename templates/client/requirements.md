@@ -120,7 +120,8 @@ environment the client confirmed (keyturn's ADR 0083), and, with screens, the br
   sent with this version; the fields then give the recommendation, as a proposal. "Leave it to you" is a valid answer.
 - Where: sorted by who looks after the server's system and its updates, not by where it stands: "only on your own computer",
   "on a server you manage" (you or your people look after it: your own hardware, or a server you rent, such as a virtual server),
-  or "on managed cloud services" (the provider looks after the servers, and you use its services).
+  "on managed cloud services" (the provider looks after the servers, and you use its services), or "other: <what it runs on>"
+  for anything else (for example, a device of its own, or phones as an app), with who looks after it in "Operated by".
 - Provider: who you rent the server from, or the managed cloud provider, and whether you already use it (an account, services,
   people who know it); "not decided" (you leave it to the architect, and agree to it with the design); or "none (your own hardware)".
 - Operated by: who runs it after delivery: you or your own people, another company, or nobody (for example, a tool you run by hand).
@@ -137,7 +138,7 @@ environment the client confirmed (keyturn's ADR 0083), and, with screens, the br
 - Deploying is not part of the work: you, or whoever you choose, do it. A change to this section later is a change to the requirements.
 -->
 
-- Where: <only on your own computer | on a server you manage | on managed cloud services>
+- Where: <only on your own computer | on a server you manage | on managed cloud services | other: what it runs on>
 - Provider: <provider, and whether you already use it | not decided | none (your own hardware)>
 - Operated by: <you or your own people | another company | nobody: you run it by hand>
 - Constraints: <what the environment must meet | none you told us>

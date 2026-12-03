@@ -27,7 +27,7 @@ What constrains the answer:
 Option 3.
 
 - `templates/client/requirements.md` has a required "Where it runs" section, after "Look", in every version, whether or not the request mentions it. It records:
-  - **Where**, sorted by who looks after the server's system and updates, not by where it stands, since that decides what the client operates: only on the client's own computer; on a server the client manages (their own hardware, or one they rent, such as a virtual server); or on managed cloud services, whose provider looks after the servers.
+  - **Where**, sorted by who looks after the server's system and updates, not by where it stands, since that decides what the client operates: only on the client's own computer; on a server the client manages (their own hardware, or one they rent, such as a virtual server); on managed cloud services, whose provider looks after the servers; or, for anything else, `other:` with what it runs on (for example, a device of its own, or phones as an app).
   - **Provider**: who the server is rented from, or the managed cloud provider, and whether the client already uses it (an account, services, people who know it); `not decided`, when the client leaves it to the architect; or none, on the client's own hardware.
   - **Operated by**, after delivery: the client's own people, another company, or nobody (for example, a tool run by hand).
   - **Constraints**: the client's internal rules, where data may be kept (a country or region, an approved provider), and anything else the environment must meet, or that the client named none.
