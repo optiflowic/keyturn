@@ -178,8 +178,8 @@ Every page is laid out neatly, on a computer and on a phone: labels sit with the
 
 ## Where it runs
 
-- Where: on your own servers (on-premises): one small server you run yourself (if you rent it from a hosting company, tell us: it is then in the cloud, which does not change the design)
-- Cloud: not in the cloud
+- Where: on a server you manage: one small server you run yourself
+- Provider: none (your own hardware); if you rent the server, tell us from whom: it does not change the design
 - Operated by: you
 - Constraints: none you told us
 - Decided on: your request: "I will run it myself on a small server, so I do not need help with hosting", confirmed by approving this version

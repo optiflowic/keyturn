@@ -118,9 +118,11 @@ environment the client confirmed (keyturn's ADR 0083), and, with screens, the br
 - The PM proposes the most likely answer from the request: approving these requirements confirms it. When the request gives nothing
   to propose from, or a wrong guess would change the structure a lot, the PM asks once, on one decision card with a recommendation,
   sent with this version; the fields then give the recommendation, as a proposal. "Leave it to you" is a valid answer.
-- Where: "only on your own computer", "in the cloud" (a server rented from a hosting company counts), or "on your own servers (on-premises)".
-- Cloud: in the cloud, the provider, and whether you already use it (an account, services, people who know it), or "not decided"
-  (you leave it to the architect, and agree to it with the design); otherwise "not in the cloud".
+- Where: sorted by who looks after the server's system and its updates, not by where it stands: "only on your own computer",
+  "on a server you manage" (you or your people look after it: your own hardware, or a server you rent, such as a virtual server),
+  or "on managed cloud services" (the provider looks after the servers, and you use its services).
+- Provider: who you rent the server from, or the managed cloud provider, and whether you already use it (an account, services,
+  people who know it); "not decided" (you leave it to the architect, and agree to it with the design); or "none (your own hardware)".
 - Operated by: who runs it after delivery: you or your own people, another company, or nobody (for example, a tool you run by hand).
 - Constraints: your internal rules, where data may be kept (a country or region, an approved provider), and anything else
   the environment must meet, or "none you told us".
@@ -135,8 +137,8 @@ environment the client confirmed (keyturn's ADR 0083), and, with screens, the br
 - Deploying is not part of the work: you, or whoever you choose, do it. A change to this section later is a change to the requirements.
 -->
 
-- Where: <only on your own computer | in the cloud | on your own servers (on-premises)>
-- Cloud: <provider, and whether you already use it | not decided | not in the cloud>
+- Where: <only on your own computer | on a server you manage | on managed cloud services>
+- Provider: <provider, and whether you already use it | not decided | none (your own hardware)>
 - Operated by: <you or your own people | another company | nobody: you run it by hand>
 - Constraints: <what the environment must meet | none you told us>
 - Decided on: <your request: what it says, confirmed by approving this version | decision card n: what you chose, or that you left it to us | our proposal; decision card n decides it>

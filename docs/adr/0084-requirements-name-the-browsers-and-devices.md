@@ -30,6 +30,7 @@ Option 3.
   - **Browsers decided on**: as "Decided on" for the environment.
 - `spec` decides them with the client when the requirements are written, never reads them in later. When the request says who uses the deliverable and on what (for example, staff on the office's computers, customers on their phones), `spec` writes them as a recommendation, and approving the requirements confirms it. When it does not, `spec` asks once, on one decision card with a recommendation, sent with the requirements, handled as the card about the look's ([ADR 0066](0066-requirements-ask-about-the-look-once.md)). The recommendation comes from who uses the deliverable and for what: the browsers and devices those people use, as few as cover them. "Leave it to you" takes it.
 - What QA cannot check is written from what no tool runs on QA's side: any browser on a real phone or tablet, and a named operating system (for example, Windows), which QA checks only when it happens to run on it. Which browser stands for which is the profile's, decided with the design ([ADR 0082](0082-qa-checks-every-named-browser-the-tool-runs.md)): the requirements say that the browsers on a computer are checked with browsers of the same engine, not the branded ones, and the client's test report names what stood for each.
+- `design` compares the named browsers and devices with what the E2E tool it chooses runs, once it chooses it. A named browser the tool cannot run, which the requirements do not already leave to the client, is a decision the client must agree to in the design summary, not information: they approved the requirements expecting QA to check it. Its options are another tool, or that the client checks it by hand at acceptance. The design summary also says, for information, what stands for each named browser.
 - The browsers named in that section are named browsers in the sense of [ADR 0082](0082-qa-checks-every-named-browser-the-tool-runs.md), as those named in a requirement, a criterion, or "Look". The rules for wording that names no browser stay only as the fallback for requirements written before this field existed.
 - A later version keeps the confirmed answer and asks nothing new; a change is a change to the requirements. Requirements written before the field existed get it with their next version.
 
@@ -43,6 +44,6 @@ Option 3.
 ## Consequences
 
 - `skills/spec/SKILL.md` writes the fields in every version of a deliverable with screens and proposes them or asks once; `templates/client/requirements.md` has them, with their comment.
-- `skills/qa/SKILL.md` reads the named browsers also from "Where it runs".
+- `skills/qa/SKILL.md` reads the named browsers also from "Where it runs". `skills/design/SKILL.md` compares them with the E2E tool it chooses.
 - The worked example in `evals/requests/task-manager/example/` asks on a card, and the client's answer names Chrome on a computer; its reports name it.
 - Not checked: whether the client's answer covers everyone who will use the deliverable; their approval settles it.
