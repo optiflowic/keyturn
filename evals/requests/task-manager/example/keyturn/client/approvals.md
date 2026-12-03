@@ -16,7 +16,7 @@ Each row identifies the exact text you were sent by a fingerprint. If the requir
 | Document | Version | Language | Source SHA-256 | Translation SHA-256 | Date sent | Answer | Date answered |
 |---|---|---|---|---|---|---|---|
 | requirements.md | 1 | Japanese (translation) | 2fbf8326958d74664c64a4422b32018ca20284f46712963f2ab7260256c31014 | f3e9451c289785c68869c94d154ecbdfd0eee9b3551ffc03e7cec40185f6b2ce | 2026-11-08 | not approved: decision card 4, option 2 (Chrome on a computer, and the pages fit a phone's screen) | 2026-11-08 |
-| requirements.md | 2 | Japanese (translation) | f96581c8fc7a079d2abf4209dfb9a35feab4777fca9cbb8d42858f8e2073401b | 092bf5523e1ee7f2480b26e418ea83b692e5d542eca90d31ac86a77cc709b952 | 2026-11-08 | approved | 2026-11-08 |
+| requirements.md | 2 | Japanese (translation) | ca65755b5a41b6c640ffee095456f3a23a1daab760c9b445cbe58b2413dcf51c | 092bf5523e1ee7f2480b26e418ea83b692e5d542eca90d31ac86a77cc709b952 | 2026-11-08 | approved | 2026-11-08 |
 
 ## Acceptance
 

@@ -118,10 +118,10 @@ environment the client confirmed (keyturn's ADR 0083), and, with screens, the br
 - The PM proposes the most likely answer from the request: approving these requirements confirms it. When the request gives nothing
   to propose from, or a wrong guess would change the structure a lot, the PM asks once, on one decision card with a recommendation,
   sent with this version; the fields then give the recommendation, as a proposal. "Leave it to you" is a valid answer.
-- Where: "only on your own computer", "in the cloud", or "on your own servers (on-premises)".
+- Where: "only on your own computer", "in the cloud" (a server rented from a hosting company counts), or "on your own servers (on-premises)".
 - Cloud: in the cloud, the provider, and whether you already use it (an account, services, people who know it), or "not decided"
   (you leave it to the architect, and agree to it with the design); otherwise "not in the cloud".
-- Operated by: who runs it after delivery: your own people, another company, or nobody (for example, a tool you run by hand).
+- Operated by: who runs it after delivery: you or your own people, another company, or nobody (for example, a tool you run by hand).
 - Constraints: your internal rules, where data may be kept (a country or region, an approved provider), and anything else
   the environment must meet, or "none you told us".
 - Decided on: where these four come from: your request, which approving this version confirms; the decision card and what you chose
@@ -137,7 +137,7 @@ environment the client confirmed (keyturn's ADR 0083), and, with screens, the br
 
 - Where: <only on your own computer | in the cloud | on your own servers (on-premises)>
 - Cloud: <provider, and whether you already use it | not decided | not in the cloud>
-- Operated by: <your own people | another company | nobody: you run it by hand>
+- Operated by: <you or your own people | another company | nobody: you run it by hand>
 - Constraints: <what the environment must meet | none you told us>
 - Decided on: <your request: what it says, confirmed by approving this version | decision card n: what you chose, or that you left it to us | our proposal; decision card n decides it>
 - Browsers and devices: <for example: the current Chrome and Safari on a computer, and Safari on an iPhone | none (no screens)>
