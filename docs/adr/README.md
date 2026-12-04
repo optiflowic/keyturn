@@ -100,3 +100,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0082](0082-qa-checks-every-named-browser-the-tool-runs.md) | QA checks the screens in every browser the requirements name that the E2E tool can run, and a criterion with a browser left is partly tested | accepted; where the named browsers are written superseded by [0084](0084-requirements-name-the-browsers-and-devices.md) |
 | [0083](0083-requirements-say-where-it-runs.md) | The requirements always say where the deliverable runs, confirmed with the client, and the design chooses the structure from it | accepted |
 | [0084](0084-requirements-name-the-browsers-and-devices.md) | The requirements of a deliverable with screens always name the browsers and devices that must work, and what QA cannot check | accepted |
+| [0085](0085-usage-check-run-again-after-a-reset.md) | After a window resets with no newer value yet, `deliver` runs the usage check again before it stops | accepted |

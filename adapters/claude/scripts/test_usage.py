@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("usage.py")
@@ -64,13 +65,17 @@ class UsageTest(unittest.TestCase):
                 result = self.run_script("statusline", stdin=text)
                 self.assertEqual((result.returncode, result.stdout.strip()), (0, "usage: unknown"))
 
-    def test_statusline_keeps_a_window_the_input_leaves_out_until_it_resets(self):
+    def test_statusline_keeps_a_window_the_input_leaves_out_until_a_newer_value_replaces_it(self):
         self.record(status(five_hour=95.0, resets_in=HOUR))
         self.record(json.dumps({"workspace": {}}), now=NOW + 60)
         decision = json.loads(self.run_script("hook", stdin="{}", now=NOW + 120).stdout)
         self.assertIn("5-hour window at 95%", decision["hookSpecificOutput"]["permissionDecisionReason"])
+        # Past its reset, the window stays in the record (as reset, never as a value the hook blocks on).
         self.record(json.dumps({"workspace": {}}), now=NOW + 2 * HOUR)
-        self.assertNotIn("five_hour", json.loads(self.file.read_text())["windows"])
+        self.assertEqual(json.loads(self.file.read_text())["windows"]["five_hour"]["used_percentage"], 95.0)
+        self.assertEqual(self.run_script("hook", stdin="{}", now=NOW + 2 * HOUR).stdout, "")
+        self.record(status(five_hour=3.0, resets_in=4 * HOUR), now=NOW + 2 * HOUR)
+        self.assertEqual(json.loads(self.file.read_text())["windows"]["five_hour"]["used_percentage"], 3.0)
 
     def test_statusline_skips_values_out_of_range_or_of_the_wrong_type(self):
         for used in (-1, 101, "42", True, None):
@@ -133,6 +138,37 @@ class UsageTest(unittest.TestCase):
         result = self.run_script("check", now=NOW + 120)
         self.assertEqual(result.returncode, 1)
         self.assertIn("no newer value yet", result.stdout)
+
+    def test_a_window_that_reset_has_a_stop_line_of_its_own(self):
+        # The form `deliver` recognizes (adapters/claude/README.md): it may run the check again after a response.
+        self.record(status(five_hour=95.0, resets_in=60))
+        self.record(json.dumps({"workspace": {}}), now=NOW + 120)  # the status line ran with no rate_limits
+        result = self.run_script("check", now=NOW + 180)
+        self.assertEqual((result.returncode, result.stdout.strip()),
+                         (1, f"stop: 5-hour window: reset at {datetime.fromtimestamp(NOW + 60, timezone.utc):%Y-%m-%dT%H:%MZ}, "
+                             "no newer value yet; check again after a response"))
+        self.record(status(five_hour=2.0, resets_in=5 * HOUR), now=NOW + 240)
+        self.assertEqual(self.run_script("check", now=NOW + 300).returncode, 0)
+
+    def test_only_a_window_that_reset_gets_that_stop_line(self):
+        self.record(status(seven_day=None))
+        self.assertNotIn("check again after a response", self.run_script("check").stdout)
+        self.assertNotIn("check again after a response", self.run_script("check", now=NOW + 20 * 60).stdout)
+        self.file.unlink()
+        self.assertNotIn("check again after a response", self.run_script("check").stdout)
+
+    def test_a_window_that_reset_and_is_over_its_limit_again_stops_as_over_its_limit(self):
+        self.record(status(five_hour=95.0, resets_in=60))
+        self.record(status(five_hour=85.0, resets_in=5 * HOUR), now=NOW + 120)
+        result = self.run_script("check", now=NOW + 180)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("5-hour window at 85% (limit 80%), can continue after", result.stdout)
+        self.assertNotIn("no newer value yet", result.stdout)
+
+    def test_a_window_the_plan_leaves_out_does_not_stop_after_its_reset(self):
+        self.record(status(five_hour=95.0, resets_in=60))
+        result = self.run_script("check", now=NOW + 120, extra_env={"KEYTURN_PLAN_WINDOWS": "seven_day"})
+        self.assertEqual(result.returncode, 0)
 
     # hook (hard stop)
 
