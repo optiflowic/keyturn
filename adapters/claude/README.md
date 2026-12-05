@@ -71,7 +71,9 @@ A value in the file that is missing, out of range, or of the wrong type counts a
 
 A trial around two real resets (#222) showed what Claude Code sends then. From the reset on, the status line gets `rate_limits` without the window that reset (the other window is still there), until the session's next model response; the first response after the reset brought the window back, with its new reset time. With `refreshInterval` in the status line's settings, the status line also ran about every minute while the session was idle, but not while the computer slept. So right after a reset, `check` stops with `reset at <time>, no newer value yet`, and, if the computer slept meanwhile, the other window's recording may be out of date too; `deliver` runs the check again after a response, which brings both ([ADR 0085](../../docs/adr/0085-usage-check-run-again-after-a-reset.md)).
 
-For a task to go on by itself after a reset:
+This does not restart a task that has stopped. A task that `deliver` stopped at the usage limit before the reset stays stopped until a person, or a scheduled run, starts `resume` after the reset; the reruns apply only when `deliver` runs the usage check after the reset (on that resume, or before a step in a run that is still going). Automatic resumption after a reset belongs to the future autonomous mode ([`docs/design/resuming-work.md`](../../docs/design/resuming-work.md)).
+
+For a check after the reset to pass without the maintainer:
 
 - Run it in an interactive session, whose status line runs, not headless (`claude -p`).
 - Keep the computer awake while the session waits. On macOS, run `caffeinate -i` on its own in a separate terminal window, and leave it running; do not put it in front of a script or a command (`caffeinate -i <command>`), since it ends when that command ends. In the trial, `caffeinate` ended with the script it ran, the Mac slept, and the recording went out of date.
