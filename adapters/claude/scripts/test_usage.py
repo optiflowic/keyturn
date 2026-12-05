@@ -150,6 +150,39 @@ class UsageTest(unittest.TestCase):
         self.record(status(five_hour=2.0, resets_in=5 * HOUR), now=NOW + 240)
         self.assertEqual(self.run_script("check", now=NOW + 300).returncode, 0)
 
+    def test_an_out_of_date_window_gets_the_rerun_line_when_the_other_has_reset(self):
+        # As in the #222 trial: the 5-hour window reset, and the 7-day recording went out of date while idle.
+        self.record(status(five_hour=95.0, resets_in=60))
+        self.record(json.dumps({"rate_limits": {"seven_day": {"used_percentage": 13.0, "resets_at": NOW + 3 * 24 * HOUR}}}),
+                    now=NOW + 120)
+        result = self.run_script("check", now=NOW + 120 + 20 * 60)
+        lines = result.stdout.strip().splitlines()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(line.endswith("; check again after a response") for line in lines), lines)
+        self.assertIn("7-day window: last recorded at", lines[1])
+
+    def test_an_out_of_date_window_alone_still_waits_for_the_maintainer(self):
+        self.record(status(five_hour=10.0), now=NOW - 20 * 60)
+        result = self.run_script("check")
+        self.assertIn("more than 15 minutes ago; treat it as unknown", result.stdout)
+        self.assertNotIn("check again after a response", result.stdout)
+
+    def test_a_missing_window_keeps_its_line_when_the_other_has_reset(self):
+        self.record(status(five_hour=95.0, resets_in=60, seven_day=None))
+        result = self.run_script("check", now=NOW + 120)
+        self.assertIn("7-day window: not in the last recording; treat it as unknown", result.stdout)
+
+    def test_a_window_the_plan_leaves_out_does_not_make_the_other_rerun(self):
+        self.record(status(five_hour=95.0, resets_in=60), now=NOW - 20 * 60)
+        result = self.run_script("check", extra_env={"KEYTURN_PLAN_WINDOWS": "seven_day"})
+        self.assertIn("more than 15 minutes ago; treat it as unknown", result.stdout)
+
+    def test_release_refuses_a_window_kept_past_its_reset(self):
+        self.record(status(five_hour=95.0, resets_in=60))
+        result = self.run_script("release", now=NOW + 120)
+        self.assertIn("not released: 5-hour window: reset at", result.stdout)
+
     def test_only_a_window_that_reset_gets_that_stop_line(self):
         self.record(status(seven_day=None))
         self.assertNotIn("check again after a response", self.run_script("check").stdout)

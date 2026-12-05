@@ -10,9 +10,9 @@ This script records those values and answers two questions from them:
   check        Before a new step: may it start? Exit 0 if yes, 1 if not.
                A window at or above --soft (default 80), or a value that is
                missing, out of date, or past its reset, means no. A window
-               past its reset gets a stop line of its own, which ends with
-               RESET_STOP: a response may bring its new value, so the check
-               may be run again after one.
+               past its reset, and with it a window whose recording is out of
+               date, gets a stop line that ends with RERUN: a response may
+               bring the new values, so the check may be run again after one.
   hook         As a PreToolUse hook: block the tool call when a window is at
                or above --hard (default 90). A missing value does not block;
                `check` stops at the next step boundary instead. Also block a
@@ -52,9 +52,10 @@ DEFAULT_HARD = "90"
 DEFAULT_MAX_AGE_MINUTES = "15"
 
 
-# The end of the stop line of a window that has reset with no newer value yet. `deliver` recognizes it, so it is a
-# fixed form, documented in adapters/claude/README.md: change it only with that README and `deliver`.
-RESET_STOP = "no newer value yet; check again after a response"
+# The end of the stop line of a window that has reset with no newer value yet, and, when one has, of a window whose
+# recording is out of date. `deliver` recognizes it, so it is a fixed form, documented in adapters/claude/README.md:
+# change it only with that README and `deliver`.
+RERUN = "check again after a response"
 
 
 # A Bash command that runs this script's release command. The hook denies it: an agent must not lift its own stop.
@@ -238,7 +239,8 @@ def window_states(record: dict | None, now: float, max_age_minutes: float) -> di
         elif window["resets_at"] <= now:
             states[name] = {"unknown": f"{label} window: reset at {utc(window['resets_at'])}, no newer value yet", "reset_at": window["resets_at"]}
         elif now - recorded_at > max_age_minutes * 60:
-            states[name] = {"unknown": f"{label} window: last recorded at {utc(recorded_at)}, more than {max_age_minutes:g} minutes ago"}
+            states[name] = {"unknown": f"{label} window: last recorded at {utc(recorded_at)}, more than {max_age_minutes:g} minutes ago",
+                            "stale": True}
         else:
             states[name] = {"used": window["used_percentage"], "resets_at": window["resets_at"]}
     return states
@@ -249,12 +251,17 @@ def cmd_check(soft: float, now: float, max_age_minutes: float) -> int:
     states = window_states(read_record(), now, max_age_minutes)
     releases = read_releases()
     stops, notes = [], []
+    # After a reset, Claude Code leaves the window out until the session's next response, and a session left idle
+    # (or a computer asleep) lets the other window's recording go out of date meanwhile: a response brings both.
+    reset = any("reset_at" in states[name] for name in windows)
     for name, label in WINDOWS.items():
         state = states[name]
         if "unknown" in state and name not in windows:
             continue  # the person said the plan does not have it; a known value still counts below
         if "reset_at" in state:
-            stops.append(f"stop: {label} window: reset at {utc(state['reset_at'])}, {RESET_STOP}")
+            stops.append(f"stop: {label} window: reset at {utc(state['reset_at'])}, no newer value yet; {RERUN}")
+        elif reset and state.get("stale"):
+            stops.append(f"stop: {state['unknown']}; {RERUN}")
         elif "unknown" in state:
             stops.append(f"stop: {state['unknown']}; treat it as unknown")
         elif state["used"] >= soft and is_released(releases, name, state, "soft"):

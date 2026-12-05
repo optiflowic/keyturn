@@ -1,6 +1,6 @@
 # 0063. A usage check that cannot read the usage stops the task waiting for the maintainer
 
-- Status: accepted
+- Status: accepted; waiting for the maintainer at once when a window has reset with no newer value yet (or, with it, the other window's recording is out of date) superseded by [0085](0085-usage-check-run-again-after-a-reset.md): `deliver` runs the check again up to three times first
 - Date: 2026-11-24
 
 ## Context
