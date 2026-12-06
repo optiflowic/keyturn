@@ -71,13 +71,56 @@ A value in the file that is missing, out of range, or of the wrong type counts a
 
 A trial around two real resets (#222) showed what Claude Code sends then. From the reset on, the status line gets `rate_limits` without the window that reset (the other window is still there), until the session's next model response; the first response after the reset brought the window back, with its new reset time. With `refreshInterval` in the status line's settings, the status line also ran about every minute while the session was idle, but not while the computer slept. So right after a reset, `check` stops with `reset at <time>, no newer value yet`, and, if the computer slept meanwhile, the other window's recording may be out of date too; `deliver` runs the check again after a response, which brings both ([ADR 0085](../../docs/adr/0085-usage-check-run-again-after-a-reset.md)).
 
-This does not restart a task that has stopped. A task that `deliver` stopped at the usage limit before the reset stays stopped until a person, or a scheduled run, starts `resume` after the reset; the reruns apply only when `deliver` runs the usage check after the reset (on that resume, or before a step in a run that is still going). Automatic resumption after a reset belongs to the future autonomous mode ([`docs/design/resuming-work.md`](../../docs/design/resuming-work.md)).
+This alone does not restart a task that has stopped. A task that `deliver` stopped at the usage limit before the reset stays stopped until a person starts `resume` after the reset, unless the person asked for an unattended run in a session that stays open: then it waits for the reset in that session and goes on by itself ("Unattended runs" below, [ADR 0086](../../docs/adr/0086-unattended-run-waits-for-a-usage-reset.md)). The reruns apply whenever `deliver` runs the usage check after the reset (on a resume, or before a step in a run that is still going).
 
 For a check after the reset to pass without the maintainer:
 
 - Run it in an interactive session, whose status line runs, not headless (`claude -p`).
 - Keep the computer awake while the session waits. On macOS, run `caffeinate -i` on its own in a separate terminal window, and leave it running; do not put it in front of a script or a command (`caffeinate -i <command>`), since it ends when that command ends. In the trial, `caffeinate` ended with the script it ran, the Mac slept, and the recording went out of date.
 - Keep the computer on power, with the lid open: a closed lid sleeps despite `caffeinate -i`.
+
+### Unattended runs
+
+To run a task unattended (for example, overnight), so that a task stopped at the soft limit waits for the reset in its session and then goes on by itself ([ADR 0086](../../docs/adr/0086-unattended-run-waits-for-a-usage-reset.md)):
+
+1. Run it in an interactive session that stays open, not headless (`claude -p`) and not as a scheduled run. In a local interactive session, a background command has no time limit; in an unattended run such as `claude -p`, it gets at most 2 hours by default, less than a 5-hour window.
+2. Start the session with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`, so that Claude Code does not stop an idle background command, such as the wait, under memory pressure:
+
+   ```sh
+   cd <the project's repository>
+   CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 claude
+   ```
+
+   Add `--plugin-dir <path>` when you load the plugin from a working copy, and set any other variable the run needs (such as `KEYTURN_PLAN_WINDOWS`) in the same way.
+3. Set up the status line ("Setting it up"), and follow the list above, so that the check after the reset passes without the maintainer: it needs a response that brings the new values, and a status line that records them.
+4. Keep the computer on power, with the lid open, and awake while the session waits ("Waiting for a usage reset").
+5. Ask for it in the conversation when you start the task with `deliver`, or resume it with `resume`: for example, "run it unattended: wait for the usage resets in this session and go on". The skill records the request on the task's History line; a task waits only when its newest start or resume recorded it, so ask again when you resume the task in a new session.
+6. Use a permission mode in which the task's commands, the wait among them, run without asking (auto mode, or allow rules of your own that cover them). A permission prompt left open holds the run there until you answer it: the task neither waits nor goes on.
+7. Leave the session alone while it runs or waits: do not exit it, run `/clear`, or let the computer sleep. You may stop a wait; the task then stays stopped, and goes on with `resume` as usual.
+
+A task does not wait for a reset more than 6 hours away (a 7-day window), at the hard stop (the hook denies every tool call, the wait too, and is not exempted for it), or at any stop that is not a usage-limit stop: it stops and tells you, as in an attended run.
+
+### Waiting for a usage reset
+
+How Claude Code waits, for `deliver` ("Waiting for a usage reset" in [`skills/deliver/references/waiting-for-a-usage-reset.md`](../../skills/deliver/references/waiting-for-a-usage-reset.md)): one wait that uses no model responses, until 5 minutes past the recorded reset.
+
+On macOS, run this command alone with the Bash tool as a background command (`run_in_background: true`), with `<time>` the time in `Can continue: after <time>` (UTC, `YYYY-MM-DDTHH:MMZ`), then end your response and wait for Claude Code's notice that the command completed:
+
+```sh
+t=$(( $(date -u -j -f '%Y-%m-%dT%H:%MZ%S' '<time>00' +%s) + 300 )); caffeinate -i -w $$ >/dev/null 2>&1 & while [ "$(date +%s)" -lt "$t" ]; do sleep 60; done; echo "waited until $(date -u '+%Y-%m-%dT%H:%MZ')"
+```
+
+It compares the clock once a minute instead of sleeping for the whole wait, so that a time the computer slept does not make it end late; it prints nothing until it ends, and it ends at 5 minutes past `<time>`, with the line `waited until <YYYY-MM-DDTHH:MMZ>`, the time it ended, which the reference's step 3 checks. On any other system, this adapter does not say how to wait yet, so a task stopped at the soft limit stops as in an attended run.
+
+What the overnight trial in #240 showed, on macOS, in a session started as "Unattended runs" says, on power with the lid open:
+
+- A background command that used no model responses ran for 5 hours 10 minutes with the session idle, logged every minute with no gap, and ended at its target.
+- About a second after it ended, Claude Code's notice woke the idle session, and the model answered. The 5-hour window was at 90% then, and that short response went through. A notice with the window used up was not tried; a wait ends after the reset, so the window has reset by then.
+- `caffeinate -i -w $$` kept the Mac awake while the command ran and ended with it, and the Mac went to idle sleep 5 seconds later.
+
+What ends the wait before its time: you stopping it, exiting the session or running `/clear`, or Claude Code stopping an idle background command under memory pressure when the session was started without `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`. A headless run (`claude -p`) also gives a background command at most 2 hours. A wait stopped this way ends without its `waited until` line, and the task stays stopped as committed ("The wait", step 3, in the reference). If the computer sleeps anyway (a closed lid), the wait does not end early: it ends at its first look at the clock after the computer wakes, later than planned.
+
+Keep `caffeinate -i` running on its own in a separate terminal window all night, as "After a reset, and unattended runs" says, and do not rely on the `caffeinate` in the wait: that one is a backup for the hours of the wait. After the wait the task goes on, and Claude Code's own `caffeinate` (it runs `caffeinate -i -t 300` while it works) should keep the Mac awake then, but the trial did not try it, and the Mac slept 5 seconds after the wait's `caffeinate` ended.
 
 ### What is not known yet
 
