@@ -27,7 +27,7 @@ If one does not hold, tell the person as step 7 says, and add, in one line, that
 
 1. Tell the person as step 7 says, but instead of telling them to resume the task, say that it waits in this session until 5 minutes past `<time>` (UTC), then goes on by itself with `resume` if the usage check passes, and that they may stop the wait (then the task stays stopped, and goes on with `resume` as usual).
 2. Wait once, until 5 minutes past `<time>`, as the adapter says. The wait uses no model responses: while it runs, never run the usage check, read the clock or the wait's output, or check on the wait; every response spends the usage you are waiting for. Do nothing else in the meantime.
-3. If the wait cannot start (the tool does not let it run, or the adapter's command fails) or ends with an error, the task stays stopped as committed: tell the person, with the message, in one line, and that the task goes on with `resume`; record nothing more, and do not start another wait.
+3. When it ends, read only the line the adapter says the wait prints at its end, with the time it ended (UTC). If the wait cannot start (the tool does not let it run, or the adapter's command fails), ends with an error, ends without that line, or that line's time is earlier than 5 minutes past `<time>` (the clock was wrong or changed), the task stays stopped as committed, also when the reset has passed by now: tell the person, with the message, in one line, and that the task goes on with `resume`; record nothing more, and do not start another wait.
 
 ## After the wait
 

@@ -110,7 +110,7 @@ On macOS, run this command alone with the Bash tool as a background command (`ru
 t=$(( $(date -u -j -f '%Y-%m-%dT%H:%MZ%S' '<time>00' +%s) + 300 )); caffeinate -i -w $$ >/dev/null 2>&1 & while [ "$(date +%s)" -lt "$t" ]; do sleep 60; done; echo "waited until $(date -u '+%Y-%m-%dT%H:%MZ')"
 ```
 
-It compares the clock once a minute instead of sleeping for the whole wait, so that a time the computer slept does not make it end late; it prints nothing until it ends, and it ends at 5 minutes past `<time>`. On any other system, this adapter does not say how to wait yet, so a task stopped at the soft limit stops as in an attended run.
+It compares the clock once a minute instead of sleeping for the whole wait, so that a time the computer slept does not make it end late; it prints nothing until it ends, and it ends at 5 minutes past `<time>`, with the line `waited until <YYYY-MM-DDTHH:MMZ>`, the time it ended, which the reference's step 3 checks. On any other system, this adapter does not say how to wait yet, so a task stopped at the soft limit stops as in an attended run.
 
 What the overnight trial in #240 showed, on macOS, in a session started as "Unattended runs" says, on power with the lid open:
 
