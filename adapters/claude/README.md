@@ -95,7 +95,8 @@ To run a task unattended (for example, overnight), so that a task stopped at the
 3. Set up the status line ("Setting it up"), and follow the list above, so that the check after the reset passes without the maintainer: it needs a response that brings the new values, and a status line that records them.
 4. Keep the computer on power, with the lid open, and awake while the session waits ("Waiting for a usage reset").
 5. Ask for it in the conversation when you start the task with `deliver`, or resume it with `resume`: for example, "run it unattended: wait for the usage resets in this session and go on". The skill records the request on the task's History line; a task waits only when its newest start or resume recorded it, so ask again when you resume the task in a new session.
-6. Leave the session alone while it runs or waits: do not exit it, run `/clear`, or let the computer sleep. You may stop a wait; the task then stays stopped, and goes on with `resume` as usual.
+6. Use a permission mode in which the task's commands, the wait among them, run without asking (auto mode, or allow rules of your own that cover them). A permission prompt left open holds the run there until you answer it: the task neither waits nor goes on.
+7. Leave the session alone while it runs or waits: do not exit it, run `/clear`, or let the computer sleep. You may stop a wait; the task then stays stopped, and goes on with `resume` as usual.
 
 A task does not wait for a reset more than 6 hours away (a 7-day window), at the hard stop (the hook denies every tool call, the wait too, and is not exempted for it), or at any stop that is not a usage-limit stop: it stops and tells you, as in an attended run.
 
@@ -117,7 +118,7 @@ What the overnight trial in #240 showed, on macOS, in a session started as "Unat
 - About a second after it ended, Claude Code's notice woke the idle session, and the model answered. The 5-hour window was at 90% then, and that short response went through. A notice with the window used up was not tried; a wait ends after the reset, so the window has reset by then.
 - `caffeinate -i -w $$` kept the Mac awake while the command ran and ended with it, and the Mac went to idle sleep 5 seconds later.
 
-What ends the wait early: you stopping it, exiting the session or running `/clear`, the computer sleeping anyway (a closed lid), or Claude Code stopping an idle background command under memory pressure when the session was started without `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`. A headless run (`claude -p`) also gives a background command at most 2 hours. When it ends early, `resume` says `not yet`, and the task stays stopped.
+What ends the wait before its time: you stopping it, exiting the session or running `/clear`, or Claude Code stopping an idle background command under memory pressure when the session was started without `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`. A headless run (`claude -p`) also gives a background command at most 2 hours. A wait stopped this way ends without its `waited until` line, and the task stays stopped as committed ("The wait", step 3, in the reference). If the computer sleeps anyway (a closed lid), the wait does not end early: it ends at its first look at the clock after the computer wakes, later than planned.
 
 Keep `caffeinate -i` running on its own in a separate terminal window all night, as "After a reset, and unattended runs" says, and do not rely on the `caffeinate` in the wait: that one is a backup for the hours of the wait. After the wait the task goes on, and Claude Code's own `caffeinate` (it runs `caffeinate -i -t 300` while it works) should keep the Mac awake then, but the trial did not try it, and the Mac slept 5 seconds after the wait's `caffeinate` ended.
 

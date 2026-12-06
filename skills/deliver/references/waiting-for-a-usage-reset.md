@@ -1,6 +1,6 @@
 # Waiting for a usage reset
 
-Part of the `deliver` skill. Read it only when its `SKILL.md` says (step 1, item 5, and step 7, "Stopping"). Steps, sections, rules, and inputs named here are those of `SKILL.md`.
+Part of the `deliver` skill. Read it only when its `SKILL.md` says (step 1, item 5, and step 7, "Stopping"). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
 
 A task stopped at the soft usage limit waits in its open session until the reset, then goes on as `resume` does, only when the person who started or resumed it asked for an unattended run (ADR 0086 in keyturn's `docs/adr/`). Waiting is not releasing the stop: after the wait, `resume` and the usage check before the step decide, as they would for a person's resume.
 
