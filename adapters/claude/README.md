@@ -103,7 +103,23 @@ A task does not wait for a reset more than 6 hours away (a 7-day window), at the
 
 How Claude Code waits, for `deliver` ("Waiting for a usage reset" in [`skills/deliver/references/waiting-for-a-usage-reset.md`](../../skills/deliver/references/waiting-for-a-usage-reset.md)): one wait that uses no model responses, until 5 minutes past the recorded reset.
 
-To be completed with the results of the overnight trial in #240: the command the wait runs as a background command, how long it may run with the session idle and what ends it early, whether the idle session is woken when it ends, and how the computer is kept awake during it, and only during it. Until this section says how, the adapter has no way to wait, and a task stopped at the soft limit stops as in an attended run.
+On macOS, run this command alone with the Bash tool as a background command (`run_in_background: true`), with `<time>` the time in `Can continue: after <time>` (UTC, `YYYY-MM-DDTHH:MMZ`), then end your response and wait for Claude Code's notice that the command completed:
+
+```sh
+t=$(( $(date -u -j -f '%Y-%m-%dT%H:%MZ%S' '<time>00' +%s) + 300 )); caffeinate -i -w $$ >/dev/null 2>&1 & while [ "$(date +%s)" -lt "$t" ]; do sleep 60; done; echo "waited until $(date -u '+%Y-%m-%dT%H:%MZ')"
+```
+
+It compares the clock once a minute instead of sleeping for the whole wait, so that a time the computer slept does not make it end late; it prints nothing until it ends, and it ends at 5 minutes past `<time>`. On any other system, this adapter does not say how to wait yet, so a task stopped at the soft limit stops as in an attended run.
+
+What the overnight trial in #240 showed, on macOS, in a session started as "Unattended runs" says, on power with the lid open:
+
+- A background command that used no model responses ran for 5 hours 10 minutes with the session idle, logged every minute with no gap, and ended at its target.
+- About a second after it ended, Claude Code's notice woke the idle session, and the model answered. The 5-hour window was at 90% then, and that short response went through. A notice with the window used up was not tried; a wait ends after the reset, so the window has reset by then.
+- `caffeinate -i -w $$` kept the Mac awake while the command ran and ended with it, and the Mac went to idle sleep 5 seconds later.
+
+What ends the wait early: you stopping it, exiting the session or running `/clear`, the computer sleeping anyway (a closed lid), or Claude Code stopping an idle background command under memory pressure when the session was started without `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`. A headless run (`claude -p`) also gives a background command at most 2 hours. When it ends early, `resume` says `not yet`, and the task stays stopped.
+
+Keep `caffeinate -i` running on its own in a separate terminal window all night, as "After a reset, and unattended runs" says, and do not rely on the `caffeinate` in the wait: that one is a backup for the hours of the wait. After the wait the task goes on, and Claude Code's own `caffeinate` (it runs `caffeinate -i -t 300` while it works) should keep the Mac awake then, but the trial did not try it, and the Mac slept 5 seconds after the wait's `caffeinate` ended.
 
 ### What is not known yet
 
