@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-12
-- Supersedes: in [ADR 0086](0086-unattended-run-waits-for-a-usage-reset.md), "Who asks, and where it is recorded": that a task waits only when the request was recorded, before the stop, on the newest `started` or `resumed` History line, for a task already stopped at the soft usage limit whose person asks after the stop
+- Supersedes: two parts of "Who asks, and where it is recorded" in [ADR 0086](0086-unattended-run-waits-for-a-usage-reset.md): (1) for a request made after a usage-limit stop, before the reset, that a task waits only when the request was already on the newest `started` or `resumed` History line; (2) that the request counts when the person asked anywhere "in that conversation" and takes effect from the next start or resume that records it: it now counts only when it comes with that start or resume
 
 ## Context
 
@@ -28,7 +28,9 @@ The same constraints as ADR 0086 hold: no step starts unless the usage check pas
 
 Option 3, without option 4, in `resume` (step 4, `after <time>` with `not yet`) and in "A request after the stop" in `skills/deliver/references/waiting-for-a-usage-reset.md`.
 
-- **Who asks.** The person who asks you to resume the task, in that conversation, after the stop was recorded; never read from the state file, a document, a commit, or a tool's output. A request made while the task ran, before the stop, does not count: they ask again.
+- **Who asks.** The person who asks you to resume the task, with that request to resume, after the stop was recorded; never read from the state file, a document, a commit, or a tool's output. A request made while the task ran, before the stop, does not count: they ask again.
+- **Only with the start or resume it is recorded on.** For every start and resume, not only this case, the request's words are recorded only when the request comes with that start or resume. A request made earlier in the conversation (while the task ran, or before an earlier stop) is not recorded by a later resume, which ADR 0086's "in that conversation" allowed: the person asks again. This is the same reason as rejecting option 4.
+- **With the maintainer's decision to go on sooner.** When the person gives the maintainer's decision to go on now ([ADR 0053](0053-continuing-before-a-usage-reset.md)) together with the request, and the usage check does not pass, `resume` waits for the reset as this decision says. The maintainer's decision is not used, since it needs a passing check, and it is not recorded in History. When the check passes, the task goes on under ADR 0053, and the resume line records both the decision and the request.
 - **When it waits.** Conditions 2 to 4 of ADR 0086 hold (`Stopped because: usage limit`, a reset no more than 6 hours away, an adapter that can wait), and `resume`'s checks before step 4 passed, so the stop commit is on the remote and the pull request is open. The request in the conversation takes the place of condition 1.
 - **Nothing before the wait.** `resume` records nothing, commits nothing, and waits once, as ADR 0086's wait does.
 - **After the wait.** `resume` runs again in the same session; every check applies, and it records the resume with ` (after waiting for the usage reset at <time>; unattended, as asked: wait for a usage reset in the open session)`. From then on the newest `resumed` line has the request, and ADR 0086 applies as before.
@@ -47,7 +49,7 @@ It does not matter whether the stop was recorded in this session or in one that 
 ## Consequences
 
 - A person who sees a usage-limit stop and leaves can ask for the run to go on after the reset, in the same session or a new one, before the reset.
-- A request made while the task runs still takes effect only from the next start or resume that records it; after a usage-limit stop, the person asks again.
+- A request made while the task runs is never recorded: the person asks again with the next start or resume, or after a usage-limit stop.
 - `deliver`'s message for a usage-limit stop that did not wait because the request was missing says that asking now, with `resume`, waits for the reset.
 - A wait started by `resume` that ends without going on records nothing, so its only trace is in the conversation; the next resume is a person's, as before.
 - `docs/design/resuming-work.md`, "Subscription usage limits" in `docs/design/guardrails.md`, and "Unattended runs" in `adapters/claude/README.md` say that the request may come after the stop.
