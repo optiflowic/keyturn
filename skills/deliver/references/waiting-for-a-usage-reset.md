@@ -33,6 +33,8 @@ If one does not hold, tell the person as step 7 says, and add, in one line, that
 4. Wait as "The wait" says, with `<time>` the reset `list` printed. In item 1, tell the person as `resume` says for `not yet`, but say that the task waits instead.
 5. After it, do as "After the wait" says: run `resume` again with the task's name, in this session. Its History line gets ` (after waiting for the usage reset at <time>; unattended, as asked: wait for a usage reset in the open session)`, so later usage-limit stops in the run wait under "When the task waits".
 
+"Do not start another wait" in "The wait" and "After the wait" covers only the run that follows a wait by itself. When the person asks again later, still before the reset (for example, after they stopped the wait), that is a new request after the stop, and this section applies to it.
+
 ## The wait
 
 1. Tell the person as step 7 says, but instead of telling them to resume the task, say that it waits in this session until 5 minutes past `<time>` (UTC), then goes on by itself with `resume` if the usage check passes, and that they may stop the wait (then the task stays stopped, and goes on with `resume` as usual).
