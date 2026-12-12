@@ -1,6 +1,6 @@
 # 0086. When the person asked for an unattended run, a task stopped at the soft usage limit waits in its open session until the reset, then goes on as `resume` does
 
-- Status: accepted
+- Status: accepted; in "Who asks, and where it is recorded", that the request must already be on the newest `started` or `resumed` line when a task stopped at the usage limit is asked after the stop, and that a request made anywhere in the conversation counts, superseded by [0087](0087-unattended-request-after-a-usage-limit-stop.md)
 - Date: 2026-12-05
 - Supersedes: the design rule that automatic resumption after a reset belongs to the future autonomous mode ("Resuming Work" in [`docs/design/resuming-work.md`](../design/resuming-work.md)), for a task whose session is still open and whose person asked for this
 
