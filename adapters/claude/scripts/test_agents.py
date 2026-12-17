@@ -204,7 +204,6 @@ class EnvironmentSettings(unittest.TestCase):
             "AWS_ACCESS_KEY_ID": "",
             "AWS_SECRET_ACCESS_KEY": "",
             "AWS_SESSION_TOKEN": "",
-            "AWS_PROFILE": "",
         })
 
     def test_the_subprocess_scrub_is_not_set(self):
@@ -212,6 +211,11 @@ class EnvironmentSettings(unittest.TestCase):
         # and set at launch it also removes AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE, so the SDK read
         # ~/.aws again.
         self.assertNotIn("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", self.settings["env"])
+
+    def test_the_profile_is_left_unset(self):
+        # Tried (ADR 0088): AWS_PROFILE empty, or "default" with no config file, makes botocore (and "default" the Go
+        # SDK) fail even for a test that passes fixed credentials; unset, both take the test's credentials.
+        self.assertNotIn("AWS_PROFILE", self.settings["env"])
 
 
 if __name__ == "__main__":
