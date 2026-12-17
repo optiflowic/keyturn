@@ -100,7 +100,7 @@ class PermissionSettings(unittest.TestCase):
         for kind in ("allow", "deny"):
             rules = self.settings["permissions"][kind]
             self.assertEqual(len(rules), len(set(rules)), kind)
-            self.assertTrue(all(rule.startswith(("Bash(", "Edit(", "Write(")) and rule.endswith(")") for rule in rules))
+            self.assertTrue(all(rule.startswith(("Bash(", "Read(", "Edit(", "Write(")) and rule.endswith(")") for rule in rules))
 
     def test_only_the_github_scripts_are_allowed_by_their_full_path(self):
         # ADR 0052: auto mode judges every command no allow rule matches, and denied task_branch.py (#155). Each rule
@@ -169,6 +169,53 @@ class PermissionSettings(unittest.TestCase):
         patterns = [rule[len("Bash("):-1] for rule in self.settings["permissions"]["deny"] if rule.startswith("Bash(")]
         for command in ("security", "security find-generic-password -s keyturn -w", "security dump-keychain"):
             self.assertTrue(any(fnmatch.fnmatchcase(command, pattern) for pattern in patterns), command)
+
+    def test_the_person_s_credential_locations_are_denied_to_read_and_edit(self):
+        # ADR 0088: the file tools, and the shell commands Claude Code checks against these rules (cat, head, a
+        # redirection), never open the person's credentials. "~/" anchors at the home folder; "/" alone would anchor
+        # at the settings file. Write rules are not matched (Claude Code checks writes against Edit rules).
+        deny = self.settings["permissions"]["deny"]
+        for location in ("~/.aws/**", "~/.ssh/**", "~/.config/gh/**", "~/.config/gcloud/**", "~/.azure/**",
+                         "~/.kube/**", "~/.docker/config.json", "~/.netrc", "~/.git-credentials", "~/.npmrc",
+                         "~/.pypirc", "~/.gnupg/**"):
+            for tool in ("Read", "Edit"):
+                self.assertIn(f"{tool}({location})", deny)
+        reads = [rule[len("Read("):-1] for rule in deny if rule.startswith("Read(")]
+        edits = [rule[len("Edit("):-1] for rule in deny if rule.startswith("Edit(")]
+        for location in reads:
+            self.assertTrue(location.startswith("~/"), location)
+            self.assertIn(location, edits, "a location that may not be read may not be changed either")
+        # The plugin's own folder, which skills read, is never one of them.
+        self.assertFalse(any(PLUGIN in location for location in reads))
+
+
+class EnvironmentSettings(unittest.TestCase):
+    def setUp(self):
+        self.settings = json.loads((ADAPTER / "environment-settings.json").read_text(encoding="utf-8"))
+
+    def test_the_aws_sdks_find_no_credentials_and_no_configuration(self):
+        # ADR 0088: every process a session starts gets these, so an AWS SDK in a test finds no credentials, no
+        # profile, and no instance metadata service, and fails as in CI instead of using the person's (#244).
+        self.assertEqual(list(self.settings), ["env"])
+        self.assertEqual(self.settings["env"], {
+            "AWS_CONFIG_FILE": "/dev/null",
+            "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
+            "AWS_EC2_METADATA_DISABLED": "true",
+            "AWS_ACCESS_KEY_ID": "",
+            "AWS_SECRET_ACCESS_KEY": "",
+            "AWS_SESSION_TOKEN": "",
+        })
+
+    def test_the_subprocess_scrub_is_not_set(self):
+        # Tried on Claude Code 2.1.345 (ADR 0088): CLAUDE_CODE_SUBPROCESS_ENV_SCRUB has no effect in a settings file,
+        # and set at launch it also removes AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE, so the SDK read
+        # ~/.aws again.
+        self.assertNotIn("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", self.settings["env"])
+
+    def test_the_profile_is_left_unset(self):
+        # Tried (ADR 0088): AWS_PROFILE empty, or "default" with no config file, makes botocore (and "default" the Go
+        # SDK) fail even for a test that passes fixed credentials; unset, both take the test's credentials.
+        self.assertNotIn("AWS_PROFILE", self.settings["env"])
 
 
 if __name__ == "__main__":
