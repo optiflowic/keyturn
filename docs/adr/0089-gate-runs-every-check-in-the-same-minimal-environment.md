@@ -50,6 +50,7 @@ The gate's own Git commands keep the caller's environment, without Git's variabl
 
 - A test that relied on a variable or a file of the machine now fails locally, as in CI.
 - **What the gate still cannot see**: a service that runs on the machine can be reached through its port, and a program can find the real home folder through the system's user records, or read any file by its path. The first is for the design and the roles ([ADR 0090](0090-design-says-how-tests-get-their-services.md)), and the gate in CI finds what is left before the client is asked ([ADR 0091](0091-ci-gate-passes-before-the-acceptance.md)). The rest is the sandbox's (#119).
+- The versions are compared in an empty folder, so a version manager that picks a version from a file in the project is compared only for its default. The `VERSIONS` line shows what the checks ran with.
 - Go's build cache holds compiled output that no hash in the project covers. A process of the person's own could change it, as it could before in their own cache. CI starts without one.
 - `DOCKER_CERT_PATH` and a proxy's address can lead to credentials: the checks need them to reach Docker or the network where the person set it up so.
 - A library that mounts Docker's socket into a container of its own may need to be told the socket's path inside Colima's virtual machine. The tests set that themselves; the `go` profile's `README.md` has an example.

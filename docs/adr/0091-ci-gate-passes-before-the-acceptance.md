@@ -23,7 +23,7 @@ Option 3, in `merge.py`, which reads the workflow's runs already.
 
 - `merge.py <task> --gate` makes the checks of a merge that do not wait for the client (the pull request is open, ready, at the local head, up to date with the default branch, and changes no workflow), waits for the job `keyturn gate` of the newest run on that head, and merges nothing. The other job does not count.
 - `deliver` runs it after it marks the pull request ready. Until it passes, the documents are neither translated nor sent for acceptance.
-- When the job failed, `merge.py`, with or without `--gate`, prints the gate's `FAIL` lines from the job's log.
+- When that job did not pass, `merge.py`, with or without `--gate`, exits 5, names the run, and prints the gate's `FAIL` lines from the job's log. `merge.py <task> --findings <run>` prints them again: the state file keeps the run's number, so that a later session, QA, and the developer get the same lines without another run.
 - **After a failure in CI**, before the acceptance or at `merge`, the task stops for the maintainer, with three ways on:
   1. **Run CI again**: the task is resumed without a decision, and the resume's push starts CI. Nothing the client read changed, so an acceptance stays valid.
   2. **QA fixes its tests** ([ADR 0064](0064-qa-runs-the-gate-on-its-tests-and-fixes-them.md)), with the lines from CI, since the gate on the machine passes. It adds nothing to `Rework`.

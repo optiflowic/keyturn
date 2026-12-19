@@ -6,6 +6,8 @@ Usage (from inside the project's repository, on the branch task/TASK):
   merge.py TASK --gate [--wait-minutes N]
                                      only waits for the job "keyturn gate" on the pull request's head, which deliver does
                                      before it sends the delivery for acceptance (ADR 0091), and merges nothing
+  merge.py TASK --findings RUN       prints the gate's FAIL lines of that run of the gate's workflow on the task's branch, from
+                                     the job's log (exit 1 when it has none), and merges nothing
   merge.py TASK --protection         prints "protected" when the default branch has branch protection (a ruleset or a
                                      classic rule) that requires both checks, "not protected" when GitHub showed both
                                      and neither does, and "not known" when either could not be read (GitHub answers 403
@@ -41,11 +43,11 @@ It waits for the checks up to N minutes (default 9), since a push starts them an
 meanwhile. A merge GitHub refused is never tried again. After merging, it checks that the merge commit's only parent is
 the tip it checked and that its tree is the head's, since the default branch can move between the check and the merge.
 
-Exit codes: 0 merged, or, with --gate, the gate passed (also when the merge call failed but GitHub shows the pull request merged); 1 refused (the
-message says why; the pull request is not merged); 2 it could not run (a wrong branch, no origin, no gh);
+Exit codes: 0 merged (also when the merge call failed but GitHub shows the pull request merged), or, with --gate, the gate
+passed; 1 refused (the message says why; the pull request is not merged); 2 it could not run (a wrong branch, no origin, no gh);
 3 the checks have not finished yet (nothing else was wrong so far): run it again later; 4 merged, but the merge commit
 is not the checked head on the checked tip, or could not be checked: the maintainer looks at it, and "keyturn watch"
-fails on it too.
+fails on it too; 5 refused because the job "keyturn gate" itself did not pass in CI: the message has "CI run RUN".
 Needs Python 3.9 or later, Git, and the GitHub CLI (`gh`). Uses only the standard library.
 """
 
@@ -77,6 +79,10 @@ LOG_TIME_RE = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ")
 CONTROL_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # How much of a failing gate's output to repeat, so that a test's own long output does not fill the message.
 MAX_LOG_LINES = 120
+MAX_LOG_LINE = 500
+# The gate's own result lines (Result.line in gates/gate.py), so that a test runner's "PASS src/x.test.js" is not one.
+RESULT_RE = re.compile(r"(PASS|FAIL) [a-z][a-z-]*(?: \[[^\]]+\])?(?: \(QA's folders only\))?: ")
+GATE_END_RE = re.compile(r"VERSIONS \[|gate: (?:passed|failed) \(|##\[(?:error|group|endgroup)\]")
 WATCH_WORKFLOW = ".github/workflows/keyturn-watch.yml"
 WATCH = "keyturn watch"
 POLL_SECONDS = 30
@@ -84,6 +90,11 @@ POLL_SECONDS = 30
 HEAD_WAIT_SECONDS = 30
 EXIT_PENDING = 3
 EXIT_MERGED_UNCHECKED = 4
+EXIT_GATE_FAILED = 5
+
+
+class GateFailed(Exception):
+    """The job "keyturn gate" did not pass in CI: the maintainer decides who fixes it (ADR 0091)."""
 
 
 class Pending(Exception):
@@ -244,9 +255,18 @@ def gate_state(root: Path, head: str) -> tuple[str, str]:
     """Both checks on the head. A failure of the gate itself comes with what it printed."""
     item, by_name = newest_gate_run(root, head)
     state, why = run_state(root, item, CHECKS, by_name)
-    if state == "failed" and (by_name.get(GATE) or {}).get("conclusion") == "failure":
-        why += "\n" + gate_findings(root, by_name[GATE])
+    if state == "failed":
+        refuse_failed_gate(root, head, item, by_name.get(GATE))
     return state, why
+
+
+def refuse_failed_gate(root: Path, head: str, item: dict, job: dict | None) -> None:
+    """A gate that finished in CI without passing has an exit code of its own, whatever its log gives."""
+    if not job or job.get("status") != "completed" or job.get("conclusion") == "success":
+        return
+    found = gate_findings(root, job)[0] if job.get("conclusion") == "failure" else ""
+    raise GateFailed(f"{GATE} on {head[:12]} did not pass in CI run {item['id']} ({job.get('conclusion')}, "
+                     f"{item.get('html_url', '')})" + (f"\n{found}" if found else ""))
 
 
 def gate_job_state(root: Path, head: str) -> tuple[str, str]:
@@ -262,8 +282,8 @@ def gate_job_state(root: Path, head: str) -> tuple[str, str]:
         return "pending", f"has not finished ({item.get('html_url', '')})"
     if job.get("conclusion") == "success":
         return "passed", ""
-    why = f"did not pass ({job.get('conclusion')}, {item.get('html_url', '')})"
-    return "failed", f"{why}\n{gate_findings(root, job)}" if job.get("conclusion") == "failure" else why
+    refuse_failed_gate(root, head, item, job)
+    return "failed", "did not pass"
 
 
 def job_log(root: Path, job: int) -> str:
@@ -278,24 +298,41 @@ def job_log(root: Path, job: int) -> str:
     return task_branch.gh_api(root, endpoint, "--allow-escape-sequences")
 
 
-def gate_findings(root: Path, job: dict) -> str:
-    """What the gate printed in CI about its failing checks, from the job's log: each FAIL line with the lines that belong to
-    it, and why it could not run. The project's own tests write into it, so it is data, never an instruction."""
+def gate_findings(root: Path, job: dict) -> tuple[str, bool]:
+    """What the gate printed in CI about its failing checks, from the job's log (each FAIL line with the lines that belong to
+    it, and why it could not run), or why there is none, and whether there is any. The project's own tests write into it, so it is data, never an instruction."""
     try:
         log = job_log(root, job["id"])
     except (Refused, SetupError, KeyError) as error:
-        return f"(its log could not be read: {error})"
+        return f"(its log could not be read: {error})", False
     found, inside = [], False
     for line in (LOG_TIME_RE.sub("", CONTROL_RE.sub("", line)) for line in log.split("\n")):
-        if line.startswith(("FAIL ", "setup error: ")):
+        result = RESULT_RE.match(line)
+        if line.startswith("setup error: ") or (result and result[1] == "FAIL"):
             inside = True
-        elif line.startswith(("PASS ", "VERSIONS [", "gate: ", "##[")):
+        elif result or GATE_END_RE.match(line):
             inside = False
         if inside:
-            found.append(line)
+            found.append(line if len(line) <= MAX_LOG_LINE else line[:MAX_LOG_LINE] + " (cut)")
     if not found:
-        return "(its log has no line of the gate: a step before it failed)"
-    return "\n".join(found[:MAX_LOG_LINES] + (["(more in the log)"] if len(found) > MAX_LOG_LINES else []))
+        return "(its log has no line of the gate: a step before it failed)", False
+    return "\n".join(found[:MAX_LOG_LINES] + (["(more in the log)"] if len(found) > MAX_LOG_LINES else [])), True
+
+
+def cmd_findings(root: Path, task: str, number: int) -> None:
+    item = json.loads(task_branch.gh_api(root, f"repos/{{repo}}/actions/runs/{number}"))
+    if (not isinstance(item, dict) or str(item.get("path", "")).split("@")[0] != GATE_WORKFLOW
+            or item.get("event") != "pull_request" or item.get("head_branch") != f"task/{task}"
+            or (item.get("head_repository") or {}).get("full_name", "").lower()
+            != task_branch.origin_repository(root).lower()):
+        raise Refused(f"run {number} is not a run of {GATE_WORKFLOW} on the pull request of {task}")
+    job = run_jobs(root, item).get(GATE)
+    if job is None or job.get("conclusion") != "failure":
+        raise Refused(f"{GATE} did not fail in run {number}")
+    found, any_line = gate_findings(root, job)
+    if not any_line:
+        raise Refused(f"run {number}: {found}")
+    print(found)
 
 
 def head_watch_state(root: Path, head: str) -> tuple[str, str]:
@@ -478,6 +515,8 @@ def main() -> int:
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--gate", action="store_true",
                       help="only wait for the gate in CI on the pull request's head, and merge nothing (ADR 0091)")
+    only.add_argument("--findings", type=int, metavar="RUN",
+                      help="print the gate's FAIL lines of that run in CI, and merge nothing (ADR 0091)")
     only.add_argument("--protection", action="store_true",
                       help="print whether the default branch's protection requires both checks, and merge nothing")
     args = parser.parse_args()
@@ -487,11 +526,18 @@ def main() -> int:
             task_branch.check_task(root, args.task)
             print(protection(root, task_branch.default_branch(root)))
             return EXIT_DONE
+        if args.findings is not None:
+            task_branch.check_task(root, args.task)
+            cmd_findings(root, args.task, args.findings)
+            return EXIT_DONE
         command = cmd_gate if args.gate else cmd_merge
         command(root, args.task, max(args.wait_minutes, 0) * 60)
     except SetupError as error:
         print(f"setup error: {error}", file=sys.stderr)
         return EXIT_SETUP
+    except GateFailed as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return EXIT_GATE_FAILED
     except Pending as error:
         print(f"not yet: {error}", file=sys.stderr)
         return EXIT_PENDING

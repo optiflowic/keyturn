@@ -43,6 +43,9 @@ FAKE_GH = textwrap.dedent("""\
         number = int(endpoint.split("/actions/runs/")[1].split("/")[0])
         run = [run for run in json.loads(read("FAKE_GH_CHECKS")) if run["id"] == number][0]
         print(json.dumps({"total_count": len(run["jobs"]), "jobs": run["jobs"]}))
+    elif sys.argv[1] == "api" and "/actions/runs/" in endpoint:
+        number = int(endpoint.split("/actions/runs/")[1])
+        print(json.dumps([run for run in json.loads(read("FAKE_GH_CHECKS")) if run["id"] == number][0]))
     elif sys.argv[1] == "api" and "/actions/jobs/" in endpoint and endpoint.endswith("/logs"):
         if not os.environ.get("FAKE_GH_JOB_LOG"):
             print("gh: Not Found (HTTP 404)", file=sys.stderr)
@@ -176,7 +179,7 @@ class MergeTest(unittest.TestCase):
 
     def workflow_run(self, path: str, sha: str, conclusion: str | None, jobs: dict[str, str | None], **changes) -> dict:
         self.run_ids += 1
-        item = {"id": self.run_ids, "path": path, "head_sha": sha, "event": "pull_request",
+        item = {"id": self.run_ids, "path": path, "head_sha": sha, "event": "pull_request", "head_branch": "task/delivery-1",
                 "head_repository": {"full_name": "owner/project"},
                 "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
                 "run_started_at": PUSHED, "html_url": f"https://github.com/owner/project/actions/runs/{self.run_ids}",
@@ -258,6 +261,12 @@ class MergeTest(unittest.TestCase):
         self.assertIn(text, result.stderr)
         self.assertEqual(self.merged(), [])
 
+    def assert_gate_failed(self, result: subprocess.CompletedProcess, text: str) -> None:
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn("did not pass in CI run ", result.stderr)
+        self.assertIn(text, result.stderr)
+        self.assertEqual(self.merged(), [])
+
     def assert_pending(self, result: subprocess.CompletedProcess, text: str) -> None:
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn(text, result.stderr)
@@ -304,11 +313,12 @@ class MergeTest(unittest.TestCase):
         "\ufeff2026-01-01T00:00:00.1234567Z ##[group]Run the gate",
         "2026-01-01T00:00:01.1234567Z PASS build [api]: ok",
         "2026-01-01T00:00:02.1234567Z FAIL test [api] (QA's folders only): exit 1: --- FAIL: TestClock",
-        "2026-01-01T00:00:02.1234567Z     no EC2 IMDS role found",
+        "2026-01-01T00:00:02.1234567Z PASS src/clock.test.js",
+        "2026-01-01T00:00:02.1234567Z no EC2 IMDS role found",
         "2026-01-01T00:00:03.1234567Z PASS lint [api]: ok",
         "2026-01-01T00:00:04.1234567Z gate: failed (a..b)",
         "2026-01-01T00:00:05.1234567Z ##[error]Process completed with exit code 1."])
-    FOUND = "FAIL test [api] (QA's folders only): exit 1: --- FAIL: TestClock\n    no EC2 IMDS role found\n"
+    FOUND = "FAIL test [api] (QA's folders only): exit 1: --- FAIL: TestClock\nPASS src/clock.test.js\nno EC2 IMDS role found\n"
 
     def test_the_gate_option_passes_while_the_conditions_wait_for_the_acceptance(self):
         for conditions, run in (("failure", "failure"), (None, None)):
@@ -323,7 +333,7 @@ class MergeTest(unittest.TestCase):
         self.set_gate(self.gate_run("failure"))
         self.env["FAKE_GH_JOB_LOG"] = self.JOB_LOG
         result = self.merge("--gate")
-        self.assert_refused(result, "keyturn gate on " + self.head[:12] + " did not pass (failure")
+        self.assert_gate_failed(result, "keyturn gate on " + self.head[:12] + " did not pass in CI run ")
         self.assertTrue(result.stderr.endswith(self.FOUND), result.stderr)
 
     def test_colors_in_the_job_s_log_are_taken_out(self):
@@ -336,13 +346,36 @@ class MergeTest(unittest.TestCase):
     def test_a_merge_refused_for_the_gate_says_what_failed_in_ci(self):
         self.set_gate(self.gate_run("failure"))
         self.env["FAKE_GH_JOB_LOG"] = self.JOB_LOG
-        self.assert_refused(self.merge(), self.FOUND)
+        self.assert_gate_failed(self.merge(), self.FOUND)
+
+    def test_the_findings_of_a_run_are_printed_again(self):
+        self.set_gate(self.gate_run("failure"))
+        self.env["FAKE_GH_JOB_LOG"] = self.JOB_LOG
+        number = str(self.run_ids)
+        self.commit("chore(state): stop")  # the head moved since that run
+        result = self.merge("--findings", number)
+        self.assertEqual((result.returncode, result.stdout), (0, self.FOUND), result.stderr)
+        self.env["FAKE_GH_JOB_LOG"] = "nothing of the gate"
+        self.assert_refused(self.merge("--findings", number), "has no line of the gate")
+        self.set_gate(self.gate_run("failure", {"keyturn gate": "success", "keyturn conditions": "failure"}))
+        self.assert_refused(self.merge("--findings", str(self.run_ids)), "did not fail")
+        for changes in ({"head_branch": "task/other"}, {"path": ".github/workflows/other.yml"}, {"event": "push"},
+                        {"head_repository": {"full_name": "someone/project"}}):
+            self.set_gate(self.gate_run("failure", **changes))
+            self.assert_refused(self.merge("--findings", str(self.run_ids)), "is not a run of")
+
+    def test_a_long_line_in_the_log_is_cut(self):
+        self.set_gate(self.gate_run("failure"))
+        self.env["FAKE_GH_JOB_LOG"] = "FAIL test [api]: " + "x" * 5000
+        result = self.merge("--gate")
+        self.assert_gate_failed(result, "x (cut)")
+        self.assertLess(len(result.stderr), 1000)
 
     def test_a_job_log_without_the_gate_or_that_cannot_be_read_is_said(self):
         self.set_gate(self.gate_run("failure"))
-        self.assert_refused(self.merge("--gate"), "(its log could not be read")
+        self.assert_gate_failed(self.merge("--gate"), "(its log could not be read")
         self.env["FAKE_GH_JOB_LOG"] = "2026-01-01T00:00:00.1Z ##[error]setup-go failed"
-        self.assert_refused(self.merge("--gate"), "(its log has no line of the gate")
+        self.assert_gate_failed(self.merge("--gate"), "(its log has no line of the gate")
 
     def test_the_gate_option_does_not_pass_on_anything_but_a_passing_gate(self):
         self.set_gate(self.gate_run(None))
@@ -353,7 +386,7 @@ class MergeTest(unittest.TestCase):
         self.assert_pending(self.merge("--gate"), "has not started")
         for conclusion in ("skipped", "cancelled"):
             self.set_gate(self.gate_run("success", {"keyturn gate": conclusion, "keyturn conditions": "success"}))
-            self.assert_refused(self.merge("--gate"), f"did not pass ({conclusion}")
+            self.assert_gate_failed(self.merge("--gate"), f"({conclusion}, ")
         self.set_gate(self.gate_run("success", {"keyturn conditions": "success"}))
         self.assert_refused(self.merge("--gate"), "has no job keyturn gate")
 
@@ -367,7 +400,7 @@ class MergeTest(unittest.TestCase):
     def test_a_passing_run_whose_jobs_did_not_both_pass_is_refused(self):
         # A run whose jobs were skipped (a draft) or that has only one of them does not count as a pass.
         self.set_gate(self.gate_run("success", {"keyturn gate": "skipped", "keyturn conditions": "skipped"}))
-        self.assert_refused(self.merge(), "the jobs keyturn gate, keyturn conditions did not pass (skipped, skipped")
+        self.assert_gate_failed(self.merge(), "(skipped, ")
         self.set_gate(self.gate_run("success", {"keyturn gate": "success"}))
         self.assert_refused(self.merge(), "the job keyturn conditions did not pass (no job")
 
@@ -397,9 +430,9 @@ class MergeTest(unittest.TestCase):
 
     def test_a_draft_s_run_does_not_hide_a_failed_one(self):
         self.set_gate(self.gate_run("failure"), self.draft_run())
-        self.assert_refused(self.merge(), "did not pass (failure")
+        self.assert_gate_failed(self.merge(), "(failure, ")
         self.set_gate(self.draft_run(), self.gate_run("failure"))
-        self.assert_refused(self.merge(), "did not pass (failure")
+        self.assert_gate_failed(self.merge(), "(failure, ")
 
     def test_only_a_draft_s_run_is_no_run(self):
         self.set_gate(self.draft_run())

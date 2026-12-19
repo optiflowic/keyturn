@@ -375,7 +375,7 @@ def profile_problems(name: str, profile: object) -> list[str]:
             ENV_NAME_RE.fullmatch(name) and name not in (*PASSED_ON, *FIXED_ENV, "HOME")
             and isinstance(folder, str) and NAME_RE.fullmatch(folder) for name, folder in caches.items()):
         problems.append(f"{where}: caches: must be an object of environment variables, none of them one the gate sets, with a "
-                        "folder name each (it may be empty)")
+                        "folder name each; {} when the profile has none")
     pinned = profile["pinned"]
     if pinned is not None and not (
             isinstance(pinned, dict) and set(pinned) == {"files", "lock", "read"} and is_command(pinned["read"])
