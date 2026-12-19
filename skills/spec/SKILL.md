@@ -160,7 +160,7 @@ A change comes from the client: a new request, an answer that asks for changes, 
    - If the change contradicts a requirement the client approved, do not choose for them: list the conflict in "What you need to do", with your proposal.
    - Keep the "Look" and "Where it runs" sections, as step 4 says: what is decided is not asked again, and requirements without a section get it, with its card when step 4 needs one.
 3. Write a short impact summary in the summary and in "What you need to do": what changes, which IDs are affected, and anything already built or delivered that must change.
-4. Set the status to waiting for approval, add a changelog row for the new version, and send it as in step 5. The earlier approval no longer matches the file; `approval.py status` reports it as stale, and "Current status" must say that the new version waits for approval.
+4. Set the status to waiting for approval, add a changelog row for the new version (while the version it replaces is not approved and its row names criteria from an architect's question, the new row names them and the question too), and send it as in step 5. The earlier approval no longer matches the file; `approval.py status` reports it as stale, and "Current status" must say that the new version waits for approval.
 
 ### Answering the architect about a criterion
 

@@ -7,7 +7,7 @@ The architect follows every approved criterion through the design, and asks when
 1. **Check the approval.** Read the language settings (step 1), and run `approval.py status` (with `--lang <client_language>` in English-only mode). Then see whether a version was already made for this question (a run that stopped before it reported): the changelog row of the newest version names the criterion and the architect's question. If so, make no other one for that criterion, and go by its row in `approvals.md`:
    - no row: finish sending it (step 5);
    - `waiting`: report that it waits;
-   - not approved: make and send the next version from the client's answer (step 6, item 5), if that is not done yet;
+   - not approved: make and send the next version from the client's answer (step 6, item 5), if that is not done yet, with the criteria and the architect's question in its changelog row again, so that a later run finds it;
    - approved: report that it is approved.
 
    Go on with items 2 and 3 only for the criteria that row does not name; while that version is not approved, report a reading for them when one is settled, and otherwise say that the question waits until it is. When no version is approved for any other reason, stop and report it.
@@ -15,7 +15,7 @@ The architect follows every approved criterion through the design, and asks when
 3. **Not settled, or no design can meet it**: never pick for the client. Make one new version for all such criteria together, with "Changing requirements". The change comes from the architect's question, not from the client, so its item 1 does not apply.
    - Write the criterion, and its requirement when it needs it, so that it can be read in one way only. Take the reading, or what can be met instead, that you recommend for the client, weighing what the architect says each costs. Keep its ID: it is the same criterion, said clearly.
    - In "What you need to do", for each: what was unclear or cannot be done, in plain words, what this version says, the other possibilities with what a person would see in each, and that the client approves the version or says which one they want instead. Ask no decision card for it: their answer to the version is the decision.
-   - In the changelog row, name the criteria, and say that the architect's question led to the change.
+   - In the changelog row, name the criteria, and say that the architect's question led to the change. Every later version says so too, until one is approved.
    - Send it (step 5). The answer is recorded as for any version (step 6): when the client chooses another possibility, the version is not approved, and the next one says what they chose.
 4. **Report**, for each criterion: the reading with its place and words, or the version sent for it.
 
