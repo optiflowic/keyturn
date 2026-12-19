@@ -110,3 +110,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0092](0092-design-compared-with-the-gate-s-workflow.md) | The design is compared with the gate's workflow, and the task stops in the design step until the workflow follows it | accepted |
 | [0093](0093-workflow-changes-during-a-task-need-a-vouch.md) | A task may be merged on a default branch that got workflow changes during it, only when the maintainer vouched for each of them | accepted |
 | [0094](0094-design-decides-the-repository-s-shape.md) | The design decides the repository's shape from the project's scale, its team, and how it runs, and a design for several repositories stops the task | accepted |
+| [0095](0095-criteria-walked-through-the-design-before-it-is-sent.md) | Every acceptance criterion is walked through the design before it is sent, and one that does not fit is settled first | accepted |

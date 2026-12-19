@@ -151,6 +151,34 @@ Required. How the screens are built to meet the requirements' "Look" section (AD
 |---|---|
 | AC-<n> | <the tokens and the rule that meet it> |
 
+## Walk through the criteria
+
+<!--
+Required. Every acceptance criterion that is not removed, followed through this design from its start to its result (ADR 0095 in keyturn), written after the threat model.
+- First table: one row per outcome a criterion names. The look's criteria are not repeated: their rows are in "Look".
+  - Starts from: the state before, with the records that make it so.
+  - What is done: each step as its route (method and path), its page (path, and the request it makes), or its command, as "Structure" gives them, and what it changes in the records.
+  - Answer: the status and the result of the last step (for a command, the exit code and the output), and what the person sees; without a request, "no request:" and what the page shows.
+  - Decided from: the record the answer is chosen by, as entity and field of "Data model" (or the cookie, page state, or file), with its value at that moment; "none: <why>" only when the answer is the same whatever the state.
+- "What ends or takes away a state": everything that deletes, ends, revokes, blocks, or replaces something a later answer depends on, the threat model's mitigations included, with the criteria it touches. "None: <why>" instead of the table when nothing does.
+- "How a criterion is read": only for a criterion that could be read in more than one way and that the approved text, or the client's answer, settles: the reading, with the place and its words. Delete the heading otherwise.
+An empty cell, or one that only says it was checked, is not a result. A row whose answer is not the one its criterion names is a conflict: it is solved, in the design or through spec, before anything goes to the client.
+-->
+
+| Criterion | Starts from | What is done | Answer | Decided from |
+|---|---|---|---|---|
+| AC-<n> | <state and records> | <`METHOD /path`, page, or command, and what it changes> | <status, result, and what the person sees> | <entity.field and its value, or none: why> |
+
+### What ends or takes away a state
+
+| What ends it | Comes from | What is left of the record | The next answer | Criteria it touches |
+|---|---|---|---|---|
+| <`METHOD /path`, a time, or another event> | <R-n, T-n, or an ADR> | <what is left> | <`METHOD /path` or page, status, and result> | <AC-n, or none: why> |
+
+### How a criterion is read
+
+- AC-<n>: <the reading>, from <file and section>: "<the words that settle it>"
+
 ## Areas the work may change
 
 <!--
@@ -232,7 +260,7 @@ How this design compares with the project's .github/workflows/keyturn-gate.yml, 
 ## Open questions
 
 <!--
-Questions the design could not settle. A question for the client becomes a decision card.
+Questions the design could not settle. A question for the client becomes a decision card. A criterion that does not fit the design is a question for spec, and nothing is sent to the client while it is here.
 Leave the section with "None." when there are none.
 -->
 

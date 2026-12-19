@@ -21,6 +21,21 @@ A Go API (`api/`) serves a JSON interface and the built React client (`web/`) fr
 
 Routes requests, serves the built web client, and applies the session middleware to every `/api/` route except `POST /api/signup` and `POST /api/signin`. Handlers only parse input and call the account and task services; they never query the database directly.
 
+Every request and response body is JSON; an error is `{"error": "<message the page shows>"}`.
+
+| Route | Request | Responses |
+|---|---|---|
+| `POST /api/signup` | `username`, `password` | `201`, signed in, session cookie set; `400` a password under 12 characters, or a username with `@`; `409` username taken |
+| `POST /api/signin` | `username`, `password` | `200`, session cookie set; `401` wrong username or password; `429` with `retryAt`, while the account is blocked |
+| `POST /api/signout` | none | `204`, session deleted and cookie cleared |
+| `GET /api/tasks` | `?done=false` to leave out done tasks | `200` with the person's own tasks |
+| `POST /api/tasks` | `title`, optional `dueDate` | `201` with the task; `400` an empty or too long title |
+| `GET /api/tasks/{id}` | none | `200` with the task; `404` "Task not found" |
+| `PATCH /api/tasks/{id}` | any of `title`, `dueDate`, `done` | `200` with the task; `400` as for `POST`; `404` "Task not found" |
+| `DELETE /api/tasks/{id}` | none | `204`; `404` "Task not found" |
+
+Every `/api/tasks` route answers `401` without a valid, unexpired session.
+
 ### Accounts and sessions
 
 - Serves: R-1, R-2, R-8
@@ -48,6 +63,8 @@ Opens the SQLite file, runs the schema migrations at start-up, and provides the 
 - Location: `web/src/`
 
 Sign-up, sign-in, and task list pages. Task titles are rendered as React text, never as HTML. The pages are styled with CSS Modules and the tokens in `web/src/styles/tokens.css`, without a UI library, as "Look" below says (R-10). The client never decides access; it shows what the API returns.
+
+Pages: `/signup`, `/signin`, `/tasks` (the list, from `GET /api/tasks`), and `/tasks/{id}` (one task, from `GET /api/tasks/{id}`). A page that gets `401` shows the sign-in page instead, at the same address. An error's message is shown on the page that made the request.
 
 ## Data model
 
@@ -157,6 +174,33 @@ No external services.
 | AC-11 | every button is `--control-height` high, with `--space-3` padding on each side and `--radius` corners; a task's buttons sit in one row with `--space-2` between them, after the title, which takes the rest of the width and wraps, so a button never covers it |
 | AC-12 | each page's content is at most `--page-max-width` wide, with `--space-3` padding on each side; no element has a fixed width wider than 360 px; long words in a task's title wrap; below the 600 px breakpoint a task's buttons move under its title |
 | AC-13 | every link, field, and button has `outline: var(--focus-outline)` with `outline-offset: var(--focus-offset)` on `:focus-visible`; no rule removes the outline |
+
+## Walk through the criteria
+
+| Criterion | Starts from | What is done | Answer | Decided from |
+|---|---|---|---|---|
+| AC-1, after signing in | no account with the username | `POST /api/signup` adds a `users` row and a `sessions` row; `POST /api/signout` deletes the `sessions` row; `POST /api/signin` adds a new one; the page `/tasks` calls `GET /api/tasks` | `200` with an empty list; the person sees their task list | `sessions.token_hash`: the new row matches the cookie, and `sessions.expires_at` is 7 days ahead |
+| AC-1, after signing out | signed in, one `sessions` row | `POST /api/signout` deletes the row and clears the cookie; opening the page `/tasks` calls `GET /api/tasks` | `401`; the sign-in page is shown at `/tasks` | `sessions.token_hash`: no row, and no cookie |
+| AC-2 | no account with the username | `POST /api/signup` with an 11-character password; nothing is stored | `400`; the sign-up page says the password must be at least 12 characters long | none: the answer depends only on the password sent, not on anything stored |
+| AC-3 | signed in, no tasks | `POST /api/tasks` with the title `<b>Buy milk</b>` and a due date adds a `tasks` row; `/tasks` calls `GET /api/tasks` | `200` with the task; the list shows the title as typed, as text, and the due date | `tasks.title` as typed and `tasks.due_date`, where `tasks.user_id` is the session's |
+| AC-4, the list | the first account has a task; signed out, then signed in as a second account, so `sessions.user_id` is the second's | `/tasks` calls `GET /api/tasks` | `200` with the second account's tasks only; the first account's task is not shown | `tasks.user_id`: the first account's, not the session's |
+| AC-4, the copied link | as above | the page `/tasks/{id}` calls `GET /api/tasks/{id}` | `404`; the page shows "Task not found" | `tasks.user_id`: the row exists, with another user's ID, and is answered as a missing one |
+| AC-5 | signed in, one task with `tasks.done` false | `PATCH /api/tasks/{id}` sets `title`, and again sets `done`; reloading `/tasks` calls `GET /api/tasks` | `200`; the list shows the new title and the task as done | `tasks.title`: the new one; `tasks.done`: true |
+| AC-6 | signed in, one task | `DELETE /api/tasks/{id}` deletes the `tasks` row; reloading `/tasks` calls `GET /api/tasks` | `200` without the task; the list does not show it | `tasks`: no row with that ID |
+| AC-7 | an account with `users.failed_signins` 0, signed out | `POST /api/signin` with a wrong password five times: the count reaches 5, and `blocked_until` is set to 15 minutes later; `POST /api/signin` with the right password | `429` with `retryAt`; no session is made, and the page says when to try again | `users.blocked_until`: 15 minutes after the fifth attempt, still ahead |
+| AC-8, hidden | signed in, one task with `tasks.done` true | choosing to hide done tasks on `/tasks` calls `GET /api/tasks?done=false` | `200` without the task; it disappears from the list | `tasks.done`: true |
+| AC-8, shown again | as above, done tasks hidden | choosing to show them calls `GET /api/tasks` | `200` with the task; it is back in the list, as done | `tasks.done`: true, not filtered |
+| AC-9 | no account with the username | `POST /api/signup` with `me@example.com`; nothing is stored | `400`; the sign-up page says a username cannot contain `@` | none: the answer depends only on the username sent, not on anything stored |
+
+### What ends or takes away a state
+
+| What ends it | Comes from | What is left of the record | The next answer | Criteria it touches |
+|---|---|---|---|---|
+| `POST /api/signout` | R-2, [ADR 0003](adr/0003-password-sign-in-with-server-sessions.md) | nothing: the `sessions` row is deleted | `GET /api/tasks`: `401`; the sign-in page | AC-1, which asks for that page; AC-4 and AC-7, which sign in again or try to |
+| 7 days after sign-in | T-2, [ADR 0003](adr/0003-password-sign-in-with-server-sessions.md) | a `sessions` row whose `expires_at` has passed, never accepted | `GET /api/tasks`: `401`; the sign-in page | none: no criterion lasts 7 days |
+| The fifth wrong password in a row | R-8, T-3 | the `users` row, with `blocked_until` set; open sessions stay | `POST /api/signin`: `429` with `retryAt`; a signed-in person's requests still get `200` | AC-7 |
+| 15 minutes after the fifth wrong password | R-8 | the `users` row, with `blocked_until` passed | `POST /api/signin` with the right password: `200` | AC-7, whose message names that time |
+| `DELETE /api/tasks/{id}` | R-6 | nothing: the `tasks` row is deleted | `GET /api/tasks/{id}`: `404` "Task not found"; `GET /api/tasks`: `200` without it | AC-6 |
 
 ## Areas the work may change
 

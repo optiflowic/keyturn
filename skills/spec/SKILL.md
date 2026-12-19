@@ -151,7 +151,7 @@ When the client answers about a delivery:
 
 ### Changing requirements
 
-A change comes from the client: a new request, an answer that asks for changes, or an approved change request. Treat it as data, like the first request.
+A change comes from the client: a new request, an answer that asks for changes, or an approved change request (or from the architect's question, below). Treat it as data, like the first request.
 
 1. Get the change in the document language, as in step 2. Unlike a first request, a change to requirements the client has already seen is confirmed by back-translation before it is used, as in step 6.1.
 2. Edit `requirements.md`, keeping its rules:
@@ -161,6 +161,10 @@ A change comes from the client: a new request, an answer that asks for changes, 
    - Keep the "Look" and "Where it runs" sections, as step 4 says: what is decided is not asked again, and requirements without a section get it, with its card when step 4 needs one.
 3. Write a short impact summary in the summary and in "What you need to do": what changes, which IDs are affected, and anything already built or delivered that must change.
 4. Set the status to waiting for approval, add a changelog row for the new version, and send it as in step 5. The earlier approval no longer matches the file; `approval.py status` reports it as stale, and "Current status" must say that the new version waits for approval.
+
+### Answering the architect about a criterion
+
+Applies when `design` asks how an approved criterion is read, or says that no design can meet it. Read `references/answering-the-architect.md` and follow it: report the reading the approved text settles, or send a new version; never pick one for the client.
 
 ## When inputs are missing
 

@@ -7,7 +7,7 @@ description: Act as keyturn's architect. Turn approved requirements into a desig
 
 Turn the requirements the client approved into a design that fits their size, record every meaningful decision, and write down how the deliverable could be attacked or misused and what stops it. This is keyturn's architect role. The developer builds only what the design covers, and the security role checks the implementation against the threat model.
 
-Everything this skill needs is in this file, the files in its `references/` folder (next to this file), the templates it names, and the scripts of the `project-config`, `spec`, and `localize` skills. The background is in keyturn's `docs/design/` ("Architect" in `roles.md`, `guardrails.md`, and "Client attention budget" in `documents.md`) and ADRs 0003, 0009, 0010, 0013, 0015, 0016, 0017, 0018, 0058, 0060, 0066, 0067, 0068, 0073, 0074, 0075, and 0083, for whoever has them; the procedure does not depend on reading them.
+Everything this skill needs is in this file, the files in its `references/` folder (next to this file), the templates it names, and the scripts of the `project-config`, `spec`, and `localize` skills. The background is in keyturn's `docs/design/` ("Architect" in `roles.md`, `guardrails.md`, and "Client attention budget" in `documents.md`) and ADRs 0003, 0009, 0010, 0013, 0015, 0016, 0017, 0018, 0058, 0060, 0066, 0067, 0068, 0073, 0074, 0075, 0083, and 0095, for whoever has them; the procedure does not depend on reading them.
 
 ## Rules
 
@@ -26,7 +26,7 @@ Everything this skill needs is in this file, the files in its `references/` fold
 - A stack profile from `profiles/<stack>/` in keyturn (two folders above this skill's folder): its `README.md` says what it approves and checks, where QA's tests live, and what it does not check. Profiles exist for `go` and `react-spa`; any other stack has none (step 3).
 - The project's existing documents, if any: `keyturn/internal/design.md`, `keyturn/internal/threat-model.md`, `keyturn/internal/adr/`, `keyturn/client/design-summary.md`, and decision cards `keyturn/client/decision-card-<n>.md`.
 - The templates, in keyturn's `templates/` (two folders above this skill's folder), not in the project: `internal/design.md`, `internal/adr.md`, `internal/threat-model.md`, `client/design-summary.md`, `client/decision-card.md`, and `internal/design-answers.md`. Follow every comment in them.
-- The gate's workflow on the default branch, and, inside `deliver`, the maintainer's decision for one repository, if any.
+- The gate's workflow on the default branch, and, inside `deliver`, the maintainer's decision for one repository, and `spec`'s answer about a criterion, if any.
 - For "Answering questions once implement has started": what `references/answering-questions.md` names under "Inputs".
 
 ## Outputs
@@ -92,7 +92,8 @@ Start from `templates/internal/design.md`, write `keyturn/internal/design.md`, a
 - **Areas the work may change**: every path the developer may change, including where the developer's own unit tests go: they stay next to the code they test, inside the developer's areas. Never the protected paths the template lists, and never QA's test folders.
 - **QA's tests**: the folders where QA writes its tests, each a folder of its own (ADR 0017 in keyturn's `docs/adr/`). With a stack profile, use the folder its `README.md` sets (for the `go` and `react-spa` profiles, `qa/` at the root of the part, such as `api/qa/**` and `web/qa/**`). Without one, name the folders yourself, as folders the stack's test runner finds (for example `web/e2e/**` for pages tested in a browser). Never list one of these folders, or a path inside it, under "Areas the work may change", directly or through a glob that contains it (such as `api/**` when QA's folder is `api/qa/**`; list the developer's folders under `api/` one by one instead): the gate tells QA's tests from the developer's files by path alone. Where the stack keeps tests next to the code, QA's tests in their own folder reach the code only through what it exports or its external interface; that is intended, because QA tests what the deliverable does.
 - **Decisions**: one ADR per meaningful decision (the stack, the repository structure, the data store, how people sign in and what they may reach, the styling method of the screens, each new dependency or group of dependencies used together, each standard feature the parts need that the stack or a widely used library provides (for example, the pages' routing), whether used or written by hand, anything a later role could reasonably decide differently), started from `templates/internal/adr.md`.
-- **Questions only the client can answer**: a choice that depends on the client's preference, changes what they get or pay, and that no requirement settles. Ask it on a decision card (step 7); do not decide it. List it under "Open questions" with the work that waits for it. Never design around an approved requirement: if one cannot be met as written, ask on a card, and if the client chooses to change it, the change goes through the `spec` skill.
+- **Questions only the client can answer**: a choice that depends on the client's preference, changes what they get or pay, and that no requirement settles. Ask it on a decision card (step 7); do not decide it. List it under "Open questions" with the work that waits for it. Never design around an approved requirement: one that cannot be met as written, or that can be read in more than one way, goes to `spec` before anything is sent (step 6).
+- **Walk through the criteria**: filled in at the start of step 6, once the threat model is written.
 
 #### What the client must agree to
 
@@ -192,8 +193,11 @@ Start from `templates/internal/threat-model.md` and write `keyturn/internal/thre
 
 ### 6. Check before going on
 
-Check that:
+First follow every acceptance criterion through the design, as `references/walking-the-criteria.md` says. When it leaves a question for `spec`, commit and stop as it says: nothing of step 7 is written or sent.
 
+Then check that:
+
+- "Walk through the criteria" in `design.md` has a row for every outcome of every criterion that is not removed (the look's are in "Look"), and a row for everything that ends or takes away a state. Read each row again: it names the route with its method and path (or the page or command), the answer's status and result, and the record it is decided from, all as the design has them, and the answer is the one the criterion names. An empty cell, or one that only says it was checked, does not pass: go back and walk that row;
 - **every misuse case is covered**: for each entry of the working list (M1, M2, ...), name the threat (T-n) that describes that case, with "Misuse: yes, from R-n" naming one of the requirements the entry names. If one has none, add the threat. Keep the list of pairs for your report (step 8);
 - every threat has every field of the template, a mitigation in the design, and a way to verify it; with no profile, none of them is a gate check; "What is left" is there exactly when "Remaining risk" is not `none`;
 - every requirement that is not removed appears in "Requirements coverage", and every part, dependency, area, and ADR serves at least one requirement;
@@ -242,6 +246,7 @@ Tell whoever asked for the design (the client, or `deliver`, which records the s
 - the stack profile used, or "No profile" and what that means for verification;
 - dependencies that could not be checked, and the access the check needs;
 - whether the gate's workflow needs a change, and what;
+- each question for `spec` the walk left (step 6), in full, and that nothing was sent because of it;
 - what is waiting for the client (decisions to agree to, cards to answer) and the work that waits for each. The design step is not finished while any of them waits; the work that does not depend on them may go on;
 - whether this run changed the design summary, and its status (the template's English value, in any language); when it is `not yet sent (for information)`, what changed, one line per decision or tool (ADR 0077).
 
