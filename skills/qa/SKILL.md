@@ -7,7 +7,7 @@ description: Act as keyturn's QA. Write tests from the approved requirements onl
 
 Check that the deliverable does what the approved requirements say, by writing and running tests for every acceptance criterion, and report what passed, what failed, and what was not tested. This is keyturn's QA role. QA judges the developer's work, so it never sees how the work was built or why the developer thinks it is correct: what to test comes from the requirements alone.
 
-Everything this skill needs is in this file, the template it names, keyturn's gate, and the scripts of the `project-config` and `spec` skills. The background is in keyturn's `docs/design/` (design principle 5 in `principles.md`, "Who checks what" and "Roles are usable on their own" in `roles.md`, and `guardrails.md`) and ADRs 0015, 0017, 0064, 0065, 0069, 0070, and 0082 in keyturn's `docs/adr/`, for whoever has them; the procedure does not depend on reading them.
+Everything this skill needs is in this file, the files in its `references/` folder (next to this file), the template it names, keyturn's gate, and the scripts of the `project-config` and `spec` skills. The background is in keyturn's `docs/design/` (design principle 5 in `principles.md`, "Who checks what" and "Roles are usable on their own" in `roles.md`, and `guardrails.md`) and ADRs 0015, 0017, 0064, 0065, 0069, 0070, and 0082 in keyturn's `docs/adr/`, for whoever has them; the procedure does not depend on reading them.
 
 ## Rules
 
@@ -192,12 +192,7 @@ This skill does not write the task's state file.
 
 ### Fixing your tests after the gate failed on them
 
-When whoever runs QA gives you the gate's `FAIL` lines on your tests, this is a rerun, as below, that starts by fixing them. With `deliver`, that happens in two cases: the gate after `implement` failed only in QA's folders, and `deliver` gives you its lines marked `(QA's folders only)` in the round's `qa` step (ADR 0065); or the maintainer decided that you fix your tests, and you get the lines with what the maintainer decided you fix (ADR 0064, both in keyturn's `docs/adr/`). In the first case, the developer may also have changed the deliverable since your last report: the rerun below tests it again.
-
-1. Read the existing report and the tests in QA's folders, and "How to run" again, as in any rerun. Do not read anything else to understand a line: a `FAIL` line names a file and what is wrong with it, or a test and what it got.
-2. Before you decide about any line, run every test as step 6 says, with the current `HEAD` as the tested commit: the deliverable may have changed since your last report, so only this run tells a test that the deliverable now fails from one that fails only in the gate. This run is "your run" in step 8, item 3.
-3. For each line, decide as in step 8, item 3, against that run, whether it is yours: a mark says only that the failure is in QA's folders, not that the test is wrong. Fix the ones that are, in QA's folders only, as that item says, keeping to what the maintainer decided where it says how, if they did (never with a suppression comment or a weaker check), and run the tests you changed again as in step 6, items 3 to 5, on the same tested commit. A test that fails in that run and matches its criterion is not fixed: it stays `fail`. A line that is not yours is reported in step 9.
-4. Then write the report again (step 7), check and commit (step 8, which runs the gate), and report (step 9), saying for each line you were given whether you fixed it, and how in one line, or why it is not yours.
+Applies when whoever runs QA gives you the gate's `FAIL` lines on your tests. Read `references/fixing-your-tests.md` before step 1, and follow it.
 
 ### Rerunning after a fix
 
@@ -210,11 +205,7 @@ When the developer has fixed a failure, or the requirements have changed:
 
 ## When inputs are missing
 
-- **No `requirements.md`, or no approval**: do not invent the specification. Ask whether requirements should be written and approved with the `spec` skill first. If a person running this skill on its own wants tests anyway, test the current behavior instead:
-  - Ask which behavior to cover. Observe it only from outside (step 3), and write tests that check what the deliverable does now.
-  - In the report, write `Specification: none` and keep the warning note: the tests treat the current behavior as correct. Use one row per observed behavior, with a short name in place of the `AC-n` ID, and an empty "Covers" cell.
-  - If requirements exist but are not approved, the same applies, and "Summary" says which unapproved version the behaviors were taken from.
-  - This is the exception in "Roles are usable on their own" in keyturn's `docs/design/roles.md`: only a person using this skill on its own who declines `spec` may have tests without approved requirements, and `deliver` never takes in a report that says `Specification: none`. Running inside `deliver`, there is no such exception: stop and ask for approved requirements.
+- **No `requirements.md`, or no approval**: do not invent the specification. Ask whether requirements should be written and approved with the `spec` skill first. If a person running this skill on its own wants tests anyway, test the current behavior instead, as `references/without-requirements.md` says. Running inside `deliver`, there is no such exception: stop and ask for approved requirements.
 - **No `keyturn/config.json`**: when there are requirements to check, create it with the `project-config` skill, by asking the client, then go on. Without requirements, it is not needed.
 - **No handoff notes, or no "How to run"**: ask whoever runs QA how to build, start, and test the deliverable. You may also read the repository's README and its build files (for example, `package.json` scripts, `go.mod`, a `Makefile`) for the commands, but never its source code. If it still cannot be run, write the report with every criterion "not tested", reason "the deliverable could not be run", and report it to the developer.
 - **No design, or no "QA's tests"**: ask the architect, or the person running this skill, for the folders. Use only a folder of its own where no other code lives, and say in "Untested areas" that the folders were not taken from a design. Without a design, use only the toolchain's test tools. Any other test tool, even one already in the project's manifest, needs the client's approval unless the part's stack profile names it ("Guardrails" in keyturn's `docs/design/guardrails.md`): ask the person to agree to it, and check it (existence, maintenance, known vulnerabilities, license) before using it.
