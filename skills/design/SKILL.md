@@ -254,7 +254,7 @@ When the client answers:
 
 ### Changing the design
 
-Applies when the requirements change (a new approved version), when a step is rerun, or when an answer changes a decision. Read `references/changing-the-design.md` and follow it.
+Applies when the requirements change (a new approved version), when a step is rerun, or when an answer changes a decision. Read `references/changing-the-design.md` and follow it, with `references/answers-from-an-earlier-task.md` when `keyturn/internal/design-answers.md` exists.
 
 ### Answering questions once implement has started
 
