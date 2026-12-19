@@ -1,11 +1,13 @@
 {
   "name": "go",
   "tools": [
-    {"command": "go", "install": "install Go at the version the design names (the newest stable release) from https://go.dev/dl/ (it includes gofmt and go vet)"},
-    {"command": "gofmt", "install": "gofmt comes with Go: install Go from https://go.dev/dl/ and put its bin folder on PATH"},
-    {"command": "golangci-lint", "install": "install golangci-lint v2 (2.0 or later): https://golangci-lint.run/docs/welcome/install/"}
+    {"command": "go", "install": "install Go at the version the design names (the newest stable release) from https://go.dev/dl/ (it includes gofmt and go vet)", "version": ["go", "version"]},
+    {"command": "gofmt", "install": "gofmt comes with Go: install Go from https://go.dev/dl/ and put its bin folder on PATH", "version": ["go", "version"]},
+    {"command": "golangci-lint", "install": "install golangci-lint v2 (2.0 or later): https://golangci-lint.run/docs/welcome/install/", "version": ["golangci-lint", "--version"]}
   ],
-  "setup": [],
+  "setup": [
+    ["env", "GOWORK=off", "GOFLAGS=-mod=readonly", "go", "mod", "verify"]
+  ],
   "checks": [
     {"name": "module", "run": ["sh", "-c", "out=$(GOWORK=off go mod edit -json) || { printf '%s\\n' \"$out\"; exit 1; }; flat=$(printf '%s' \"$out\" | tr -d ' \\t\\n'); fail=0; if printf '%s' \"$flat\" | grep -q '\"Ignore\":\\['; then echo 'go.mod has an ignore directive, which hides folders from ./...'; fail=1; fi; if printf '%s' \"$flat\" | grep -qE '\"New\":\\{\"Path\":\"([^\"\\\\]|\\\\.)*\"\\}'; then echo 'go.mod replaces a module with a folder, whose code the gate does not check'; fail=1; fi; exit $fail"]},
     {"name": "build", "run": ["env", "GOWORK=off", "GOFLAGS=-mod=readonly", "go", "build", "./..."]},
@@ -16,6 +18,7 @@
   ],
   "count_tests": ["sh", "-c", "out=$(GOWORK=off GOFLAGS=-mod=readonly go test -list . ./... 2>&1) || { printf '%s\\n' \"$out\"; exit 1; }; printf '%s\\n' \"$out\" | grep -cE '^(Test|Fuzz|Example)[^[:space:]]*$' || true"],
   "versions": ["sh", "-c", "env GOWORK=off go version; golangci-lint --version"],
+  "caches": {"GOMODCACHE": "go-mod", "GOCACHE": "go-build"},
   "pinned": null,
   "install_scripts": null,
   "source_files": ["*.go"],

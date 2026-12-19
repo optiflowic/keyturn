@@ -22,6 +22,10 @@ Checks, in this order, each reported as one PASS or FAIL line:
   <profile check>  each check its profile names (build, test, lint, ...), run in the part's folder at the head,
                    after the profile's setup commands (for example, installing dependencies)
 
+The profile's commands never get the caller's environment or home folder: they run as in CI, in a small fixed environment
+with an empty home folder, and with caches in a folder of keyturn's own (~/.cache/keyturn-gate, or under XDG_CACHE_HOME). A
+tool that is another one there than for the caller is a setup error (ADR 0089).
+
 Then one VERSIONS line per part: the versions of the tools its checks ran, as its profile reads them (recorded, never judged).
 
 A failing check that fails only because of QA's folders (from the design's "QA's tests") is marked on its line, as
@@ -38,6 +42,7 @@ Needs Python 3.9 or later and Git. Uses only the standard library.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -99,9 +104,10 @@ ROLE_PATHS = {
 # The images QA's checks of the screens leave as evidence, in the task's own folder (ADR 0069).
 EVIDENCE = "keyturn/client/evidence/{task}/*.png"
 
-PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions", "pinned", "install_scripts", "source_files",
-                  "suppressions", "protected"}
+PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions", "caches", "pinned", "install_scripts",
+                  "source_files", "suppressions", "protected"}
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ADR_REF_RE = re.compile(r"\bADR-(\d{4})\b")
 EXIT_PASS, EXIT_FAIL, EXIT_SETUP = 0, 1, 2
 # The mark on a FAIL line whose check fails only because of QA's folders (ADR 0065).
@@ -110,9 +116,24 @@ QA_ONLY_MARK = "(QA's folders only)"
 # (ADR 0031), and the gate reads the design and the ADRs at the newest of them (ADR 0032).
 DOCUMENT_ROLES = ("spec", "design", "conventions")
 
-# Every command the gate runs gets the caller's environment without Git's variables: GIT_DIR, GIT_WORK_TREE, and the like
-# would point git, and the profile commands, at another repository than the worktree they run in.
+# The gate's own Git commands get the caller's environment without Git's variables: GIT_DIR, GIT_WORK_TREE, and the like
+# would point git at another repository than the one it is asked about.
 ENV = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+# What a profile's command gets instead (ADR 0089): the same small environment on every machine and in CI, so that a check
+# does not pass because of the person's settings, credentials, or home folder. A list of what is passed on, never of what is
+# taken out, since a variable nobody thought of must not get through. These say only where the tools are, how to reach
+# the network, and where Docker is.
+PASSED_ON = ("PATH", "TMPDIR", "USER", "LOGNAME",
+             "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+             "SSL_CERT_FILE", "SSL_CERT_DIR",
+             "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
+# The same values everywhere. The AWS ones keep an SDK that finds the home folder without HOME, or asks the machine it runs
+# on, from finding credentials.
+FIXED_ENV = {
+    "CI": "true", "LANG": "C.UTF-8", "TZ": "UTC",
+    "AWS_CONFIG_FILE": os.devnull, "AWS_SHARED_CREDENTIALS_FILE": os.devnull, "AWS_EC2_METADATA_DISABLED": "true",
+}
 
 
 class SetupError(Exception):
@@ -333,9 +354,10 @@ def profile_problems(name: str, profile: object) -> list[str]:
         problems.append(f"{where}: name: {json.dumps(profile['name'])} does not match its folder")
     tools = profile["tools"]
     if not isinstance(tools, list) or not all(
-            isinstance(tool, dict) and set(tool) == {"command", "install"} and all(isinstance(v, str) and v for v in tool.values())
-            for tool in tools):
-        problems.append(f"{where}: tools: must be a list of {{\"command\", \"install\"}} with text values")
+            isinstance(tool, dict) and set(tool) == {"command", "install", "version"} and is_command(tool["version"])
+            and all(isinstance(tool[key], str) and tool[key] for key in ("command", "install")) for tool in tools):
+        problems.append(f"{where}: tools: must be a list of {{\"command\", \"install\", \"version\"}}: two texts, and a command "
+                        "that prints the tool's version")
     checks = profile["checks"]
     if not isinstance(checks, list) or not checks or not all(
             isinstance(check, dict) and set(check) == {"name", "run"} and isinstance(check["name"], str)
@@ -348,6 +370,12 @@ def profile_problems(name: str, profile: object) -> list[str]:
     for key in ("count_tests", "versions"):
         if not is_command(profile[key]):
             problems.append(f"{where}: {key}: must be a command, as a non-empty list of words")
+    caches = profile["caches"]
+    if not isinstance(caches, dict) or not all(
+            ENV_NAME_RE.fullmatch(name) and name not in (*PASSED_ON, *FIXED_ENV, "HOME")
+            and isinstance(folder, str) and NAME_RE.fullmatch(folder) for name, folder in caches.items()):
+        problems.append(f"{where}: caches: must be an object of environment variables, none of them one the gate sets, with a "
+                        "folder name each (it may be empty)")
     pinned = profile["pinned"]
     if pinned is not None and not (
             isinstance(pinned, dict) and set(pinned) == {"files", "lock", "read"} and is_command(pinned["read"])
@@ -437,6 +465,80 @@ def check_tools(parts: list[Part]) -> None:
                 missing.append(f"{tool['command']} (profile {part.profile['name']}) is not installed: {tool['install']}")
     if missing:
         raise SetupError(sorted(set(missing)))
+
+
+# --- The environment of the profiles' commands (ADR 0089) ------------------------------------------
+
+def docker_host() -> str | None:
+    """Where Docker listens on this machine when only a Docker context in the home folder says so, or None. The checks do
+    not see that folder, so it is looked up before. Only a local socket: a context for another machine needs the person's
+    keys."""
+    if "DOCKER_HOST" in ENV or shutil.which("docker") is None:
+        return None
+    try:
+        result = subprocess.run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                                capture_output=True, text=True, timeout=30, env=ENV)
+    except (OSError, subprocess.TimeoutExpired):
+        return None  # no part may need Docker; a test that does says so itself
+    host = result.stdout.strip()
+    return host if result.returncode == 0 and host.startswith("unix://") else None
+
+
+@functools.lru_cache(maxsize=None)
+def shared_env() -> dict[str, str]:
+    """What every profile command gets, but its home folder and its profile's caches."""
+    env = {name: ENV[name] for name in PASSED_ON if name in ENV} | FIXED_ENV
+    host = docker_host()
+    return env | {"DOCKER_HOST": host} if host else env
+
+
+def cache_folder() -> Path:
+    """keyturn's own folder for what the profiles' tools download and build, kept between runs. Never the caches the person's
+    own tools use: what is here was fetched by the gate, without any credentials."""
+    base = Path(ENV.get("XDG_CACHE_HOME") or "")
+    return (base if base.is_absolute() else Path.home() / ".cache") / "keyturn-gate"
+
+
+def command_env(part: Part, home: Path) -> dict[str, str]:
+    """The environment of a profile's command, with `home` as its home folder."""
+    caches = {name: str(cache_folder() / folder) for name, folder in part.profile["caches"].items()}
+    return {**shared_env(), **caches, "HOME": str(home)}
+
+
+def make_caches(parts: list[Part]) -> None:
+    for part in parts:
+        for folder in part.profile["caches"].values():
+            try:
+                (cache_folder() / folder).mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise SetupError([f"cannot make the cache folder {cache_folder() / folder}: {error.strerror or error}"])
+
+
+def check_versions(parts: list[Part], temp: Path, timeout: float) -> None:
+    """Each tool is the same one in the checks' environment as for the caller. A version manager's command on PATH finds its
+    tool through the home folder, and without it may fail, or run another version than the one the person chose. Run in an
+    empty folder, so that nothing of the project runs with the caller's environment."""
+    folder, home = temp / "versions", temp / "versions-home"
+    folder.mkdir()
+    home.mkdir()
+    problems = []
+    for part in parts:
+        for tool in part.profile["tools"]:
+            code, expected = version_of(tool, folder, timeout, ENV)
+            if code != 0:
+                problems.append(f"{tool['command']} does not say its version (exit {code}): {expected or 'no output'}")
+                continue
+            code, found = version_of(tool, folder, timeout, command_env(part, home))
+            if code != 0 or found != expected:
+                problems.append(f"{tool['command']} is another tool without your home folder, as the checks run (ADR 0089): "
+                                f"{expected or 'no output'} with it, {found or 'no output'} (exit {code}) without it. Put the "
+                                "folder that holds the tool itself first on PATH, not a version manager's command")
+    if problems:
+        raise SetupError(sorted(set(problems)))
+
+
+def version_of(tool: dict, folder: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
+    return run(tool["version"], folder, timeout, env)
 
 
 # --- Checks --------------------------------------------------------------------------------------
@@ -544,10 +646,10 @@ def in_qa(path: str, qa: list[str]) -> bool:
     return any(matches(path, pattern) for pattern in qa)
 
 
-def run(command: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
+def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
     """Run a profile's command; return its exit code and the end of its output."""
     try:
-        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=ENV)
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
     except FileNotFoundError:
         return 127, f"{command[0]}: command not found"
     except subprocess.TimeoutExpired:
@@ -556,12 +658,12 @@ def run(command: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
     return result.returncode, "\n".join(output[-20:])
 
 
-def count_tests(part: Part, tree: Path, timeout: float) -> tuple[int | None, str]:
+def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str]) -> tuple[int | None, str]:
     """The number of tests in the part's folder of a checkout, or None and why it could not be counted."""
     folder = tree / part.path
     if not folder.is_dir():
         return 0, "the folder is not there"
-    code, output = run(part.profile["count_tests"], folder, timeout)
+    code, output = run(part.profile["count_tests"], folder, timeout, env)
     last = output.splitlines()[-1].strip() if output else ""
     if code != 0 or not re.fullmatch(r"[0-9]+", last):
         return None, f"count_tests failed (exit {code}): {output or 'no output'}"
@@ -575,16 +677,22 @@ class Trees:
                  names: tuple[str, ...] = ("base", "head")):
         """With `names`, the folders' names under `temp`: one name (and no base) for a head alone, called "head"."""
         self.root, self.timeout = root, timeout
-        self.paths = {}
+        self.paths, self.homes = {}, {}
         for key, name, commit in zip(("head",) if len(names) == 1 else ("base", "head"), names,
                                      (head,) if len(names) == 1 else (base, head)):
             self.paths[key] = temp / name
             git(root, "worktree", "add", "--detach", "--quiet", str(self.paths[key]), commit)
+            # A home folder of its own for each worktree, empty at the start, so that what one leaves there cannot help another.
+            self.homes[key] = temp / f"{name}-home"
+            self.homes[key].mkdir()
         self.prepared: dict[tuple[str, str], str] = {}
 
     def remove(self) -> None:
         for path in self.paths.values():
             subprocess.run(["git", "-C", str(self.root), "worktree", "remove", "--force", str(path)], capture_output=True, env=ENV)
+
+    def env(self, name: str, part: Part) -> dict[str, str]:
+        return command_env(part, self.homes[name])
 
     def prepare(self, name: str, part: Part) -> str:
         """Run the profile's setup in the part's folder once; return "" when it worked, or why it did not."""
@@ -597,7 +705,7 @@ class Trees:
                 problem = f"{part.path} leads outside the repository (a symbolic link?); only the committed folder is checked"
             elif folder.is_dir():
                 for command in part.profile["setup"]:
-                    code, output = run(command, folder, self.timeout)
+                    code, output = run(command, folder, self.timeout, self.env(name, part))
                     if code != 0:
                         problem = f"setup failed (exit {code}): {output or 'no output'}"
                         break
@@ -609,7 +717,7 @@ def count_in(trees: Trees, name: str, part: Part) -> tuple[int | None, str]:
     problem = trees.prepare(name, part)
     if problem:
         return None, problem
-    return count_tests(part, trees.paths[name], trees.timeout)
+    return count_tests(part, trees.paths[name], trees.timeout, trees.env(name, part))
 
 
 def check_test_count(trees: Trees, parts: list[Part]) -> list[Result]:
@@ -633,7 +741,7 @@ def check_profile(trees: Trees, parts: list[Part]) -> list[Result]:
             if problem:
                 results.append(Result(check["name"], part.path, False, [f"not run: {problem}"]))
                 continue
-            code, output = run(check["run"], trees.paths["head"] / part.path, trees.timeout)
+            code, output = run(check["run"], trees.paths["head"] / part.path, trees.timeout, trees.env("head", part))
             details = [] if code == 0 else [f"exit {code}: {output or 'no output'}"]
             results.append(Result(check["name"], part.path, code == 0, details))
     return results
@@ -678,12 +786,13 @@ def in_part(part: Part, name: str) -> str:
     return name if part.path == "." else f"{part.path}/{name}"
 
 
-def read_lock(command: list[str], text: str, timeout: float) -> tuple[str | None, str]:
-    """What a profile's command prints for a lock file's text ("" when there is none), run in an empty folder, or None
-    and why it failed."""
+def read_lock(part: Part, command: list[str], text: str, timeout: float) -> tuple[str | None, str]:
+    """What a profile's command prints for a lock file's text ("" when there is none), run in an empty folder (its
+    home folder too), or None and why it failed."""
     with tempfile.TemporaryDirectory(prefix="keyturn-lock-") as folder:
         try:
-            result = subprocess.run(command, cwd=folder, input=text, capture_output=True, text=True, timeout=timeout, env=ENV)
+            result = subprocess.run(command, cwd=folder, input=text, capture_output=True, text=True, timeout=timeout,
+                                    env=command_env(part, Path(folder)))
         except (OSError, subprocess.TimeoutExpired) as error:
             return None, str(error)
     if result.returncode != 0:
@@ -693,7 +802,7 @@ def read_lock(command: list[str], text: str, timeout: float) -> tuple[str | None
 
 def pinned_versions(part: Part, text: str, timeout: float) -> tuple[dict[str, str] | None, str]:
     """The versions the profile's `pinned.read` reads from a lock file's text ("" when there is none), by tool name."""
-    output, why = read_lock(part.profile["pinned"]["read"], text, timeout)
+    output, why = read_lock(part, part.profile["pinned"]["read"], text, timeout)
     if output is None:
         return None, why
     versions = {}
@@ -747,7 +856,8 @@ def unmarked_scripts(trees: Trees, part: Part) -> list[str]:
     problem = trees.prepare("head", part)
     if problem:
         return [f"installed packages not compared with the lock file: {problem}"]
-    code, output = run(part.profile["install_scripts"]["installed"], trees.paths["head"] / part.path, trees.timeout)
+    code, output = run(part.profile["install_scripts"]["installed"], trees.paths["head"] / part.path, trees.timeout,
+                       trees.env("head", part))
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     if code != 0:
         return [f"installed packages not compared with the lock file (exit {code}): {output or 'no output'}"]
@@ -791,7 +901,7 @@ def check_install_scripts(root: Path, base: str, head: str, parts: list[Part], o
             continue
         found = {}
         for name, commit in (("the base", base), ("the head", head)):
-            output, why = read_lock(part.profile["install_scripts"]["read"], file_at(root, commit, lock) or "", timeout)
+            output, why = read_lock(part, part.profile["install_scripts"]["read"], file_at(root, commit, lock) or "", timeout)
             if output is None:
                 results.append(Result("install-scripts", part.path, False, [f"{lock} at {name}: {why}"]))
                 break
@@ -824,7 +934,8 @@ def read_versions(trees: Trees, parts: list[Part]) -> list[dict]:
         if problem:
             lines = [f"not read: {problem}"]
         else:
-            code, output = run(part.profile["versions"], trees.paths["head"] / part.path, trees.timeout)
+            code, output = run(part.profile["versions"], trees.paths["head"] / part.path, trees.timeout,
+                       trees.env("head", part))
             lines = [line.strip() for line in output.splitlines() if line.strip()]
             if code != 0 or not lines:
                 lines = [f"not read (exit {code}): {'; '.join(lines) or 'no output'}"]
@@ -833,10 +944,10 @@ def read_versions(trees: Trees, parts: list[Part]) -> list[dict]:
 
 
 def parse_others(root: Path, values: list[str]) -> dict[str, str]:
-    """`--others ROLE:COMMIT` values as {commit: role}."""
+    """`--others` values, each one or more ROLE:COMMIT separated by spaces, as {commit: role}."""
     others: dict[str, str] = {}
     problems = []
-    for value in values:
+    for value in (word for text in values for word in text.split()):
         role, _, rev = value.partition(":")
         if role not in ROLE_PATHS or not rev:
             problems.append(f"--others {value}: use ROLE:COMMIT, with ROLE one of {', '.join(ROLE_PATHS)}")
@@ -1090,6 +1201,8 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             evidence = [EVIDENCE.format(task=task)] if task is not None else []
             check_others(root, base, head, others, qa, configs, evidence)
             check_tools(parts)
+            make_caches(parts)
+            check_versions(parts, Path(temp), timeout)
             skip = set(others)
             results = [check_protected(changed_paths(root, base, head, skip), protected_patterns(parts, qa))]
             results += check_suppressions(root, base, head, parts, others, documents, qa)
@@ -1124,7 +1237,7 @@ def main() -> int:
     parser.add_argument("--timeout-minutes", type=float, default=30, help="the limit for each command (default: 30)")
     parser.add_argument("--others", action="append", default=[], metavar="ROLE:COMMIT",
                         help="a commit in the range that is another role's (spec, design, conventions, qa, answer, security-review, review, deliver, merge); "
-                             "repeat for each (ADR 0029, ADR 0032, ADR 0058)")
+                             "repeat for each, or give all in one quoted value, separated by spaces (ADR 0029, ADR 0032, ADR 0058)")
     parser.add_argument("--evidence-task", metavar="TASK",
                         help="with --base: the task whose evidence folder (keyturn/client/evidence/TASK/, images only) a qa "
                              "commit may change (ADR 0069); with --task, that task's")
