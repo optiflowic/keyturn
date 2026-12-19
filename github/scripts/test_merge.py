@@ -47,6 +47,10 @@ FAKE_GH = textwrap.dedent("""\
         if not os.environ.get("FAKE_GH_JOB_LOG"):
             print("gh: Not Found (HTTP 404)", file=sys.stderr)
             sys.exit(1)
+        if "\x1b" in os.environ["FAKE_GH_JOB_LOG"] and "--allow-escape-sequences" not in sys.argv:
+            print("the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway",
+                  file=sys.stderr)
+            sys.exit(1)
         print(os.environ["FAKE_GH_JOB_LOG"])
     elif sys.argv[1] == "api" and "/activity" in endpoint:
         print(read("FAKE_GH_ACTIVITY"))
@@ -321,6 +325,13 @@ class MergeTest(unittest.TestCase):
         result = self.merge("--gate")
         self.assert_refused(result, "keyturn gate on " + self.head[:12] + " did not pass (failure")
         self.assertTrue(result.stderr.endswith(self.FOUND), result.stderr)
+
+    def test_colors_in_the_job_s_log_are_taken_out(self):
+        self.set_gate(self.gate_run("failure"))
+        self.env["FAKE_GH_JOB_LOG"] = self.JOB_LOG.replace("Z FAIL", "Z \x1b[31mFAIL\x1b[0m").replace("no EC2", "\x1b[1mno EC2")
+        result = self.merge("--gate")
+        self.assertTrue(result.stderr.endswith(self.FOUND), result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
 
     def test_a_merge_refused_for_the_gate_says_what_failed_in_ci(self):
         self.set_gate(self.gate_run("failure"))

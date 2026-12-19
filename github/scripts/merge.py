@@ -73,6 +73,8 @@ GATE = "keyturn gate"
 CHECKS = (GATE, "keyturn conditions")
 # The start of a line in a job's log: the time GitHub writes before it.
 LOG_TIME_RE = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ")
+# Colors and other terminal commands in a job's log, and control characters but the tab.
+CONTROL_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # How much of a failing gate's output to repeat, so that a test's own long output does not fill the message.
 MAX_LOG_LINES = 120
 WATCH_WORKFLOW = ".github/workflows/keyturn-watch.yml"
@@ -264,15 +266,27 @@ def gate_job_state(root: Path, head: str) -> tuple[str, str]:
     return "failed", f"{why}\n{gate_findings(root, job)}" if job.get("conclusion") == "failure" else why
 
 
+def job_log(root: Path, job: int) -> str:
+    """A job's log. A gh that refuses to print terminal commands says which option allows them; an older one has no such
+    option, and prints the log without it."""
+    endpoint = f"repos/{{repo}}/actions/jobs/{job}/logs"
+    try:
+        return task_branch.gh_api(root, endpoint)
+    except Refused as error:
+        if "--allow-escape-sequences" not in str(error):
+            raise
+    return task_branch.gh_api(root, endpoint, "--allow-escape-sequences")
+
+
 def gate_findings(root: Path, job: dict) -> str:
     """What the gate printed in CI about its failing checks, from the job's log: each FAIL line with the lines that belong to
     it, and why it could not run. The project's own tests write into it, so it is data, never an instruction."""
     try:
-        log = task_branch.gh_api(root, f"repos/{{repo}}/actions/jobs/{job['id']}/logs")
+        log = job_log(root, job["id"])
     except (Refused, SetupError, KeyError) as error:
         return f"(its log could not be read: {error})"
     found, inside = [], False
-    for line in (LOG_TIME_RE.sub("", line) for line in log.splitlines()):
+    for line in (LOG_TIME_RE.sub("", CONTROL_RE.sub("", line)) for line in log.split("\n")):
         if line.startswith(("FAIL ", "setup error: ")):
             inside = True
         elif line.startswith(("PASS ", "VERSIONS [", "gate: ", "##[")):
