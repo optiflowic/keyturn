@@ -43,6 +43,11 @@ FAKE_GH = textwrap.dedent("""\
         number = int(endpoint.split("/actions/runs/")[1].split("/")[0])
         run = [run for run in json.loads(read("FAKE_GH_CHECKS")) if run["id"] == number][0]
         print(json.dumps({"total_count": len(run["jobs"]), "jobs": run["jobs"]}))
+    elif sys.argv[1] == "api" and "/actions/jobs/" in endpoint and endpoint.endswith("/logs"):
+        if not os.environ.get("FAKE_GH_JOB_LOG"):
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            sys.exit(1)
+        print(os.environ["FAKE_GH_JOB_LOG"])
     elif sys.argv[1] == "api" and "/activity" in endpoint:
         print(read("FAKE_GH_ACTIVITY"))
     elif sys.argv[1] == "api" and "/rules/branches/" in endpoint:
@@ -171,8 +176,8 @@ class MergeTest(unittest.TestCase):
                 "head_repository": {"full_name": "owner/project"},
                 "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
                 "run_started_at": PUSHED, "html_url": f"https://github.com/owner/project/actions/runs/{self.run_ids}",
-                "jobs": [{"name": name, "status": "completed" if job else "in_progress", "conclusion": job}
-                         for name, job in jobs.items()]}
+                "jobs": [{"id": self.run_ids * 10 + number, "name": name, "status": "completed" if job else "in_progress", "conclusion": job}
+                         for number, (name, job) in enumerate(jobs.items())]}
         item.update(changes)
         return item
 
@@ -288,6 +293,65 @@ class MergeTest(unittest.TestCase):
         self.assert_pending(self.merge(), "keyturn-gate.yml has not finished")
         self.set_gate()
         self.assert_pending(self.merge(), "have not finished (or not started)")
+
+    # The gate alone, before the acceptance (ADR 0091)
+
+    JOB_LOG = "\n".join([
+        "\ufeff2026-01-01T00:00:00.1234567Z ##[group]Run the gate",
+        "2026-01-01T00:00:01.1234567Z PASS build [api]: ok",
+        "2026-01-01T00:00:02.1234567Z FAIL test [api] (QA's folders only): exit 1: --- FAIL: TestClock",
+        "2026-01-01T00:00:02.1234567Z     no EC2 IMDS role found",
+        "2026-01-01T00:00:03.1234567Z PASS lint [api]: ok",
+        "2026-01-01T00:00:04.1234567Z gate: failed (a..b)",
+        "2026-01-01T00:00:05.1234567Z ##[error]Process completed with exit code 1."])
+    FOUND = "FAIL test [api] (QA's folders only): exit 1: --- FAIL: TestClock\n    no EC2 IMDS role found\n"
+
+    def test_the_gate_option_passes_while_the_conditions_wait_for_the_acceptance(self):
+        for conditions, run in (("failure", "failure"), (None, None)):
+            with self.subTest(conditions=conditions):
+                self.set_gate(self.gate_run(run, {"keyturn gate": "success", "keyturn conditions": conditions}))
+                result = self.merge("--gate")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("keyturn gate passed on " + self.head[:12], result.stdout)
+                self.assertEqual(self.merged(), [])
+
+    def test_the_gate_option_says_what_failed_in_ci(self):
+        self.set_gate(self.gate_run("failure"))
+        self.env["FAKE_GH_JOB_LOG"] = self.JOB_LOG
+        result = self.merge("--gate")
+        self.assert_refused(result, "keyturn gate on " + self.head[:12] + " did not pass (failure")
+        self.assertTrue(result.stderr.endswith(self.FOUND), result.stderr)
+
+    def test_a_merge_refused_for_the_gate_says_what_failed_in_ci(self):
+        self.set_gate(self.gate_run("failure"))
+        self.env["FAKE_GH_JOB_LOG"] = self.JOB_LOG
+        self.assert_refused(self.merge(), self.FOUND)
+
+    def test_a_job_log_without_the_gate_or_that_cannot_be_read_is_said(self):
+        self.set_gate(self.gate_run("failure"))
+        self.assert_refused(self.merge("--gate"), "(its log could not be read")
+        self.env["FAKE_GH_JOB_LOG"] = "2026-01-01T00:00:00.1Z ##[error]setup-go failed"
+        self.assert_refused(self.merge("--gate"), "(its log has no line of the gate")
+
+    def test_the_gate_option_does_not_pass_on_anything_but_a_passing_gate(self):
+        self.set_gate(self.gate_run(None))
+        self.assert_pending(self.merge("--gate"), "has not finished")
+        self.set_gate(self.gate_run(None, {}))
+        self.assert_pending(self.merge("--gate"), "has not started")
+        self.set_gate(self.draft_run())
+        self.assert_pending(self.merge("--gate"), "has not started")
+        for conclusion in ("skipped", "cancelled"):
+            self.set_gate(self.gate_run("success", {"keyturn gate": conclusion, "keyturn conditions": "success"}))
+            self.assert_refused(self.merge("--gate"), f"did not pass ({conclusion}")
+        self.set_gate(self.gate_run("success", {"keyturn conditions": "success"}))
+        self.assert_refused(self.merge("--gate"), "has no job keyturn gate")
+
+    def test_the_gate_option_refuses_what_could_not_be_merged(self):
+        self.set_prs([self.pr(isDraft=True)])
+        self.assert_refused(self.merge("--gate"), "is a draft")
+        self.set_prs([self.pr()])
+        self.push_to_main("from elsewhere")
+        self.assert_refused(self.merge("--gate"), "does not contain the tip")
 
     def test_a_passing_run_whose_jobs_did_not_both_pass_is_refused(self):
         # A run whose jobs were skipped (a draft) or that has only one of them does not count as a pass.
