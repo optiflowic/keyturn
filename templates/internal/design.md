@@ -177,6 +177,24 @@ The folders where QA writes its tests, as glob patterns relative to the reposito
 |---|---|
 | `<folder>/**` | <for example, the API through HTTP, or the pages in a browser> |
 
+## Services the tests need
+
+<!--
+Every service a test needs running next to the code: a database, an emulator, a queue (ADR 0090 in keyturn). Not the deliverable itself.
+Choose the way that fits the project; it must be the same on a developer's machine and in CI. A test never relies on something that happens to run on the machine.
+- Version: the image with its digest, or the program's version.
+- Who starts it: the tests (then: on a free port, stopped when they end), or the gate's workflow in CI (then say also how a developer starts the same one).
+- How a test reaches it: the address the tests find by themselves, or a fixed one in the tests. Never an environment variable set outside the tests: the gate passes none on (ADR 0089).
+- "Provided by the workflow" names the services whose row says so, or "none". The task stops for the maintainer before the conventions when it names one, since the workflow cannot change during a task.
+Leave the section with "None." when no test needs a service.
+-->
+
+Provided by the workflow: <services, or none>
+
+| Service | Version | Who starts it | How a test reaches it | What it needs in CI |
+|---|---|---|---|---|
+| <service> | <version> | <the tests, or the workflow> | <address> | <for example, Docker on the runner> |
+
 ## Requirements coverage
 
 <!-- One row per requirement that is not removed, so a requirement change shows which parts are affected. -->

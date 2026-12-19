@@ -17,12 +17,13 @@ GATE = Path(__file__).with_name("gate.py")
 # and the tests are the files named test_*.txt.
 PROFILE = {
     "name": "fake",
-    "tools": [{"command": "python3", "install": "install Python 3"}],
+    "tools": [{"command": "python3", "install": "install Python 3", "version": ["python3", "--version"]}],
     "setup": [],
     "checks": [{"name": "build", "run": [sys.executable, "-c",
                                          "import pathlib, sys; sys.exit(1 if pathlib.Path('BROKEN').exists() else 0)"]}],
     "count_tests": [sys.executable, "-c", "import pathlib; print(len(list(pathlib.Path('.').rglob('test_*.txt'))))"],
     "versions": [sys.executable, "-c", "print('fake 1.0'); print('helper 2.3')"],
+    "caches": {},
     "pinned": None,
     "install_scripts": None,
     "source_files": ["*.py"],
@@ -59,7 +60,7 @@ class GateTest(unittest.TestCase):
         self.write_profile(PROFILE)
         self.root.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CACHE_HOME=str(Path(self.tmp.name) / "cache"))
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "test@example.com")
         self.git("config", "user.name", "Test")
@@ -949,10 +950,109 @@ class GateTest(unittest.TestCase):
     # Setup errors
 
     def test_a_missing_tool_stops_with_how_to_install_it(self):
-        self.write_profile(dict(PROFILE, tools=[{"command": "no-such-tool-keyturn", "install": "see example.com"}]))
+        self.write_profile(dict(PROFILE, tools=[{"command": "no-such-tool-keyturn", "install": "see example.com",
+                                                "version": ["no-such-tool-keyturn"]}]))
         result = self.gate()
         self.assertEqual(result.returncode, 2)
         self.assertIn("no-such-tool-keyturn (profile fake) is not installed: see example.com", result.stderr)
+
+    # The environment of the profiles' commands (ADR 0089)
+
+    def printed_env(self, **caller: str) -> dict[str, str]:
+        """The environment a profile's check runs in, when the gate is called with `caller` added to its own."""
+        out = Path(self.tmp.name) / "env.json"
+        code = (f"import json, os, pathlib; pathlib.Path({str(out)!r}).write_text(json.dumps(dict(os.environ, "
+                "HOME_FILES=' '.join(os.listdir(os.environ['HOME'])))))")
+        self.write_profile(dict(PROFILE, caches={"FAKE_CACHE": "fake"},
+                                checks=[{"name": "build", "run": [sys.executable, "-c", code]}]))
+        self.env.update(caller)
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_a_check_gets_no_setting_of_the_caller(self):
+        env = self.printed_env(AWS_ACCESS_KEY_ID="key", AWS_PROFILE="work", GH_TOKEN="token", DATABASE_URL="postgres://localhost",
+                               A_NAME_NOBODY_THOUGHT_OF="x", TZ="Asia/Tokyo", LANG="ja_JP.UTF-8", AWS_CONFIG_FILE="/home/me/aws")
+        for name in ("AWS_ACCESS_KEY_ID", "AWS_PROFILE", "GH_TOKEN", "DATABASE_URL", "A_NAME_NOBODY_THOUGHT_OF", "XDG_CACHE_HOME"):
+            self.assertNotIn(name, env)
+        self.assertEqual((env["TZ"], env["LANG"], env["CI"]), ("UTC", "C.UTF-8", "true"))
+        self.assertEqual((env["AWS_CONFIG_FILE"], env["AWS_SHARED_CREDENTIALS_FILE"]), (os.devnull, os.devnull))
+
+    def test_a_check_gets_an_empty_home_folder_and_keyturns_own_cache(self):
+        home = Path(self.tmp.name) / "my-home"
+        home.mkdir()
+        (home / ".npmrc").write_text("secret", encoding="utf-8")
+        env = self.printed_env(HOME=str(home))
+        self.assertNotEqual(env["HOME"], str(home))
+        self.assertEqual(env["HOME_FILES"], "")
+        self.assertEqual(env["FAKE_CACHE"], str(Path(self.tmp.name) / "cache" / "keyturn-gate" / "fake"))
+        self.assertTrue(Path(env["FAKE_CACHE"]).is_dir())
+
+    def test_what_the_base_leaves_in_its_home_folder_is_not_there_at_the_head(self):
+        code = ("import pathlib, sys; mark = pathlib.Path.home() / 'mark'; "
+                "sys.exit('seen' if mark.exists() else mark.write_text('x') and 0)")
+        self.write_profile(dict(PROFILE, setup=[[sys.executable, "-c", code]]))
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def command(self, name: str, script: str) -> str:
+        """A command of its own, first on PATH; returns that PATH."""
+        folder = Path(self.tmp.name) / "bin"
+        folder.mkdir(exist_ok=True)
+        (folder / name).write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+        (folder / name).chmod(0o755)
+        return f"{folder}{os.pathsep}{self.env['PATH']}"
+
+    def test_a_tool_that_changes_without_the_home_folder_stops_the_gate(self):
+        home = Path(self.tmp.name) / "my-home"
+        home.mkdir()
+        (home / "version").write_text("2.0\n", encoding="utf-8")
+        self.write_profile(dict(PROFILE, tools=[{"command": "shim", "install": "-", "version": ["shim"]}]))
+        for without in ("echo 1.0", "exit 1"):
+            with self.subTest(without=without):
+                self.env.update(HOME=str(home), PATH=self.command("shim", f'cat "$HOME/version" 2>/dev/null || {without}'))
+                result = self.gate()
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("shim is another tool without your home folder", result.stderr)
+
+    def test_docker_is_found_through_the_callers_context(self):
+        self.env.pop("DOCKER_HOST", None)
+        for host, expected in (("unix:///home/me/docker.sock", "unix:///home/me/docker.sock"), ("ssh://me@server", None)):
+            with self.subTest(host=host):
+                self.env["PATH"] = self.command("docker", f'echo "{host}"')
+                self.assertEqual(self.printed_env().get("DOCKER_HOST"), expected)
+
+    def test_a_docker_host_the_caller_sets_is_kept(self):
+        env = self.printed_env(PATH=self.command("docker", "echo unix:///other.sock"), DOCKER_HOST="unix:///mine.sock")
+        self.assertEqual(env["DOCKER_HOST"], "unix:///mine.sock")
+
+    def test_a_docker_command_that_fails_does_not_stop_the_gate(self):
+        self.env.pop("DOCKER_HOST", None)
+        self.assertNotIn("DOCKER_HOST", self.printed_env(PATH=self.command("docker", "exit 1")))
+
+    def test_a_cache_folder_that_cannot_be_made_stops_the_gate(self):
+        (Path(self.tmp.name) / "cache").write_text("a file", encoding="utf-8")
+        self.write_profile(dict(PROFILE, caches={"FAKE_CACHE": "fake"}))
+        result = self.gate()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot make the cache folder", result.stderr)
+
+    def test_a_profile_cannot_set_what_the_gate_sets(self):
+        for caches in ({"HOME": "home"}, {"PATH": "bin"}, {"AWS_CONFIG_FILE": "aws"}, {"CACHE": "../out"}, ["CACHE"]):
+            with self.subTest(caches=caches):
+                self.write_profile(dict(PROFILE, caches=caches))
+                result = self.gate()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("caches: must be", result.stderr)
+
+    def test_others_may_be_one_value_separated_by_spaces(self):
+        self.put("keyturn/internal/review.md", "# Review\n")
+        review = self.commit("review")
+        self.put("keyturn/internal/state/task.md", "# State\n")
+        state = self.commit("state")
+        self.assert_fails(self.gate(), "FAIL protected-paths")
+        result = self.gate("--others", f"review:{review} deliver:{state}")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_files_that_are_not_committed_are_not_checked(self):
         self.put(".git/info/exclude", "BROKEN\ntest_extra.txt\n")

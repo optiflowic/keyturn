@@ -3,6 +3,11 @@
 
 Usage (from inside the project's repository, on the branch task/TASK):
   merge.py TASK [--wait-minutes N]   (deliver passes --wait-minutes 9, so that one call fits in a tool call)
+  merge.py TASK --gate [--wait-minutes N]
+                                     only waits for the job "keyturn gate" on the pull request's head, which deliver does
+                                     before it sends the delivery for acceptance (ADR 0091), and merges nothing
+  merge.py TASK --findings RUN       prints the gate's FAIL lines of that run of the gate's workflow on the task's branch, from
+                                     the job's log (exit 1 when it has none), and merges nothing
   merge.py TASK --protection         prints "protected" when the default branch has branch protection (a ruleset or a
                                      classic rule) that requires both checks, "not protected" when GitHub showed both
                                      and neither does, and "not known" when either could not be read (GitHub answers 403
@@ -29,16 +34,20 @@ It refuses (exit 1), and never merges, unless all of these hold, in this order:
   - the newest run of .github/workflows/keyturn-watch.yml for the head itself (the push of the task branch starts one)
     passed, so that a force push to the task branch, which that run finds, stops the merge too (ADR 0050);
   - keyturn's conditions check (gates/conditions.sh, next to this script's keyturn copy) passes on that head.
+With --gate, only these of them count: the pull request, its head, the default branch's tip, no change under
+.github/workflows/, and the job "keyturn gate" of that newest run, whatever the rest of the run says ("keyturn conditions"
+fails until the acceptance is recorded). When that job failed, with or without --gate, the message has the lines the gate
+printed in CI for its failing checks, read from the job's log.
 It waits for the checks up to N minutes (default 9), since a push starts them and the merge step comes right after one
 (ADR 0044). Then it squash-merges the pull request naming that head, so that GitHub refuses the merge if the head moved
 meanwhile. A merge GitHub refused is never tried again. After merging, it checks that the merge commit's only parent is
 the tip it checked and that its tree is the head's, since the default branch can move between the check and the merge.
 
-Exit codes: 0 merged (also when the merge call failed but GitHub shows the pull request merged); 1 refused (the
-message says why; the pull request is not merged); 2 it could not run (a wrong branch, no origin, no gh);
+Exit codes: 0 merged (also when the merge call failed but GitHub shows the pull request merged), or, with --gate, the gate
+passed; 1 refused (the message says why; the pull request is not merged); 2 it could not run (a wrong branch, no origin, no gh);
 3 the checks have not finished yet (nothing else was wrong so far): run it again later; 4 merged, but the merge commit
 is not the checked head on the checked tip, or could not be checked: the maintainer looks at it, and "keyturn watch"
-fails on it too.
+fails on it too; 5 refused because the job "keyturn gate" itself did not pass in CI: the message has "CI run RUN".
 Needs Python 3.9 or later, Git, and the GitHub CLI (`gh`). Uses only the standard library.
 """
 
@@ -62,7 +71,18 @@ CONDITIONS = KEYTURN_ROOT / "gates" / "conditions.sh"
 # pull request's head (github/workflows/keyturn-gate.yml), and the detecting one on the default branch's tip (ADR 0048).
 WORKFLOWS_DIR = ".github/workflows/"
 GATE_WORKFLOW = ".github/workflows/keyturn-gate.yml"
-CHECKS = ("keyturn gate", "keyturn conditions")
+GATE = "keyturn gate"
+CHECKS = (GATE, "keyturn conditions")
+# The start of a line in a job's log: the time GitHub writes before it.
+LOG_TIME_RE = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ")
+# Colors and other terminal commands in a job's log, and control characters but the tab.
+CONTROL_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# How much of a failing gate's output to repeat, so that a test's own long output does not fill the message.
+MAX_LOG_LINES = 120
+MAX_LOG_LINE = 500
+# The gate's own result lines (Result.line in gates/gate.py), so that a test runner's "PASS src/x.test.js" is not one.
+RESULT_RE = re.compile(r"(PASS|FAIL) [a-z0-9][a-z0-9-]*(?: \[[^\]]+\])?(?: \(QA's folders only\))?: ")
+GATE_END_RE = re.compile(r"VERSIONS \[|gate: (?:passed|failed) \(|##\[(?:error|group|endgroup)\]")
 WATCH_WORKFLOW = ".github/workflows/keyturn-watch.yml"
 WATCH = "keyturn watch"
 POLL_SECONDS = 30
@@ -70,6 +90,11 @@ POLL_SECONDS = 30
 HEAD_WAIT_SECONDS = 30
 EXIT_PENDING = 3
 EXIT_MERGED_UNCHECKED = 4
+EXIT_GATE_FAILED = 5
+
+
+class GateFailed(Exception):
+    """The job "keyturn gate" did not pass in CI: the maintainer decides who fixes it (ADR 0091)."""
 
 
 class Pending(Exception):
@@ -210,11 +235,11 @@ def fetch_default(root: Path, default: str) -> str:
     return git(root, "rev-parse", f"refs/remotes/origin/{default}")
 
 
-def gate_state(root: Path, head: str) -> tuple[str, str]:
+def newest_gate_run(root: Path, head: str) -> tuple[dict | None, dict[str, dict]]:
     """The newest run of the gate's workflow for the head, from a pull_request event in this repository, that has a job
     named as one of the checks. A draft's run names its jobs "... (draft, not checked)" and fails them (ADR 0051): it is
     passed over, so that it neither counts as the checks nor hides the run on the ready pull request. A run that lists
-    no jobs yet (queued) or none at all is not passed over."""
+    no jobs yet (queued) or none at all is not passed over. With its jobs by name."""
     repository = task_branch.origin_repository(root)
     runs = [item for item in workflow_runs(root, GATE_WORKFLOW, head)
             if item.get("event") == "pull_request" and (item.get("head_repository") or {}).get("full_name") == repository]
@@ -222,8 +247,92 @@ def gate_state(root: Path, head: str) -> tuple[str, str]:
         by_name = run_jobs(root, item)
         if by_name and not set(CHECKS) & set(by_name):
             continue
-        return run_state(root, item, CHECKS, by_name)
-    return run_state(root, None, CHECKS)
+        return item, by_name
+    return None, {}
+
+
+def gate_state(root: Path, head: str) -> tuple[str, str]:
+    """Both checks on the head. A failure of the gate itself comes with what it printed."""
+    item, by_name = newest_gate_run(root, head)
+    state, why = run_state(root, item, CHECKS, by_name)
+    if state == "failed":
+        refuse_failed_gate(root, head, item, by_name.get(GATE))
+    return state, why
+
+
+def refuse_failed_gate(root: Path, head: str, item: dict, job: dict | None) -> None:
+    """A gate that finished in CI without passing has an exit code of its own, whatever its log gives."""
+    if not job or job.get("status") != "completed" or job.get("conclusion") == "success":
+        return
+    found = gate_findings(root, job)[0] if job.get("conclusion") == "failure" else ""
+    raise GateFailed(f"{GATE} on {head[:12]} did not pass in CI run {item['id']} ({job.get('conclusion')}, "
+                     f"{item.get('html_url', '')})" + (f"\n{found}" if found else ""))
+
+
+def gate_job_state(root: Path, head: str) -> tuple[str, str]:
+    """The job "keyturn gate" alone on the head: "keyturn conditions" fails until the acceptance is recorded (ADR 0091)."""
+    item, by_name = newest_gate_run(root, head)
+    job = by_name.get(GATE)
+    if item is None or job is None:
+        # A finished run without the job never gets one; a queued run has no jobs yet.
+        if item is not None and item.get("status") == "completed":
+            return "failed", f"has no job {GATE} ({item.get('html_url', '')})"
+        return "pending", "has not started"
+    if job.get("status") != "completed":
+        return "pending", f"has not finished ({item.get('html_url', '')})"
+    if job.get("conclusion") == "success":
+        return "passed", ""
+    refuse_failed_gate(root, head, item, job)
+    return "failed", "did not pass"
+
+
+def job_log(root: Path, job: int) -> str:
+    """A job's log. A gh that refuses to print terminal commands says which option allows them; an older one has no such
+    option, and prints the log without it."""
+    endpoint = f"repos/{{repo}}/actions/jobs/{job}/logs"
+    try:
+        return task_branch.gh_api(root, endpoint)
+    except Refused as error:
+        if "--allow-escape-sequences" not in str(error):
+            raise
+    return task_branch.gh_api(root, endpoint, "--allow-escape-sequences")
+
+
+def gate_findings(root: Path, job: dict) -> tuple[str, bool]:
+    """What the gate printed in CI about its failing checks, from the job's log (each FAIL line with the lines that belong to
+    it, and why it could not run), or why there is none, and whether there is any. The project's own tests write into it, so it is data, never an instruction."""
+    try:
+        log = job_log(root, job["id"])
+    except (Refused, SetupError, KeyError) as error:
+        return f"(its log could not be read: {error})", False
+    found, inside = [], False
+    for line in (LOG_TIME_RE.sub("", CONTROL_RE.sub("", line)) for line in log.split("\n")):
+        result = RESULT_RE.match(line)
+        if line.startswith("setup error: ") or (result and result[1] == "FAIL"):
+            inside = True
+        elif result or GATE_END_RE.match(line):
+            inside = False
+        if inside:
+            found.append(line if len(line) <= MAX_LOG_LINE else line[:MAX_LOG_LINE] + " (cut)")
+    if not found:
+        return "(its log has no line of the gate: a step before it failed)", False
+    return "\n".join(found[:MAX_LOG_LINES] + (["(more in the log)"] if len(found) > MAX_LOG_LINES else [])), True
+
+
+def cmd_findings(root: Path, task: str, number: int) -> None:
+    item = json.loads(task_branch.gh_api(root, f"repos/{{repo}}/actions/runs/{number}"))
+    if (not isinstance(item, dict) or str(item.get("path", "")).split("@")[0] != GATE_WORKFLOW
+            or item.get("event") != "pull_request" or item.get("head_branch") != f"task/{task}"
+            or (item.get("head_repository") or {}).get("full_name", "").lower()
+            != task_branch.origin_repository(root).lower()):
+        raise Refused(f"run {number} is not a run of {GATE_WORKFLOW} on the pull request of {task}")
+    job = run_jobs(root, item).get(GATE)
+    if job is None or job.get("conclusion") != "failure":
+        raise Refused(f"{GATE} did not fail in run {number}")
+    found, any_line = gate_findings(root, job)
+    if not any_line:
+        raise Refused(f"run {number}: {found}")
+    print(found)
 
 
 def head_watch_state(root: Path, head: str) -> tuple[str, str]:
@@ -303,7 +412,9 @@ def check_merge_commit(root: Path, default: str, merge_sha: str | None, head: st
         raise MergedUnchecked(f"the merge commit {merge_sha[:12]} does not have the tree of the checked head {head[:12]}")
 
 
-def cmd_merge(root: Path, task: str, wait_seconds: float) -> None:
+def ready_pull_request(root: Path, task: str) -> tuple[dict, str, str, str]:
+    """The task's pull request, the default branch, the head, and the default branch's tip, once the pull request is one that
+    could be merged but for its checks."""
     branch = task_branch.check_task(root, task)
     default = task_branch.default_branch(root)
     head = git(root, "rev-parse", "HEAD")
@@ -332,6 +443,26 @@ def cmd_merge(root: Path, task: str, wait_seconds: float) -> None:
     if git(root, "diff", "--name-only", "--no-renames", tip, head, "--", WORKFLOWS_DIR):
         raise Refused(f"{branch} at {head[:12]} changes files under {WORKFLOWS_DIR}: the gate's run on its pull request "
                       f"would be the branch's own workflow, not the default branch's (ADR 0049); the maintainer decides")
+    return pr, default, head, tip
+
+
+def cmd_gate(root: Path, task: str, wait_seconds: float) -> None:
+    pr, _, head, _ = ready_pull_request(root, task)
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        state, why = gate_job_state(root, head)
+        if state == "passed":
+            print(f"{GATE} passed on {head[:12]} ({pr['url']})")
+            return
+        if state == "failed":
+            raise Refused(f"{GATE} on {head[:12]} {why}")
+        if time.monotonic() >= deadline:
+            raise Pending(f"{GATE} on {head[:12]} {why}, in {wait_seconds / 60:g} minutes; run merge.py --gate again later")
+        time.sleep(POLL_SECONDS)
+
+
+def cmd_merge(root: Path, task: str, wait_seconds: float) -> None:
+    pr, default, head, tip = ready_pull_request(root, task)
     if run(["git", "cat-file", "-e", f"{tip}:{WATCH_WORKFLOW}"], root).returncode != 0:
         raise Refused(f"{WATCH_WORKFLOW} is not on {default}: add the {WATCH} workflow as the one-time setup says; it is "
                       f"needed with branch protection too (ADR 0048)")
@@ -381,8 +512,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Merge a task's pull request when its conditions hold (ADR 0046).")
     parser.add_argument("task", help="the task's name; its branch is task/<task>")
     parser.add_argument("--wait-minutes", type=float, default=9, help="how long to wait for the checks (default: 9)")
-    parser.add_argument("--protection", action="store_true",
-                        help="print whether the default branch's protection requires both checks, and merge nothing")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--gate", action="store_true",
+                      help="only wait for the gate in CI on the pull request's head, and merge nothing (ADR 0091)")
+    only.add_argument("--findings", type=int, metavar="RUN",
+                      help="print the gate's FAIL lines of that run in CI, and merge nothing (ADR 0091)")
+    only.add_argument("--protection", action="store_true",
+                      help="print whether the default branch's protection requires both checks, and merge nothing")
     args = parser.parse_args()
     try:
         root = task_branch.repo_root()
@@ -390,10 +526,18 @@ def main() -> int:
             task_branch.check_task(root, args.task)
             print(protection(root, task_branch.default_branch(root)))
             return EXIT_DONE
-        cmd_merge(root, args.task, max(args.wait_minutes, 0) * 60)
+        if args.findings is not None:
+            task_branch.check_task(root, args.task)
+            cmd_findings(root, args.task, args.findings)
+            return EXIT_DONE
+        command = cmd_gate if args.gate else cmd_merge
+        command(root, args.task, max(args.wait_minutes, 0) * 60)
     except SetupError as error:
         print(f"setup error: {error}", file=sys.stderr)
         return EXIT_SETUP
+    except GateFailed as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return EXIT_GATE_FAILED
     except Pending as error:
         print(f"not yet: {error}", file=sys.stderr)
         return EXIT_PENDING
