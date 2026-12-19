@@ -26,6 +26,7 @@ Everything this skill needs is in this file, the files in its `references/` fold
 - A stack profile from `profiles/<stack>/` in keyturn (two folders above this skill's folder): its `README.md` says what it approves and checks, where QA's tests live, and what it does not check. Profiles exist for `go` and `react-spa`; any other stack has none (step 3).
 - The project's existing documents, if any: `keyturn/internal/design.md`, `keyturn/internal/threat-model.md`, `keyturn/internal/adr/`, `keyturn/client/design-summary.md`, and decision cards `keyturn/client/decision-card-<n>.md`.
 - The templates, in keyturn's `templates/` (two folders above this skill's folder), not in the project: `internal/design.md`, `internal/adr.md`, `internal/threat-model.md`, `client/design-summary.md`, `client/decision-card.md`, and `internal/design-answers.md`. Follow every comment in them.
+- The gate's workflow on the default branch, and, inside `deliver`, the maintainer's decision for one repository, if any.
 - For "Answering questions once implement has started": what `references/answering-questions.md` names under "Inputs".
 
 ## Outputs
@@ -71,7 +72,7 @@ Choose the stack from the requirements: what is built, who runs it and where, an
 
 Name one version of each part's runtime (for example Node.js or Go) in `design.md`, in the form the template gives: the newest LTS release, or the newest stable release when the runtime has none (Go), confirmed from its official source at the time you write it (ADR 0054 in keyturn's `docs/adr/`). Never a lower bound such as "22 or later", and never a version from memory. Use another version only when the client names one, or when a dependency the design needs does not work with it ("Dependencies" below), and give the reason in the stack's ADR. Check the runtime release as a dependency is checked ("Dependencies" below: the waiting period, and the supply-chain items its official source gives, such as signed release files). If you cannot reach the official source, write `not checked: <why>` in place of the version and under "Open questions", as for a dependency you cannot check.
 
-The stack and the repository structure (one repository, a monorepo, or several) are decisions, and each gets an ADR. The client creates any repository the project needs; agents never do.
+The stack and the repository's shape (one repository or several, and the folders) are decisions, and each gets an ADR. Choose the shape from the project's scale, its team, and how it runs, as `references/repository-and-workflow.md` says. The client creates any repository the project needs; agents never do.
 
 ### 4. Write the design and the decisions
 
@@ -84,7 +85,8 @@ Start from `templates/internal/design.md`, write `keyturn/internal/design.md`, a
 - **External interface**: for each part that people or other programs reach from outside (an HTTP API, pages, a command line), write in its section under "Structure" what can be reached: every route or page with its method, the request (fields and content type) and the possible responses (status and fields), including signing out and every link a requirement or acceptance criterion names (for example, a task's own page). QA tests through this interface without reading the code (ADR 0017 in keyturn's `docs/adr/`), so a route that is not written here cannot be tested.
 - **Data model**: for every entity, who owns a record and who may read or change it. This is what the security role checks for data isolation.
 - **Files it writes when it runs**: every file or folder the deliverable writes when it runs, each with a default outside the repository or in a folder of its own at the top of its part's folder, outside the areas and QA's folders, as the template says (ADR 0081 in keyturn's `docs/adr/`).
-- **Services the tests need**: every service a test needs running (a database, an emulator), and how it gets it, as the template says: choose the way that fits the project and works the same on a developer's machine and in CI. The tests starting it themselves needs no change to the gate's workflow, which cannot change during a task; having the workflow provide it stops the task until the maintainer has it there (ADR 0090). Without a service to run, `None.`
+- **Services the tests need**: every service a test needs running (a database, an emulator), and how it gets it, as the template says: choose the way that fits the project and works the same on a developer's machine and in CI. Having the gate's workflow provide it may need a change the maintainer makes (next item). Without a service to run, `None.`
+- **The gate's workflow**: compare the stack, folders, versions, and services with the project's workflow that runs the gate in CI, and write the change it needs, as `references/repository-and-workflow.md` says (ADR 0092). Never choose differently because of what the workflow has.
 - **Libraries and external services**: see "Dependencies" below.
 - **Look**: how the screens are built to meet the requirements' "Look" section; see "Look" below.
 - **Areas the work may change**: every path the developer may change, including where the developer's own unit tests go: they stay next to the code they test, inside the developer's areas. Never the protected paths the template lists, and never QA's test folders.
@@ -201,7 +203,8 @@ Check that:
 - "Look" is filled in: with screens, it has the baseline and UI library as the requirements' "Look" says, a styling method with its ADR comparing the realistic options (with a checked dependency when it needs a package), a token file inside "Areas the work may change", the checked widths, every token in the four groups, and one row per acceptance criterion of the look under "How the look's criteria are met"; without screens, or without a "Look" section in the requirements, the one line step 4 gives;
 - every standard feature the parts need has a decision, and every ADR this run writes that chooses a tool or an approach has its "Maintainability after delivery" section (accepted ADRs from before are followed as they are), with the weight and why, and each option's signals with their sources and dates (or `not checked: <why>`);
 - "QA's tests" names at least one folder when QA has anything to test, and no path or glob under "Areas the work may change" is, or contains, one of those folders, nor a folder under "Files it writes when it runs";
-- "Services the tests need" names every service the structure and the test tools imply, each with its version and how a test reaches it, and its `Provided by the workflow:` line names exactly the rows that say so;
+- "Services the tests need" names every service the structure and the test tools imply, each with its version and how a test reaches it;
+- "The gate's workflow" compares this design with the default branch's workflow as it is now, and gives the change when one is needed;
 - every part reached from outside has its external interface, and every route or page an acceptance criterion needs is in it; only direct dependencies (peer dependencies included) are listed, each with the version that was checked, or with `not checked: <why>` in "Check" when it could not be checked (step 4);
 - where a cookie signs people in, the threat model has forged requests from other websites (including a forged sign-in) mitigated by `SameSite=Lax`, an `Origin` check, and the JSON content type, and has the expensive work open to people who are not signed in;
 - every entry point that can reveal whether an account exists has a threat, or is recorded as public by requirement for an identifier the approved requirements make public, and none of these threats may be accepted (step 5, item 6);
@@ -238,6 +241,7 @@ Tell whoever asked for the design (the client, or `deliver`, which records the s
 - each misuse case and the threat that covers it (M1: T-1, ...);
 - the stack profile used, or "No profile" and what that means for verification;
 - dependencies that could not be checked, and the access the check needs;
+- whether the gate's workflow needs a change, and what;
 - what is waiting for the client (decisions to agree to, cards to answer) and the work that waits for each. The design step is not finished while any of them waits; the work that does not depend on them may go on;
 - whether this run changed the design summary, and its status (the template's English value, in any language); when it is `not yet sent (for information)`, what changed, one line per decision or tool (ADR 0077).
 

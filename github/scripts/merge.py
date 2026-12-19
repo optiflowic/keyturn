@@ -8,6 +8,9 @@ Usage (from inside the project's repository, on the branch task/TASK):
                                      before it sends the delivery for acceptance (ADR 0091), and merges nothing
   merge.py TASK --findings RUN       prints the gate's FAIL lines of that run of the gate's workflow on the task's branch, from
                                      the job's log (exit 1 when it has none), and merges nothing
+  merge.py TASK --moved              only checks that what the default branch got since the task started may be merged on
+                                     (below), which deliver does once the maintainer changed a workflow for the task
+                                     (ADR 0092), and merges nothing
   merge.py TASK --protection         prints "protected" when the default branch has branch protection (a ruleset or a
                                      classic rule) that requires both checks, "not protected" when GitHub showed both
                                      and neither does, and "not known" when either could not be read (GitHub answers 403
@@ -18,13 +21,16 @@ It refuses (exit 1), and never merges, unless all of these hold, in this order:
   - the task's pull request is open, ready for review, goes to the default branch, and its branch is in this repository
     itself (a fork's pull request runs the fork's workflow, ADR 0043);
   - its head is the local HEAD and the task branch on origin;
-  - that head contains the default branch's tip on origin ("up to date"): a task branch is never updated from the
-    default branch (ADR 0031), so when the default branch moved after the task started, the maintainer decides;
+  - that head contains the default branch's tip on origin ("up to date"), or every commit the default branch got since the
+    task started changes only files under .github/workflows/ and is listed in the repository variable KEYTURN_VOUCHED,
+    which only the maintainer can write, with KEYTURN_COMMIT and KEYTURN_START unchanged (ADR 0093). A task branch is
+    never updated from the default branch (ADR 0031), so on any other move the maintainer decides;
   - that head changes nothing under .github/workflows/, so the gate's run on its pull request is the default branch's
     workflow, not one the branch brought (ADR 0049);
   - the newest run of the workflow .github/workflows/keyturn-gate.yml for that head, from a pull_request event in this
     repository, among those with a job named "keyturn gate" or "keyturn conditions" (a draft's run names its jobs
-    "... (draft, not checked)", ADR 0051), has finished and passed, and so have its jobs "keyturn gate" and "keyturn
+    "... (draft, not checked)", ADR 0051), was created after the default branch last moved, when it moved during the task (a
+    run uses the workflow as it was then, and a re-run keeps it), has finished and passed, and so have its jobs "keyturn gate" and "keyturn
     conditions" (read through GitHub Actions' API, which the agents' token reads with Actions: Read, ADR 0049);
   - the newest run of .github/workflows/keyturn-watch.yml for the default branch's tip, among those that started after
     the last push to the default branch in the repository's activity, passed, and so did its job "keyturn watch", so
@@ -41,7 +47,7 @@ printed in CI for its failing checks, read from the job's log.
 It waits for the checks up to N minutes (default 9), since a push starts them and the merge step comes right after one
 (ADR 0044). Then it squash-merges the pull request naming that head, so that GitHub refuses the merge if the head moved
 meanwhile. A merge GitHub refused is never tried again. After merging, it checks that the merge commit's only parent is
-the tip it checked and that its tree is the head's, since the default branch can move between the check and the merge.
+the tip it checked and that its tree is the head's, with the tip's workflows, since the default branch can move between the check and the merge.
 
 Exit codes: 0 merged (also when the merge call failed but GitHub shows the pull request merged), or, with --gate, the gate
 passed; 1 refused (the message says why; the pull request is not merged); 2 it could not run (a wrong branch, no origin, no gh);
@@ -69,7 +75,7 @@ KEYTURN_ROOT = Path(__file__).resolve().parent.parent.parent
 CONDITIONS = KEYTURN_ROOT / "gates" / "conditions.sh"
 # The workflows by their files in the project, and the jobs each run must have passed (ADR 0049): the gate's on the
 # pull request's head (github/workflows/keyturn-gate.yml), and the detecting one on the default branch's tip (ADR 0048).
-WORKFLOWS_DIR = ".github/workflows/"
+WORKFLOWS_DIR = task_branch.WORKFLOWS_DIR
 GATE_WORKFLOW = ".github/workflows/keyturn-gate.yml"
 GATE = "keyturn gate"
 CHECKS = (GATE, "keyturn conditions")
@@ -251,9 +257,22 @@ def newest_gate_run(root: Path, head: str) -> tuple[dict | None, dict[str, dict]
     return None, {}
 
 
-def gate_state(root: Path, head: str) -> tuple[str, str]:
+def check_run_after(item: dict | None, moved: datetime | None) -> None:
+    """Refuses a run created before the default branch moved during the task: it ran the workflow as it was before. Its
+    creation counts, not its start: a re-run starts again with the workflow of the first run."""
+    if item is None or moved is None:
+        return
+    created = when(item.get("created_at"))
+    if created is None or created <= moved:
+        raise Refused(f"the newest run of {GATE_WORKFLOW} ({item.get('html_url', '')}) is from before the default branch got "
+                      f"its newest workflow ({moved.isoformat()}), and a re-run keeps the old one: resume the task, whose push "
+                      f"starts a new run (ADR 0093)")
+
+
+def gate_state(root: Path, head: str, moved: datetime | None = None) -> tuple[str, str]:
     """Both checks on the head. A failure of the gate itself comes with what it printed."""
     item, by_name = newest_gate_run(root, head)
+    check_run_after(item, moved)
     state, why = run_state(root, item, CHECKS, by_name)
     if state == "failed":
         refuse_failed_gate(root, head, item, by_name.get(GATE))
@@ -269,9 +288,10 @@ def refuse_failed_gate(root: Path, head: str, item: dict, job: dict | None) -> N
                      f"{item.get('html_url', '')})" + (f"\n{found}" if found else ""))
 
 
-def gate_job_state(root: Path, head: str) -> tuple[str, str]:
+def gate_job_state(root: Path, head: str, moved: datetime | None = None) -> tuple[str, str]:
     """The job "keyturn gate" alone on the head: "keyturn conditions" fails until the acceptance is recorded (ADR 0091)."""
     item, by_name = newest_gate_run(root, head)
+    check_run_after(item, moved)
     job = by_name.get(GATE)
     if item is None or job is None:
         # A finished run without the job never gets one; a queued run has no jobs yet.
@@ -348,10 +368,10 @@ def head_watch_state(root: Path, head: str) -> tuple[str, str]:
     return "passed", ""
 
 
-def wait_for_checks(root: Path, head: str, default: str, tip: str, wait_seconds: float) -> None:
+def wait_for_checks(root: Path, head: str, default: str, tip: str, moved: datetime | None, wait_seconds: float) -> None:
     deadline = time.monotonic() + wait_seconds
     while True:
-        gate, gate_why = gate_state(root, head)
+        gate, gate_why = gate_state(root, head, moved)
         if gate == "failed":
             raise Refused(f"the checks {', '.join(CHECKS)} on {head[:12]} did not pass: {GATE_WORKFLOW} {gate_why}")
         state, why = watch_state(root, default, tip)
@@ -376,7 +396,7 @@ VOUCHED_RE = re.compile(r"documents vouched for at `([0-9a-f]{40})`")
 
 def recorded_vouch(root: Path, task: str, sha: str) -> list[str]:
     """The conditions' --documents-vouched for the vouch that resume recorded in "History" at the head, if any (ADR 0057).
-    The agents cannot read KEYTURN_DOCUMENTS; this local check only repeats the checks' run, which reads the variable
+    The agents do not read KEYTURN_DOCUMENTS; this local check only repeats the checks' run, which reads the variable
     itself, and merge.py merges only after those checks passed."""
     text = run(["git", "show", f"{sha}:keyturn/internal/state/{task}.md"], root).stdout
     found = VOUCHED_RE.findall(text or "")
@@ -392,7 +412,8 @@ def run_conditions(root: Path, task: str, default: str, sha: str) -> None:
 
 
 def check_merge_commit(root: Path, default: str, merge_sha: str | None, head: str, tip: str) -> None:
-    """The merge commit's only parent is the checked tip, and its tree is the head's (ADR 0048)."""
+    """The merge commit's only parent is the checked tip, and its tree is the head's, with the tip's workflows (ADR 0048,
+    ADR 0093)."""
     if not merge_sha:
         raise MergedUnchecked("GitHub gave no merge commit to check")
     try:
@@ -401,7 +422,7 @@ def check_merge_commit(root: Path, default: str, merge_sha: str | None, head: st
         if run(["git", "cat-file", "-e", f"{merge_sha}^{{commit}}"], root).returncode != 0:
             run(["git", "fetch", "--quiet", "--no-tags", "origin", merge_sha], root)
         parents = git(root, "rev-list", "--parents", "-n", "1", merge_sha).split()[1:]
-        same_tree = git(root, "rev-parse", f"{merge_sha}^{{tree}}") == git(root, "rev-parse", f"{head}^{{tree}}")
+        same_tree = task_branch.is_checked_tree(root, merge_sha, head, tip)
     except SetupError as error:
         raise MergedUnchecked(f"the merge commit {merge_sha[:12]} could not be read: {error}") from None
     if parents != [tip]:
@@ -412,9 +433,56 @@ def check_merge_commit(root: Path, default: str, merge_sha: str | None, head: st
         raise MergedUnchecked(f"the merge commit {merge_sha[:12]} does not have the tree of the checked head {head[:12]}")
 
 
-def ready_pull_request(root: Path, task: str) -> tuple[dict, str, str, str]:
-    """The task's pull request, the default branch, the head, and the default branch's tip, once the pull request is one that
-    could be merged but for its checks."""
+def vouched_by_maintainer(root: Path) -> set[str]:
+    """KEYTURN_VOUCHED, read with the agents' token's Variables: Read-only. Only the maintainer can write it."""
+    try:
+        value = json.loads(task_branch.gh_api(root, "repos/{repo}/actions/variables/KEYTURN_VOUCHED"))["value"]
+        return task_branch.vouched_commits(str(value))
+    except (Refused, SetupError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"the default branch got a commit after the task started, and whether the maintainer vouched for it could "
+                      f"not be read: {error}. The variable KEYTURN_VOUCHED must exist and list it, and the agents' token needs "
+                      f"Variables: Read-only (github/README.md)") from None
+
+
+def check_default_moved(root: Path, branch: str, head: str, default: str, tip: str) -> str:
+    """The commit the task started from, once what the default branch got since then may be merged on (ADR 0093)."""
+    base = task_branch.common_commit(root, tip, head)
+    if not base:
+        raise Refused(f"{branch} at {head[:12]} does not contain the tip {tip[:12]} of {default}: they share no history")
+    if base != tip:
+        # First without the variable, so that a move no vouch can allow says so.
+        commits = set(git(root, "rev-list", f"{base}..{tip}").split())
+        problem = task_branch.moved_default_problem(root, base, tip, commits)
+        problem = problem or task_branch.moved_default_problem(root, base, tip, vouched_by_maintainer(root))
+        if problem:
+            raise Refused(f"{branch} at {head[:12]} does not contain the tip {tip[:12]} of {default}: {default} moved after "
+                          f"the task started, and a task branch is never updated from it (ADR 0031); {problem}; the "
+                          f"maintainer decides")
+    return base
+
+
+def moved_at(root: Path, default: str, base: str, tip: str) -> datetime | None:
+    """When the default branch got its tip, when it moved during the task; None when it did not."""
+    if base == tip:
+        return None
+    pushed = last_push(root, default, tip)
+    if pushed is None:
+        raise Pending(f"the repository's activity does not show {default} at {tip[:12]} yet; run merge.py again later")
+    return pushed
+
+
+def cmd_moved(root: Path, task: str) -> None:
+    branch = task_branch.check_task(root, task)
+    default = task_branch.default_branch(root)
+    tip = fetch_default(root, default)
+    base = check_default_moved(root, branch, git(root, "rev-parse", "HEAD"), default, tip)
+    print(f"{default} did not move since the task started" if base == tip else
+          f"{default} got only workflow changes the maintainer vouched for since the task started (now {tip[:12]})")
+
+
+def ready_pull_request(root: Path, task: str) -> tuple[dict, str, str, str, datetime | None]:
+    """The task's pull request, the default branch, the head, the default branch's tip, and when that branch moved during the
+    task (None when it did not), once the pull request is one that could be merged but for its checks."""
     branch = task_branch.check_task(root, task)
     default = task_branch.default_branch(root)
     head = git(root, "rev-parse", "HEAD")
@@ -437,20 +505,18 @@ def ready_pull_request(root: Path, task: str) -> tuple[dict, str, str, str]:
     if remote_head(root, branch) != head:
         raise Refused(f"{branch} on origin is not at the local HEAD {head[:12]}; push first")
     tip = fetch_default(root, default)
-    if run(["git", "merge-base", "--is-ancestor", tip, head], root).returncode != 0:
-        raise Refused(f"{branch} at {head[:12]} does not contain the tip {tip[:12]} of {default}: {default} moved after "
-                      f"the task started, and a task branch is never updated from it (ADR 0031); the maintainer decides")
-    if git(root, "diff", "--name-only", "--no-renames", tip, head, "--", WORKFLOWS_DIR):
+    base = check_default_moved(root, branch, head, default, tip)
+    if task_branch.changed_paths(root, base, head, WORKFLOWS_DIR):
         raise Refused(f"{branch} at {head[:12]} changes files under {WORKFLOWS_DIR}: the gate's run on its pull request "
                       f"would be the branch's own workflow, not the default branch's (ADR 0049); the maintainer decides")
-    return pr, default, head, tip
+    return pr, default, head, tip, moved_at(root, default, base, tip)
 
 
 def cmd_gate(root: Path, task: str, wait_seconds: float) -> None:
-    pr, _, head, _ = ready_pull_request(root, task)
+    pr, _, head, _, moved = ready_pull_request(root, task)
     deadline = time.monotonic() + wait_seconds
     while True:
-        state, why = gate_job_state(root, head)
+        state, why = gate_job_state(root, head, moved)
         if state == "passed":
             print(f"{GATE} passed on {head[:12]} ({pr['url']})")
             return
@@ -462,11 +528,11 @@ def cmd_gate(root: Path, task: str, wait_seconds: float) -> None:
 
 
 def cmd_merge(root: Path, task: str, wait_seconds: float) -> None:
-    pr, default, head, tip = ready_pull_request(root, task)
+    pr, default, head, tip, moved = ready_pull_request(root, task)
     if run(["git", "cat-file", "-e", f"{tip}:{WATCH_WORKFLOW}"], root).returncode != 0:
         raise Refused(f"{WATCH_WORKFLOW} is not on {default}: add the {WATCH} workflow as the one-time setup says; it is "
                       f"needed with branch protection too (ADR 0048)")
-    wait_for_checks(root, head, default, tip, wait_seconds)
+    wait_for_checks(root, head, default, tip, moved, wait_seconds)
     run_conditions(root, task, default, head)
     # The sha makes GitHub refuse the merge if the head moved after the checks above.
     try:
@@ -517,6 +583,8 @@ def main() -> int:
                       help="only wait for the gate in CI on the pull request's head, and merge nothing (ADR 0091)")
     only.add_argument("--findings", type=int, metavar="RUN",
                       help="print the gate's FAIL lines of that run in CI, and merge nothing (ADR 0091)")
+    only.add_argument("--moved", action="store_true",
+                      help="only check what the default branch got since the task started, and merge nothing (ADR 0093)")
     only.add_argument("--protection", action="store_true",
                       help="print whether the default branch's protection requires both checks, and merge nothing")
     args = parser.parse_args()
@@ -529,6 +597,9 @@ def main() -> int:
         if args.findings is not None:
             task_branch.check_task(root, args.task)
             cmd_findings(root, args.task, args.findings)
+            return EXIT_DONE
+        if args.moved:
+            cmd_moved(root, args.task)
             return EXIT_DONE
         command = cmd_gate if args.gate else cmd_merge
         command(root, args.task, max(args.wait_minutes, 0) * 60)

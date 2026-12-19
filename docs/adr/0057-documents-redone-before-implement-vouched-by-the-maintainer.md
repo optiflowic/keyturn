@@ -1,6 +1,6 @@
 # 0057. The maintainer may have a task's documents redone before `implement`, and vouches for the result in a repository variable
 
-- Status: accepted
+- Status: accepted; that the agents cannot read the variable superseded by [0093](0093-workflow-changes-during-a-task-need-a-vouch.md) (they cannot write it)
 - Date: 2026-11-23
 - Supersedes: in [0032](0032-gate-base-is-where-the-task-branch-left.md) and [0043](0043-gate-finds-a-task-s-range-in-ci.md), that the document roles' commits are read only from the oldest version of the state file whose `conventions` row is `done` (after a vouched redo, they are read from the vouched version)
 
