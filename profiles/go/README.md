@@ -19,7 +19,7 @@ In the part's folder, at the head of the range, in this order:
 
 Every `go` and `golangci-lint` command runs with `GOWORK=off` and `GOFLAGS=-mod=readonly`. A `go.work` file anywhere above the part is not used, so it cannot swap a module for other code. A committed `vendor/` folder is not used either, and every module is checked against `go.sum`.
 
-No `setup` step: `go build` and `go test` download the modules that `go.mod` and `go.sum` name.
+Before the checks, the setup runs `go mod verify`: the modules are kept in keyturn's own cache between runs, and `go.sum` alone does not find a file changed there after it was unpacked ([ADR 0089](../../docs/adr/0089-gate-runs-every-check-in-the-same-minimal-environment.md)). `go build` and `go test` download the modules that `go.mod` and `go.sum` name.
 
 A check that fails only because of QA's folders is marked on its line, `FAIL <check> [<part>] (QA's folders only): ...`, and with `qa_only` in the log: the gate checks the head once more in a new worktree with QA's files removed, in the same order, and marks a failing check that passes there; a `suppressions` check is marked when every finding is in QA's folders ([ADR 0065](../../docs/adr/0065-gate-marks-failures-only-in-qa-s-folders.md)). `deliver` gives a marked failure to QA instead of the developer. The exit code stays 1.
 
@@ -57,6 +57,10 @@ The design names every file a Go part writes when it runs, under "Files it write
 ## QA's tests
 
 QA's tests live in `qa/` at the root of the part (for a part `api`, `api/qa/**`), as a Go package of their own whose files all end in `_test.go`. They test the deliverable through what it exports or through its HTTP interface (for example, with `net/http/httptest` on the exported handler), never through its unexported code. `go test ./...` runs them with the rest, so a failing QA test fails the `test` check. The design names this folder under "QA's tests", and never under "Areas the work may change".
+
+## Services in tests
+
+The design says how the tests get a service such as a database ([ADR 0090](../../docs/adr/0090-design-says-how-tests-get-their-services.md)). When the tests start it in a container, they find Docker through `DOCKER_HOST`, which the gate passes on, also from a Docker context such as Colima's. No other variable reaches them, so what a library needs is set in the tests. For example, `testcontainers-go` (an other tool, with the client's agreement) mounts Docker's socket into a container of its own, which fails with Colima unless `TestMain` sets `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` to `/var/run/docker.sock`, the socket's path where the daemon runs (tried on 2026-12-19). That path holds on a Linux CI runner too.
 
 ## How the tests are counted
 

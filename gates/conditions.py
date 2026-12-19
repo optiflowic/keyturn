@@ -391,7 +391,7 @@ def main() -> int:
     parser.add_argument("--base", default="", metavar="REV",
                         help="the task's base, given with --others instead of --default-branch, as deliver runs the gate")
     parser.add_argument("--others", action="append", default=[], metavar="ROLE:COMMIT",
-                        help="another role's commit in the range, as for gate.sh (with --base; repeat for each)")
+                        help="another role's commit in the range, as for gate.sh (with --base; repeat for each, or give all in one quoted value, separated by spaces)")
     parser.add_argument("--before-acceptance", action="store_true",
                         help="check every condition but the client's acceptance, before the documents are sent (#229)")
     args = parser.parse_args()

@@ -179,6 +179,10 @@ No external services.
 | `api/qa/**` | the API, through its HTTP interface only |
 | `web/qa/**` | the pages, rendered in `jsdom` through the components the web client exports, with the API's answers stubbed; and, in `web/qa/e2e/`, the look of the pages in Chromium, through the running deliverable (R-10) |
 
+## Services the tests need
+
+None.
+
 ## Requirements coverage
 
 | Requirement | Parts |
