@@ -30,7 +30,7 @@ The runtime line names one exact version per part, never a lower bound (ADR 0054
 
 - Stack profile: <`profile` for `folder/`, one per part, separated by commas | `profile` alone, for the whole repository | No profile: the stack>
 - Runtime: <runtime and exact version for `folder/`, one per part, separated by commas (for example Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`)>, confirmed from the official sources on <date>
-- Repository structure: <one repository | monorepo | several repositories>, see <link to the ADR>
+- Repository structure: <one repository | several repositories>, with <each folder and what it holds>, see <link to the ADR>
 
 ## Structure
 
@@ -185,15 +185,35 @@ Choose the way that fits the project; it must be the same on a developer's machi
 - Version: the image with its digest, or the program's version.
 - Who starts it: the tests (then: on a free port, stopped when they end), or the gate's workflow in CI (then say also how a developer starts the same one).
 - How a test reaches it: the address the tests find by themselves, or a fixed one in the tests. Never an environment variable set outside the tests: the gate passes none on (ADR 0089).
-- "Provided by the workflow" names the services whose row says so, or "none". The task stops for the maintainer before the conventions when it names one, since the workflow cannot change during a task.
 Leave the section with "None." when no test needs a service.
 -->
-
-Provided by the workflow: <services, or none>
 
 | Service | Version | Who starts it | How a test reaches it | What it needs in CI |
 |---|---|---|---|---|
 | <service> | <version> | <the tests, or the workflow> | <address> | <for example, Docker on the runner> |
+
+## The gate's workflow
+
+<!--
+How this design compares with the project's .github/workflows/keyturn-gate.yml, which runs the gate in CI and which only the maintainer can change (ADR 0092 in keyturn). deliver reads the first two lines.
+- Compared with: the file as the default branch on origin has it, by its blob (`git rev-parse <default branch>:.github/workflows/keyturn-gate.yml`). Without the file, "nothing: the default branch has no such workflow".
+- Change needed: "none" only when every row agrees.
+- "The change": only when one is needed: a diff ready to apply, and which decision needs each part of it. Never a change to what makes the workflow a check. Delete the heading otherwise.
+-->
+
+- Compared with: <blob `full hash` on the default branch, on YYYY-MM-DD | nothing: why>
+- Change needed: <none | yes | not known>
+
+| What | This design | The workflow |
+|---|---|---|
+| Stack | <the tools each part's profile needs> | <what it sets up; "the same", or the difference> |
+| Folders | <the parts' folders> | <the paths it names> |
+| Versions | <the runtimes' versions> | <the versions it sets, or the file it reads them from> |
+| Services | <the services it must provide, and what the tests need in CI, or none> | <what it provides> |
+
+### The change
+
+<the diff, and one line per part of it: the decision that needs it>
 
 ## Requirements coverage
 

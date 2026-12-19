@@ -10,7 +10,7 @@ A Go API (`api/`) serves a JSON interface and the built React client (`web/`) fr
 
 - Stack profile: `go` for `api/`, `react-spa` for `web/`
 - Runtime: Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`, confirmed from the official sources on 2026-11-23 (each published more than 7 days before, with signed release files)
-- Repository structure: one repository, see [ADR 0001](adr/0001-one-repository-for-api-and-web-client.md)
+- Repository structure: one repository, with the API in `api/`, the web client in `web/`, and keyturn's documents in `keyturn/`, see [ADR 0001](adr/0001-one-repository-for-api-and-web-client.md)
 
 ## Structure
 
@@ -182,6 +182,18 @@ No external services.
 ## Services the tests need
 
 None.
+
+## The gate's workflow
+
+- Compared with: blob `5d0f3c1e9a7b42688f1c0d2e4b6a8c9d7e5f3a1b` on the default branch, on 2026-11-23
+- Change needed: none
+
+| What | This design | The workflow |
+|---|---|---|
+| Stack | Go and `golangci-lint` v2 for `api/`, Node.js for `web/` | the same |
+| Folders | `api/`, `web/` | reads `api/go.mod`; names no other folder |
+| Versions | Go 1.27.4, Node.js 26.13.1 | Go from `api/go.mod`, which gets 1.27.4; Node.js 26.13.1 |
+| Services | none | none |
 
 ## Requirements coverage
 
