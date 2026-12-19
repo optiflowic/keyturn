@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-20
-- Supersedes: in [0048](0048-default-branch-guarded-in-three-layers.md), that a commit that changes only files under `.github/workflows/` passes `keyturn watch` without a vouch, that the head must contain the default branch's tip in every case, and that the merge commit's tree is the head's in every case; in [0042](0042-pm-merges-on-machine-checked-conditions.md) and 0048, that the agents' token has no Variables permission at all (it gets read access)
+- Supersedes: in [0048](0048-default-branch-guarded-in-three-layers.md), that a commit that changes only files under `.github/workflows/` passes `keyturn watch` without a vouch, that the head must contain the default branch's tip in every case, and that the merge commit's tree is the head's in every case; in [0042](0042-pm-merges-on-machine-checked-conditions.md) and 0048, that the agents' token has no Variables permission at all (it gets read access); in [0057](0057-documents-redone-before-implement-vouched-by-the-maintainer.md), that the agents cannot read `KEYTURN_DOCUMENTS` (they still cannot write it)
 
 ## Context
 
@@ -38,7 +38,7 @@ Option 3, and `merge.py` reads the variable itself.
 
 - A vouch is the maintainer saying "I looked at this commit", in a place the agents cannot write. It is already how their other commits pass.
 - Asking for it between tasks too closes the same hole at its other end: a workflow weakened while no task runs would be every later task's check.
-- Reading the variable shows the agents a list of SHAs, which are public in the repository's history. Nothing secret belongs in a variable.
+- Read access opens every repository variable to the agents, `KEYTURN_DOCUMENTS` and `KEYTURN_MAINTAINER` included. They hold SHAs, a time, and an account name, all visible elsewhere in the repository. What counts is that the agents cannot write them. Nothing secret belongs in a variable.
 
 ## Consequences
 

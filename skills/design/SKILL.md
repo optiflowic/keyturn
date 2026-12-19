@@ -26,6 +26,7 @@ Everything this skill needs is in this file, the files in its `references/` fold
 - A stack profile from `profiles/<stack>/` in keyturn (two folders above this skill's folder): its `README.md` says what it approves and checks, where QA's tests live, and what it does not check. Profiles exist for `go` and `react-spa`; any other stack has none (step 3).
 - The project's existing documents, if any: `keyturn/internal/design.md`, `keyturn/internal/threat-model.md`, `keyturn/internal/adr/`, `keyturn/client/design-summary.md`, and decision cards `keyturn/client/decision-card-<n>.md`.
 - The templates, in keyturn's `templates/` (two folders above this skill's folder), not in the project: `internal/design.md`, `internal/adr.md`, `internal/threat-model.md`, `client/design-summary.md`, `client/decision-card.md`, and `internal/design-answers.md`. Follow every comment in them.
+- The gate's workflow on the default branch, and, inside `deliver`, the maintainer's decision for one repository, if any.
 - For "Answering questions once implement has started": what `references/answering-questions.md` names under "Inputs".
 
 ## Outputs

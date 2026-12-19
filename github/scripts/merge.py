@@ -446,7 +446,9 @@ def vouched_by_maintainer(root: Path) -> set[str]:
 
 def check_default_moved(root: Path, branch: str, head: str, default: str, tip: str) -> str:
     """The commit the task started from, once what the default branch got since then may be merged on (ADR 0093)."""
-    base = git(root, "merge-base", tip, head)
+    base = task_branch.common_commit(root, tip, head)
+    if not base:
+        raise Refused(f"{branch} at {head[:12]} does not contain the tip {tip[:12]} of {default}: they share no history")
     if base != tip:
         # First without the variable, so that a move no vouch can allow says so.
         commits = set(git(root, "rev-list", f"{base}..{tip}").split())

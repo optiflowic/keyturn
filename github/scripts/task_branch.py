@@ -177,6 +177,14 @@ def keyturn_pins(root: Path, commit: str) -> list[str]:
     return pins
 
 
+def common_commit(root: Path, one: str, other: str) -> str:
+    """The commit both histories come from, or "" when they share none."""
+    result = run(["git", "merge-base", one, other], root)
+    if result.returncode not in (0, 1):
+        raise SetupError(f"git merge-base: {result.stderr.strip() or 'failed'}")
+    return result.stdout.strip()
+
+
 def moved_default_problem(root: Path, base: str, tip: str, vouched: set[str]) -> str:
     """Why a task that started at base cannot be merged on tip, or "" when it can (ADR 0093): every commit the default
     branch got in between changes only workflows and is one the maintainer vouched for, and none moves keyturn's pins.
@@ -184,7 +192,7 @@ def moved_default_problem(root: Path, base: str, tip: str, vouched: set[str]) ->
     for line in git(root, "rev-list", "--reverse", "--parents", f"{base}..{tip}").splitlines():
         commit, *parents = line.split()
         if len(parents) != 1:
-            return f"the commit {commit} has {len(parents)} parents, not one"
+            return f"the commit {commit} has {len(parents)} parents, not one (a pull request is squash-merged)"
         changed = git(root, "diff", "--name-only", "--no-renames", parents[0], commit).splitlines()
         if not changed or not all(path.startswith(WORKFLOWS_DIR) for path in changed):
             return f"the commit {commit} does not change only files under {WORKFLOWS_DIR}"

@@ -51,7 +51,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The same task names, the same way to run git and gh, and the same rules as merge.py for a default branch that moved.
-from task_branch import (TASK_RE, SetupError, is_checked_tree, moved_default_problem, run,
+from task_branch import (TASK_RE, SetupError, common_commit, is_checked_tree, moved_default_problem, run,
                          vouched_commits)
 
 KEYTURN_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -286,7 +286,11 @@ class Watch:
         if not is_checked_tree(self.root, sha, head_sha, parents[0]):
             self.find(where, f"does not have the tree of {number}'s head {short(head_sha)}: what was merged is not "
                              f"what was checked")
-        base = git(self.root, "merge-base", parents[0], head_sha)
+        base = common_commit(self.root, parents[0], head_sha)
+        if not base:
+            self.find(where, f"{number}'s head {short(head_sha)} does not contain its parent {short(parents[0])}: they "
+                             f"share no history")
+            return
         if base != parents[0] and (problem := moved_default_problem(self.root, base, parents[0], self.settings.vouched)):
             self.find(where, f"{number}'s head {short(head_sha)} does not contain its parent {short(parents[0])}: the "
                              f"head was not up to date, and {problem}")
@@ -320,6 +324,8 @@ class Watch:
                                  f"({newest.get('conclusion') or newest.get('status')})")
                 return
             if moved_to is not None:
+                # The activity read here starts at the run's creation, and the merge came after both. So when it does not
+                # list the push of moved_to, that push was earlier than the run, which then had the new workflow.
                 created = when(newest.get("created_at"))
                 if created is None or any(
                         item.get("ref") == f"refs/heads/{self.default}" and item.get("after") == moved_to

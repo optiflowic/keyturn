@@ -308,9 +308,10 @@ class WatchTest(unittest.TestCase):
         self.task_merge(up_to_date=False)
         self.assert_found(self.watch(), "does not contain its parent")
 
-    def merge_on_a_changed_workflow(self, path: str = ".github/workflows/keyturn-gate.yml", run_at: datetime = NOW) -> str:
+    def merge_on_a_changed_workflow(self, path: str = ".github/workflows/keyturn-gate.yml", run_at: datetime = NOW,
+                                    text: str = "") -> str:
         """A task merged after the default branch got a commit during it (ADR 0093): that commit."""
-        moved = self.commit("ci: change it", path=path, text="")
+        moved = self.commit("ci: change it", path=path, text=text)
         self.push("refs/heads/main", moved, minutes_ago=60)
         _, head = self.task_merge(up_to_date=False, tree_of="main")
         # GitHub's squash merge: the head's files on the tip, with the tip's workflows.
@@ -331,6 +332,11 @@ class WatchTest(unittest.TestCase):
     def test_a_merge_on_a_workflow_change_nobody_vouched_for_fails(self):
         self.merge_on_a_changed_workflow()
         self.assert_found(self.watch(), "KEYTURN_VOUCHED does not list it")
+
+    def test_a_merge_after_a_moved_starting_commit_fails_though_vouched(self):
+        pin = f"KEYTURN_START: {'b' * 40}\n"
+        self.vouched = {self.merge_on_a_changed_workflow(path=".github/workflows/keyturn-watch.yml", text=pin)}
+        self.assert_found(self.watch(), "KEYTURN_COMMIT or KEYTURN_START changed")
 
     def test_a_merge_on_a_vouched_change_of_other_files_fails(self):
         self.vouched = {self.merge_on_a_changed_workflow(path="README.md")}

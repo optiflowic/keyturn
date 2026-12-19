@@ -537,6 +537,29 @@ class MergeTest(unittest.TestCase):
         self.change_main({self.GATE_FILE: f"env:\n  KEYTURN_COMMIT: {'a' * 40}\n"})
         self.assert_refused(self.merge("--moved"), "KEYTURN_COMMIT or KEYTURN_START changed")
 
+    def test_a_vouched_merge_commit_is_refused(self):
+        tree = self.git("rev-parse", "main^{tree}")
+        merge = self.git("commit-tree", tree, "-p", "main", "-p", self.git("commit-tree", tree, "-p", "main", "-m", "side"), "-m", "x")
+        self.git("push", "-q", "origin", f"{merge}:refs/heads/main")
+        self.env["FAKE_GH_VOUCHED"] = merge
+        self.assert_refused(self.merge("--moved"), "does not contain the tip")
+
+    def test_a_malformed_vouch_is_refused(self):
+        self.change_main({self.GATE_FILE: "x\n"})
+        self.env["FAKE_GH_VOUCHED"] += " abc1234"
+        self.assert_refused(self.merge("--moved"), "not a full commit SHA: abc1234")
+
+    def test_a_default_branch_without_common_history_is_refused(self):
+        other = self.git("commit-tree", self.git("rev-parse", "main^{tree}"), "-m", "another root")
+        self.git("push", "-q", "--force", "origin", f"{other}:refs/heads/main")
+        self.assert_refused(self.merge("--moved"), "share no history")
+
+    def test_an_activity_that_lags_the_workflow_change_waits(self):
+        old = self.tip
+        self.change_main({self.GATE_FILE: "x\n"})
+        self.set_activity(old, PUSHED)
+        self.assert_pending(self.merge("--gate"), "activity does not show main")
+
     def test_a_gate_run_from_before_the_workflow_change_does_not_count(self):
         self.change_main({self.GATE_FILE: "x\n"})
         # A re-run starts later, and still runs the old workflow.
