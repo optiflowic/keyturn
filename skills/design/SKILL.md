@@ -254,15 +254,7 @@ When the client answers:
 
 ### Changing the design
 
-When the requirements change (a new approved version), when a step is rerun, or when an answer changes a decision:
-
-- Read the existing documents first. A rerun keeps what is already committed and finishes what is missing.
-- Update "Based on requirements version <n>" in every output, and the parts, areas, and coverage the change affects.
-- Never change or reuse a T-n, ADR, or card number. A changed decision that was accepted gets a new ADR that supersedes it, and replaces its entry in the design summary, with "Agreement" back to waiting if it needs agreement.
-- A rewritten summary gets its status from step 7, never keeping `agreed` or `sent for information on <date>`; an unchanged decision keeps "Agreement: agreed", and a rerun that changes nothing leaves the status (ADR 0076).
-- A changed misuse case, or a changed requirement a threat comes from, means the threat is checked again. A risk the client accepted no longer holds when its threat, its severity, or its requirement changes, and needs a new card.
-- When `keyturn/internal/design-answers.md` exists, write what its answers added into the design and the threat model as `references/answers-from-an-earlier-task.md` says.
-- Then check and send as in steps 6 and 7.
+Applies when the requirements change (a new approved version), when a step is rerun, or when an answer changes a decision. Read `references/changing-the-design.md` and follow it, with `references/answers-from-an-earlier-task.md` when `keyturn/internal/design-answers.md` exists.
 
 ### Answering questions once implement has started
 
