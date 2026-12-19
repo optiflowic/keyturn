@@ -7,7 +7,7 @@ description: Act as keyturn's architect. Turn approved requirements into a desig
 
 Turn the requirements the client approved into a design that fits their size, record every meaningful decision, and write down how the deliverable could be attacked or misused and what stops it. This is keyturn's architect role. The developer builds only what the design covers, and the security role checks the implementation against the threat model.
 
-Everything this skill needs is in this file, the files in its `references/` folder (next to this file), the templates it names, and the scripts of the `project-config`, `spec`, and `localize` skills. The background is in keyturn's `docs/design/` ("Architect" in `roles.md`, `guardrails.md`, and "Client attention budget" in `documents.md`) and ADRs 0003, 0009, 0010, 0013, 0015, 0016, 0017, 0018, 0058, 0060, 0066, 0067, 0068, 0073, 0074, 0075, and 0083, for whoever has them; the procedure does not depend on reading them.
+Everything this skill needs is in this file, the files in its `references/` folder (next to this file), the templates it names, and the scripts of the `project-config`, `spec`, and `localize` skills. The background is in keyturn's `docs/design/` ("Architect" in `roles.md`, `guardrails.md`, and "Client attention budget" in `documents.md`) and ADRs 0003, 0009, 0010, 0013, 0015, 0016, 0017, 0018, 0058, 0060, 0066, 0067, 0068, 0073, 0074, 0075, 0083, and 0095, for whoever has them; the procedure does not depend on reading them.
 
 ## Rules
 
@@ -26,7 +26,7 @@ Everything this skill needs is in this file, the files in its `references/` fold
 - A stack profile from `profiles/<stack>/` in keyturn (two folders above this skill's folder): its `README.md` says what it approves and checks, where QA's tests live, and what it does not check. Profiles exist for `go` and `react-spa`; any other stack has none (step 3).
 - The project's existing documents, if any: `keyturn/internal/design.md`, `keyturn/internal/threat-model.md`, `keyturn/internal/adr/`, `keyturn/client/design-summary.md`, and decision cards `keyturn/client/decision-card-<n>.md`.
 - The templates, in keyturn's `templates/` (two folders above this skill's folder), not in the project: `internal/design.md`, `internal/adr.md`, `internal/threat-model.md`, `client/design-summary.md`, `client/decision-card.md`, and `internal/design-answers.md`. Follow every comment in them.
-- The gate's workflow on the default branch, and, inside `deliver`, the maintainer's decision for one repository, if any.
+- The gate's workflow on the default branch, and, inside `deliver`, the maintainer's decision for one repository, and `spec`'s answer about a criterion, if any.
 - For "Answering questions once implement has started": what `references/answering-questions.md` names under "Inputs".
 
 ## Outputs
@@ -92,7 +92,8 @@ Start from `templates/internal/design.md`, write `keyturn/internal/design.md`, a
 - **Areas the work may change**: every path the developer may change, including where the developer's own unit tests go: they stay next to the code they test, inside the developer's areas. Never the protected paths the template lists, and never QA's test folders.
 - **QA's tests**: the folders where QA writes its tests, each a folder of its own (ADR 0017 in keyturn's `docs/adr/`). With a stack profile, use the folder its `README.md` sets (for the `go` and `react-spa` profiles, `qa/` at the root of the part, such as `api/qa/**` and `web/qa/**`). Without one, name the folders yourself, as folders the stack's test runner finds (for example `web/e2e/**` for pages tested in a browser). Never list one of these folders, or a path inside it, under "Areas the work may change", directly or through a glob that contains it (such as `api/**` when QA's folder is `api/qa/**`; list the developer's folders under `api/` one by one instead): the gate tells QA's tests from the developer's files by path alone. Where the stack keeps tests next to the code, QA's tests in their own folder reach the code only through what it exports or its external interface; that is intended, because QA tests what the deliverable does.
 - **Decisions**: one ADR per meaningful decision (the stack, the repository structure, the data store, how people sign in and what they may reach, the styling method of the screens, each new dependency or group of dependencies used together, each standard feature the parts need that the stack or a widely used library provides (for example, the pages' routing), whether used or written by hand, anything a later role could reasonably decide differently), started from `templates/internal/adr.md`.
-- **Questions only the client can answer**: a choice that depends on the client's preference, changes what they get or pay, and that no requirement settles. Ask it on a decision card (step 7); do not decide it. List it under "Open questions" with the work that waits for it. Never design around an approved requirement: if one cannot be met as written, ask on a card, and if the client chooses to change it, the change goes through the `spec` skill.
+- **Questions only the client can answer**: a choice that depends on the client's preference, changes what they get or pay, and that no requirement settles. Ask it on a decision card (step 7); do not decide it. List it under "Open questions" with the work that waits for it. Never design around an approved requirement: one that cannot be met as written, or a criterion that can be read in more than one way, goes to `spec` before anything is sent (step 6).
+- **Walk through the criteria**: filled in at the start of step 6, once the threat model is written.
 
 #### What the client must agree to
 
@@ -192,8 +193,11 @@ Start from `templates/internal/threat-model.md` and write `keyturn/internal/thre
 
 ### 6. Check before going on
 
-Check that:
+First follow every acceptance criterion through the design, as `references/walking-the-criteria.md` says. When it leaves a question for `spec`, do the checks below, then commit and stop as it says: nothing of step 7 is written or sent.
 
+Then check that:
+
+- "Walk through the criteria" in `design.md` has a row for every outcome of every criterion that is not removed (the look's are in "Look"), and a row for everything that ends or takes away a state. Read each row again: it names the route with its method and path (or the page or command), the answer's status and result, and the record it is decided from, all as the design has them, and the answer is the one the criterion names, or the row says that it does not fit and its question is under "Open questions". An empty cell, or one that only says it was checked, does not pass: go back and walk that row;
 - **every misuse case is covered**: for each entry of the working list (M1, M2, ...), name the threat (T-n) that describes that case, with "Misuse: yes, from R-n" naming one of the requirements the entry names. If one has none, add the threat. Keep the list of pairs for your report (step 8);
 - every threat has every field of the template, a mitigation in the design, and a way to verify it; with no profile, none of them is a gate check; "What is left" is there exactly when "Remaining risk" is not `none`;
 - every requirement that is not removed appears in "Requirements coverage", and every part, dependency, area, and ADR serves at least one requirement;
@@ -242,6 +246,7 @@ Tell whoever asked for the design (the client, or `deliver`, which records the s
 - the stack profile used, or "No profile" and what that means for verification;
 - dependencies that could not be checked, and the access the check needs;
 - whether the gate's workflow needs a change, and what;
+- each question for `spec` the walk left (step 6), in full, and that nothing was sent because of it;
 - what is waiting for the client (decisions to agree to, cards to answer) and the work that waits for each. The design step is not finished while any of them waits; the work that does not depend on them may go on;
 - whether this run changed the design summary, and its status (the template's English value, in any language); when it is `not yet sent (for information)`, what changed, one line per decision or tool (ADR 0077).
 
@@ -249,14 +254,7 @@ This skill does not write the task's state file.
 
 ### 9. Record the answers
 
-When the client answers:
-
-1. **In English-only mode, if the answer is not in English**, translate it with the `localize` skill ("Writing into English"). An answer to a card, or a change to a decision, changes what will be built, so it gets the back-translation and the client's confirmation before anything based on it is committed. A short "agreed" is handed back without one.
-2. **A card**: fill in "Your answer" and set the status to answered. Apply the answer to the design, the ADRs that wait for it, and the threat model (for an accepted risk: "Remaining risk: accepted on <date>" with a link to the card, and "Status: accepted" if nothing is implemented). The acceptance holds only once the security role confirms that the threat is low: nothing that contains the threat is delivered before then, and if the security role finds it is not low, the acceptance no longer holds and the threat needs a mitigation or a new card (ADR 0010 in keyturn's `docs/adr/`). If the client chose to change a requirement, the change goes to the `spec` skill, and the design waits for the new approved version. If a "Must agree" entry links the card as the way to agree to its decision (step 7, "Never ask the same thing twice"), the answer is also the answer to that decision: record it as in item 3.
-3. **A decision**: set its "Agreement" to agreed, and its ADR to `accepted`. If it is not agreed, rework the decision as the client asked (its ADR was never accepted, so revise it), set "Agreement" back to waiting, and send it again with step 7.
-4. **Who maintains it** (an answer to "Summary"): once `implement` has started, change nothing; the task stops for the maintainer (ADR 0031). Before, with item 1's confirmation, set the weight again, write it with the answer's date in "Summary", and supersede each ADR whose choice it changes (an ADR whose choice stays is left as it is); a changed "Must agree" decision goes back to waiting. Unanswered, the assumption stands.
-5. **A summary sent for information** (when `deliver` passes on, with a time, that it reached the client): set its status to `sent for information on <that date>`, and nothing else. It is not the client's agreement.
-6. After items 2 to 4, once no card and nothing under "Must agree" waits, set the summary's status. When the answers changed nothing in it but the recorded answers: `agreed` if "Must agree" has entries, all agreed, otherwise `sent for information on <the answer's date>`. Else `not yet sent (for information)`: the client has not seen that version (ADR 0076). Commit, translate again in English-only mode, and report as in step 8.
+Applies when the client answers, or when `deliver` says that a summary sent for information reached them. Read `references/recording-the-answers.md` and follow it.
 
 ### Changing the design
 

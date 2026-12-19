@@ -11,4 +11,4 @@ When the requirements change (a new approved version), when a step is rerun, or 
 - A changed misuse case, or a changed requirement a threat comes from, means the threat is checked again. A risk the client accepted no longer holds when its threat, its severity, or its requirement changes, and needs a new card.
 - When `keyturn/internal/design-answers.md` exists, write what its answers added into the design and the threat model as `references/answers-from-an-earlier-task.md` says.
 - Compare with the gate's workflow again, as `references/repository-and-workflow.md` says. When that is all that changes, commit it alone: the summary and its status stay as they are.
-- Then check and send as in steps 6 and 7.
+- Then check and send as in steps 6 and 7. Walk every criterion again when the requirements, a state, a route, or a mitigation changed, and add the section "Walk through the criteria" to a design from before it.
