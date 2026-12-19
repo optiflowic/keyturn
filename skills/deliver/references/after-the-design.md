@@ -1,6 +1,10 @@
-# After the design: the repositories and the gate's workflow
+# After the design: the summary, the repositories, and the gate's workflow
 
 Part of the `deliver` skill. Read it when its `SKILL.md` says (the `design` step, and before `conventions`). Steps, sections, and rules named here are those of `SKILL.md`.
+
+## The summary sent for information
+
+When nothing waits for the client, and `design` reports the summary's status as `not yet sent (for information)` (ADR 0077): then, if the newest resume line of "History" about the summary of that version has `(design summary of requirements version <the version in Requirements version> sent to the client, by the maintainer's decision`, and the summary is the one they decided on (`git diff --quiet <the commit that line resumed from> HEAD -- keyturn/client/design-summary.md` exits 0), have `design` record it (its step 9) with that line's time; if such a line, with the same check, has `(design summary of requirements version <that version> not sent, by the maintainer's decision` instead, leave the status, and record the step as done with `summary not sent, by the maintainer's decision` in "Notes". Otherwise tell the person to send the design summary (in English-only mode, its translation) to the client, with what changed in it from `design`'s report, and ask whether it reached them; the client is asked nothing. When they say in this session that it did, have `design` record it with the current time. Once it is recorded, record the step as done, with `summary sent for information <time>, by the maintainer` in "Notes". Without their word, keep the row `in progress`, with the commit of its outputs, add nothing to "Open questions", and stop: waiting for the maintainer, with `Can continue: when the maintainer decides: the design summary of requirements version <v> reached the client (sent for information)`. A rerun that leaves the summary `sent for information on <date>` or `agreed` needs no new word.
 
 ## Several repositories
 
