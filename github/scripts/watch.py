@@ -14,10 +14,11 @@ issue mentions; a run without it fails, since what it found would reach nobody).
 
 Each run checks, and fails on any of these:
   - every commit on the default branch's first-parent history after SHA, up to the tip: each passes only when it is
-    listed in KEYTURN_VOUCHED, changes only files under .github/workflows/, or is the merge commit of a merged pull
-    request from a task/<task> branch of this repository to the default branch, with one parent, the tree of that pull
-    request's head, a head that contains its parent and changes nothing under .github/workflows/ (so the gate ran as the
-    default branch's workflow, ADR 0049), the newest run of .github/workflows/keyturn-gate.yml for that head, from a
+    listed in KEYTURN_VOUCHED (a commit that changes only workflows too, since they are the checks themselves, ADR 0093),
+    or is the merge commit of a merged pull request from a task/<task> branch of this repository to the default branch,
+    with one parent, the tree of that pull request's head (with its parent's workflows), a head that contains its parent,
+    or misses only commits that merge.py may merge on (ADR 0093), got before the gate's run was created, and changes
+    nothing under .github/workflows/ (so the gate ran as the default branch's workflow, ADR 0049), the newest run of .github/workflows/keyturn-gate.yml for that head, from a
     pull_request event in this repository, among those with a job named "keyturn gate" or "keyturn conditions" (a
     draft's run names its jobs "... (draft, not checked)", ADR 0051), passed with its jobs "keyturn gate" and "keyturn
     conditions" (GitHub Actions' API, ADR 0049), and keyturn's conditions check (gates/conditions.sh, next to this script's keyturn copy) passing on it
@@ -49,7 +50,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from task_branch import TASK_RE, SetupError, run  # the same task names, and the same way to run git and gh
+# The same task names, the same way to run git and gh, and the same rules as merge.py for a default branch that moved.
+from task_branch import (TASK_RE, SetupError, is_checked_tree, moved_default_problem, run,
+                         vouched_commits)
 
 KEYTURN_ROOT = Path(__file__).resolve().parent.parent.parent
 CONDITIONS = KEYTURN_ROOT / "gates" / "conditions.sh"
@@ -252,9 +255,6 @@ class Watch:
         if sha in self.settings.vouched:
             return
         parents = git(self.root, "rev-list", "--parents", "-n", "1", sha).split()[1:]
-        changed = git(self.root, "diff", "--name-only", "--no-renames", parents[0], sha).splitlines() if parents else []
-        if changed and all(path.startswith(WORKFLOWS_DIR) for path in changed):
-            return
         try:
             pulls = self.github.pulls_of(sha)
         except SetupError as error:
@@ -264,7 +264,7 @@ class Watch:
                   and (pr.get("base") or {}).get("ref") == self.default]
         if not merged:
             self.find(where, "is not the merge commit of a merged pull request to it, and nobody vouched for it "
-                             "(KEYTURN_VOUCHED)")
+                             "(KEYTURN_VOUCHED; a commit that changes only workflows needs it too)")
             return
         pr = merged[0]
         number = f"#{pr.get('number')}"
@@ -283,19 +283,21 @@ class Watch:
         if not SHA_RE.fullmatch(head_sha) or not has_commit(self.root, head_sha):
             self.find(where, f"came from {number}, whose head {short(head_sha)} is not in the clone")
             return
-        if git(self.root, "rev-parse", f"{sha}^{{tree}}") != git(self.root, "rev-parse", f"{head_sha}^{{tree}}"):
+        if not is_checked_tree(self.root, sha, head_sha, parents[0]):
             self.find(where, f"does not have the tree of {number}'s head {short(head_sha)}: what was merged is not "
                              f"what was checked")
-        if not is_ancestor(self.root, parents[0], head_sha):
+        base = git(self.root, "merge-base", parents[0], head_sha)
+        if base != parents[0] and (problem := moved_default_problem(self.root, base, parents[0], self.settings.vouched)):
             self.find(where, f"{number}'s head {short(head_sha)} does not contain its parent {short(parents[0])}: the "
-                             f"head was not up to date")
-        elif git(self.root, "diff", "--name-only", "--no-renames", parents[0], head_sha, "--", WORKFLOWS_DIR):
+                             f"head was not up to date, and {problem}")
+        if git(self.root, "diff", "--name-only", "--no-renames", base, head_sha, "--", WORKFLOWS_DIR):
             self.find(where, f"{number}'s head {short(head_sha)} changes files under {WORKFLOWS_DIR}, so the gate's "
                              f"run on it was the branch's own workflow")
-        self.check_head_checks(where, number, head_sha)
+        self.check_head_checks(where, number, head_sha, parents[0] if base != parents[0] else None)
         self.check_conditions(where, number, task, parents[0], head_sha)
 
-    def check_head_checks(self, where: str, number: str, head_sha: str) -> None:
+    def check_head_checks(self, where: str, number: str, head_sha: str, moved_to: str | None) -> None:
+        """The gate's run on the head; moved_to is the default branch's commit it must have run after, if any."""
         try:
             runs = [item for item in self.github.workflow_runs(GATE_WORKFLOW, head_sha)
                     if item.get("head_sha") == head_sha and str(item.get("path", "")).split("@")[0] == GATE_WORKFLOW
@@ -317,6 +319,14 @@ class Watch:
                 self.find(where, f"{GATE_WORKFLOW} on {number}'s head {short(head_sha)} did not pass "
                                  f"({newest.get('conclusion') or newest.get('status')})")
                 return
+            if moved_to is not None:
+                created = when(newest.get("created_at"))
+                if created is None or any(
+                        item.get("ref") == f"refs/heads/{self.default}" and item.get("after") == moved_to
+                        and (pushed := when(item.get("timestamp"))) is not None and pushed >= created
+                        for item in self.github.activity(created - timedelta(seconds=1))):
+                    self.find(where, f"{GATE_WORKFLOW} on {number}'s head {short(head_sha)} ran before {self.default} got "
+                                     f"the workflow at {short(moved_to)}, so with an older one")
         except SetupError as error:
             self.find(where, f"the checks on {number}'s head could not be read: {error}")
             return
@@ -453,9 +463,7 @@ def settings_from_env(start: str, wait_minutes: float) -> Settings:
         raise SetupError("GITHUB_REPOSITORY is not set to OWNER/NAME")
     if not SHA_RE.fullmatch(start) or start == ZERO:
         raise SetupError(f"--start must be a full commit SHA (KEYTURN_START in the workflow), not {start!r}")
-    vouched = set(re.split(r"[\s,]+", env.get("KEYTURN_VOUCHED", "").strip())) - {""}
-    if bad := sorted(sha for sha in vouched if not SHA_RE.fullmatch(sha)):
-        raise SetupError(f"KEYTURN_VOUCHED lists what is not a full commit SHA: {', '.join(bad)}")
+    vouched = vouched_commits(env.get("KEYTURN_VOUCHED", ""))
     checked_until = None
     if text := env.get("KEYTURN_CHECKED_UNTIL", "").strip():
         if (checked_until := when(text)) is None:

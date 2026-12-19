@@ -1,6 +1,6 @@
 # 0090. The design says how the tests get the services they need, and no test relies on one that happens to run
 
-- Status: accepted
+- Status: accepted; the line `Provided by the workflow:`, the stop before `conventions`, and taking the maintainer's word superseded by [0092](0092-design-compared-with-the-gate-s-workflow.md)
 - Date: 2026-12-19
 
 ## Context

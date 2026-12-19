@@ -55,6 +55,11 @@ FAKE_GH = textwrap.dedent("""\
                   file=sys.stderr)
             sys.exit(1)
         print(os.environ["FAKE_GH_JOB_LOG"])
+    elif sys.argv[1] == "api" and endpoint.endswith("/actions/variables/KEYTURN_VOUCHED"):
+        if "FAKE_GH_VOUCHED" not in os.environ:
+            print("gh: Resource not accessible by personal access token (HTTP 403)", file=sys.stderr)
+            sys.exit(1)
+        print(json.dumps({"name": "KEYTURN_VOUCHED", "value": os.environ["FAKE_GH_VOUCHED"]}))
     elif sys.argv[1] == "api" and "/activity" in endpoint:
         print(read("FAKE_GH_ACTIVITY"))
     elif sys.argv[1] == "api" and "/rules/branches/" in endpoint:
@@ -72,6 +77,8 @@ FAKE_GH = textwrap.dedent("""\
         head = [arg[4:] for arg in sys.argv if arg.startswith("sha=")][0]
         parent = os.environ.get("FAKE_GH_MERGE_PARENT") or origin("rev-parse", "refs/heads/main")
         tree = os.environ.get("FAKE_GH_MERGE_TREE") or origin("rev-parse", head + "^{tree}")
+        if os.environ.get("FAKE_GH_MERGE_THREE_WAY"):  # the default branch moved: GitHub merges both sides
+            tree = origin("merge-tree", "--write-tree", parent, head)
         merge = origin("commit-tree", tree, "-p", parent, "-m", "squash")
         origin("update-ref", "refs/heads/main", merge)
         with open(os.environ["FAKE_GH_LOG"] + ".merged", "w", encoding="utf-8") as f:
@@ -182,7 +189,7 @@ class MergeTest(unittest.TestCase):
         item = {"id": self.run_ids, "path": path, "head_sha": sha, "event": "pull_request", "head_branch": "task/delivery-1",
                 "head_repository": {"full_name": "owner/project"},
                 "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
-                "run_started_at": PUSHED, "html_url": f"https://github.com/owner/project/actions/runs/{self.run_ids}",
+                "run_started_at": PUSHED, "created_at": PUSHED, "html_url": f"https://github.com/owner/project/actions/runs/{self.run_ids}",
                 "jobs": [{"id": self.run_ids * 10 + number, "name": name, "status": "completed" if job else "in_progress", "conclusion": job}
                          for number, (name, job) in enumerate(jobs.items())]}
         item.update(changes)
@@ -473,6 +480,81 @@ class MergeTest(unittest.TestCase):
     def test_a_head_that_does_not_contain_the_default_branch_s_tip_is_refused(self):
         self.push_to_main("pushed after the task started")
         self.assert_refused(self.merge(), "does not contain the tip")
+
+    # The default branch got workflow changes during the task (ADR 0093).
+
+    def change_main(self, files: dict[str, str], vouch: bool = True, time: str = "2026-01-01T01:00:00Z") -> str:
+        """A commit of the maintainer's on main after the task started, with a run of keyturn watch on it."""
+        self.git("switch", "-q", "main")
+        for path, text in files.items():
+            (self.root / path).write_text(text, encoding="utf-8")
+            self.git("add", path)
+        self.tip = self.commit("ci: change it")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-q", "task/delivery-1")
+        self.env["FAKE_GH_VOUCHED"] = f"{self.env.get('FAKE_GH_VOUCHED', '')} {self.tip if vouch else ''}"
+        self.env["FAKE_GH_MERGE_THREE_WAY"] = "1"
+        self.set_activity(self.tip, time)
+        self.set_watch("success", started="2026-01-01T01:05:00Z")
+        self.set_gate(self.gate_run(created_at="2026-01-01T01:10:00Z"))
+        return self.tip
+
+    GATE_FILE = ".github/workflows/keyturn-gate.yml"
+
+    def test_a_vouched_workflow_change_during_the_task_is_merged_on(self):
+        self.change_main({self.GATE_FILE: "services: one\n"})
+        self.change_main({self.GATE_FILE: "services: two\n"})
+        for option in ("--moved", "--gate"):
+            result = self.merge(option)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.merged(), [])
+        result = self.merge()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.merged()), 1)
+
+    def test_a_workflow_change_nobody_vouched_for_is_refused(self):
+        self.change_main({self.GATE_FILE: "weaker\n"}, vouch=False)
+        for option in ((), ("--gate",), ("--moved",)):
+            result = self.merge(*option)
+            self.assert_refused(result, "KEYTURN_VOUCHED does not list it")
+            self.assertIn(self.tip, result.stderr)
+
+    def test_one_commit_not_vouched_for_among_vouched_ones_is_refused(self):
+        hidden = self.change_main({self.GATE_FILE: "weaker\n"}, vouch=False)
+        self.change_main({self.GATE_FILE: "mine\n"})
+        self.assert_refused(self.merge(), f"the commit {hidden} changes the workflows")
+
+    def test_a_vouch_that_cannot_be_read_is_refused(self):
+        self.change_main({self.GATE_FILE: "x\n"})
+        del self.env["FAKE_GH_VOUCHED"]
+        self.assert_refused(self.merge(), "Variables: Read-only")
+
+    def test_a_vouched_commit_that_changes_more_than_workflows_is_refused(self):
+        self.change_main({self.GATE_FILE: "x\n", "README.md": "x\n"})
+        self.assert_refused(self.merge(), "does not change only files under .github/workflows/")
+
+    def test_a_moved_keyturn_commit_is_refused_though_vouched(self):
+        self.change_main({self.GATE_FILE: f"env:\n  KEYTURN_COMMIT: {'a' * 40}\n"})
+        self.assert_refused(self.merge("--moved"), "KEYTURN_COMMIT or KEYTURN_START changed")
+
+    def test_a_gate_run_from_before_the_workflow_change_does_not_count(self):
+        self.change_main({self.GATE_FILE: "x\n"})
+        # A re-run starts later, and still runs the old workflow.
+        self.set_gate(self.gate_run(run_started_at="2026-01-01T02:00:00Z"))
+        for option in ((), ("--gate",)):
+            self.assert_refused(self.merge(*option), "from before the default branch got its newest workflow")
+
+    def test_a_merge_that_lost_the_workflow_change_stops_for_the_maintainer(self):
+        self.change_main({self.GATE_FILE: "x\n"})
+        del self.env["FAKE_GH_MERGE_THREE_WAY"]  # the head's own tree, so the old workflow
+        result = self.merge()
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("does not have the tree of the checked head", result.stderr)
+
+    def test_the_moved_option_says_when_nothing_moved(self):
+        result = self.merge("--moved")
+        self.assertEqual((result.returncode, self.merged()), (0, []), result.stderr)
+        self.assertIn("did not move", result.stdout)
 
     def test_without_a_passing_watch_on_the_tip_after_its_last_push_it_does_not_merge(self):
         self.set_watch("failure")

@@ -55,6 +55,9 @@ ENV = {name: value for name, value in os.environ.items()
 ENV["GIT_TERMINAL_PROMPT"] = "0"
 ENV["GH_PROMPT_DISABLED"] = "1"
 TIMEOUT_SECONDS = 300
+WORKFLOWS_DIR = ".github/workflows/"
+KEYTURN_WORKFLOWS = (f"{WORKFLOWS_DIR}keyturn-gate.yml", f"{WORKFLOWS_DIR}keyturn-watch.yml")
+PIN_RE = re.compile(r"\s*(KEYTURN_COMMIT|KEYTURN_START)\s*:\s*([^\s#]+)")
 GITHUB_URL_RE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
 
 
@@ -154,6 +157,51 @@ def gh(root: Path, *args: str) -> str:
     if result.returncode != 0:
         raise Refused(f"gh {args[0]} {args[1] if len(args) > 1 else ''}: {result.stderr.strip() or 'failed'}")
     return result.stdout
+
+
+def vouched_commits(text: str) -> set[str]:
+    """The full SHAs in KEYTURN_VOUCHED, separated by spaces, commas, or new lines."""
+    vouched = set(re.split(r"[\s,]+", text.strip())) - {""}
+    if bad := sorted(sha for sha in vouched if not re.fullmatch(r"[0-9a-f]{40}", sha)):
+        raise SetupError(f"KEYTURN_VOUCHED lists what is not a full commit SHA: {', '.join(bad)}")
+    return vouched
+
+
+def keyturn_pins(root: Path, commit: str) -> list[str]:
+    """The lines of keyturn's workflows at the commit that name the keyturn commit and the starting commit."""
+    pins = []
+    for path in KEYTURN_WORKFLOWS:
+        shown = run(["git", "show", f"{commit}:{path}"], root)
+        lines = shown.stdout.splitlines() if shown.returncode == 0 else []
+        pins += [f"{path}: {match[1]}: {match[2]}" for match in map(PIN_RE.match, lines) if match]
+    return pins
+
+
+def moved_default_problem(root: Path, base: str, tip: str, vouched: set[str]) -> str:
+    """Why a task that started at base cannot be merged on tip, or "" when it can (ADR 0093): every commit the default
+    branch got in between changes only workflows and is one the maintainer vouched for, and none moves keyturn's pins.
+    merge.py asks it before a merge, and watch.py after one."""
+    for line in git(root, "rev-list", "--reverse", "--parents", f"{base}..{tip}").splitlines():
+        commit, *parents = line.split()
+        if len(parents) != 1:
+            return f"the commit {commit} has {len(parents)} parents, not one"
+        changed = git(root, "diff", "--name-only", "--no-renames", parents[0], commit).splitlines()
+        if not changed or not all(path.startswith(WORKFLOWS_DIR) for path in changed):
+            return f"the commit {commit} does not change only files under {WORKFLOWS_DIR}"
+        if commit not in vouched:
+            return (f"the commit {commit} changes the workflows that check the work, and KEYTURN_VOUCHED does not list it: "
+                    f"the maintainer looks at it, and adds its full SHA when it is theirs (github/README.md)")
+    if keyturn_pins(root, base) != keyturn_pins(root, tip):
+        return "KEYTURN_COMMIT or KEYTURN_START changed while the task ran: they move only between tasks (github/README.md)"
+    return ""
+
+
+def is_checked_tree(root: Path, merged: str, head: str, tip: str) -> bool:
+    """Whether the merge commit's tree is the head's, with the workflows of the tip it was merged on (the same tree as the
+    head's when the default branch did not move)."""
+    outside = git(root, "diff", "--name-only", "--no-renames", head, merged).splitlines()
+    return (all(path.startswith(WORKFLOWS_DIR) for path in outside)
+            and not git(root, "diff", "--name-only", "--no-renames", tip, merged, "--", WORKFLOWS_DIR))
 
 
 def gh_api(root: Path, endpoint: str, *args: str) -> str:

@@ -217,9 +217,11 @@ class WatchTest(unittest.TestCase):
         self.publish()
         self.assertEqual(self.watch(), [])
 
-    def test_a_commit_that_changes_only_workflows_passes(self):
-        self.commit("ci: add keyturn", path=".github/workflows/keyturn-watch.yml", text="")
+    def test_a_commit_that_changes_only_workflows_needs_a_vouch(self):
+        sha = self.commit("ci: weaken the gate", path=".github/workflows/keyturn-gate.yml", text="")
         self.publish()
+        self.assert_found(self.watch(), "a commit that changes only workflows needs it too")
+        self.vouched = {sha}
         self.assertEqual(self.watch(), [])
 
     def test_a_commit_that_changes_workflows_and_more_fails(self):
@@ -305,6 +307,38 @@ class WatchTest(unittest.TestCase):
         self.vouched = {self.publish()}
         self.task_merge(up_to_date=False)
         self.assert_found(self.watch(), "does not contain its parent")
+
+    def merge_on_a_changed_workflow(self, path: str = ".github/workflows/keyturn-gate.yml", run_at: datetime = NOW) -> str:
+        """A task merged after the default branch got a commit during it (ADR 0093): that commit."""
+        moved = self.commit("ci: change it", path=path, text="")
+        self.push("refs/heads/main", moved, minutes_ago=60)
+        _, head = self.task_merge(up_to_date=False, tree_of="main")
+        # GitHub's squash merge: the head's files on the tip, with the tip's workflows.
+        tree = self.git("merge-tree", "--write-tree", moved, head)
+        old = self.git("rev-parse", "main")
+        merge = self.git("commit-tree", tree, "-p", moved, "-m", "keyturn")
+        self.git("update-ref", "refs/heads/main", merge)
+        self.git("reset", "-q", "--hard", "main")
+        self.github.pulls[merge] = [dict(self.github.pulls[old][0], merge_commit_sha=merge)]
+        self.github.checks[head][0]["created_at"] = stamp(run_at)
+        self.publish()
+        return moved
+
+    def test_a_merge_on_a_vouched_workflow_change_passes(self):
+        self.vouched = {self.merge_on_a_changed_workflow()}
+        self.assertEqual(self.watch(), [])
+
+    def test_a_merge_on_a_workflow_change_nobody_vouched_for_fails(self):
+        self.merge_on_a_changed_workflow()
+        self.assert_found(self.watch(), "KEYTURN_VOUCHED does not list it")
+
+    def test_a_merge_on_a_vouched_change_of_other_files_fails(self):
+        self.vouched = {self.merge_on_a_changed_workflow(path="README.md")}
+        self.assert_found(self.watch(), "does not change only files under .github/workflows/")
+
+    def test_a_merge_whose_gate_ran_before_the_workflow_change_fails(self):
+        self.vouched = {self.merge_on_a_changed_workflow(run_at=NOW - timedelta(hours=2))}
+        self.assert_found(self.watch(), "so with an older one")
 
     def test_a_merge_from_a_branch_that_is_not_a_task_fails(self):
         self.task_merge(branch="feature/x")
