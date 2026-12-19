@@ -37,4 +37,6 @@ Option 3.
 - `templates/internal/design.md` and the worked example have the section; `design`, `deliver`, and `resume` follow it.
 - The comparison itself is the architect's reading of the workflow, not a script's. What it misses, the gate in CI finds before the client is asked ([ADR 0091](0091-ci-gate-passes-before-the-acceptance.md)), and the workflow can then be changed the same way.
 - The agents propose a change to their own check. The maintainer reads it before pushing it, and the stop says so.
+- A workflow that changes after `conventions` is not compared with the design again, whose documents are fixed by then. The gate's run in CI is the check there too.
+- A project without the gate's or the detecting workflow stops before its first task starts, since adding one during a task would bring the keyturn commit it names ([ADR 0093](0093-workflow-changes-during-a-task-need-a-vouch.md)).
 - A task that was stopped for a service under ADR 0090 is compared when it resumes.

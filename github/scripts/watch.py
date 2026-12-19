@@ -51,7 +51,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The same task names, the same way to run git and gh, and the same rules as merge.py for a default branch that moved.
-from task_branch import (TASK_RE, SetupError, common_commit, is_checked_tree, moved_default_problem, run,
+from task_branch import (TASK_RE, SetupError, changed_paths, common_commit, is_checked_tree, moved_default_problem, run,
                          vouched_commits)
 
 KEYTURN_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -294,7 +294,7 @@ class Watch:
         if base != parents[0] and (problem := moved_default_problem(self.root, base, parents[0], self.settings.vouched)):
             self.find(where, f"{number}'s head {short(head_sha)} does not contain its parent {short(parents[0])}: the "
                              f"head was not up to date, and {problem}")
-        if git(self.root, "diff", "--name-only", "--no-renames", base, head_sha, "--", WORKFLOWS_DIR):
+        if changed_paths(self.root, base, head_sha, WORKFLOWS_DIR):
             self.find(where, f"{number}'s head {short(head_sha)} changes files under {WORKFLOWS_DIR}, so the gate's "
                              f"run on it was the branch's own workflow")
         self.check_head_checks(where, number, head_sha, parents[0] if base != parents[0] else None)

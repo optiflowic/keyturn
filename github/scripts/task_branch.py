@@ -177,6 +177,11 @@ def keyturn_pins(root: Path, commit: str) -> list[str]:
     return pins
 
 
+def changed_paths(root: Path, old: str, new: str, *paths: str) -> list[str]:
+    """Every path that differs, submodules too: a project's .gitmodules can otherwise hide one from git diff."""
+    return git(root, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", old, new, "--", *paths).splitlines()
+
+
 def common_commit(root: Path, one: str, other: str) -> str:
     """The commit both histories come from, or "" when they share none."""
     result = run(["git", "merge-base", one, other], root)
@@ -193,7 +198,7 @@ def moved_default_problem(root: Path, base: str, tip: str, vouched: set[str]) ->
         commit, *parents = line.split()
         if len(parents) != 1:
             return f"the commit {commit} has {len(parents)} parents, not one (a pull request is squash-merged)"
-        changed = git(root, "diff", "--name-only", "--no-renames", parents[0], commit).splitlines()
+        changed = changed_paths(root, parents[0], commit)
         if not changed or not all(path.startswith(WORKFLOWS_DIR) for path in changed):
             return f"the commit {commit} does not change only files under {WORKFLOWS_DIR}"
         if commit not in vouched:
@@ -207,9 +212,8 @@ def moved_default_problem(root: Path, base: str, tip: str, vouched: set[str]) ->
 def is_checked_tree(root: Path, merged: str, head: str, tip: str) -> bool:
     """Whether the merge commit's tree is the head's, with the workflows of the tip it was merged on (the same tree as the
     head's when the default branch did not move)."""
-    outside = git(root, "diff", "--name-only", "--no-renames", head, merged).splitlines()
-    return (all(path.startswith(WORKFLOWS_DIR) for path in outside)
-            and not git(root, "diff", "--name-only", "--no-renames", tip, merged, "--", WORKFLOWS_DIR))
+    return (all(path.startswith(WORKFLOWS_DIR) for path in changed_paths(root, head, merged))
+            and not changed_paths(root, tip, merged, WORKFLOWS_DIR))
 
 
 def gh_api(root: Path, endpoint: str, *args: str) -> str:

@@ -302,6 +302,16 @@ class WatchTest(unittest.TestCase):
         self.task_merge(tree_of="main")
         self.assert_found(self.watch(), "does not have the tree of #1's head")
 
+    def test_a_submodule_the_project_hides_from_git_diff_is_compared(self):
+        def tree(commit: str) -> str:
+            (self.root / ".gitmodules").write_text('[submodule "lib"]\n\tpath = lib\n\turl = x\n\tignore = all\n', encoding="utf-8")
+            self.git("add", ".gitmodules")
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{commit},lib")
+            return self.git("commit-tree", self.git("write-tree"), "-p", "main", "-m", "x")
+        head, other = tree("a" * 40), tree("b" * 40)
+        self.assertTrue(task_branch.is_checked_tree(self.root, head, head, "main"))
+        self.assertFalse(task_branch.is_checked_tree(self.root, other, head, "main"))
+
     def test_a_head_that_was_not_up_to_date_fails(self):
         self.commit("docs: the maintainer's own")
         self.vouched = {self.publish()}

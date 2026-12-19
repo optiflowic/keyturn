@@ -506,7 +506,7 @@ def ready_pull_request(root: Path, task: str) -> tuple[dict, str, str, str, date
         raise Refused(f"{branch} on origin is not at the local HEAD {head[:12]}; push first")
     tip = fetch_default(root, default)
     base = check_default_moved(root, branch, head, default, tip)
-    if git(root, "diff", "--name-only", "--no-renames", base, head, "--", WORKFLOWS_DIR):
+    if task_branch.changed_paths(root, base, head, WORKFLOWS_DIR):
         raise Refused(f"{branch} at {head[:12]} changes files under {WORKFLOWS_DIR}: the gate's run on its pull request "
                       f"would be the branch's own workflow, not the default branch's (ADR 0049); the maintainer decides")
     return pr, default, head, tip, moved_at(root, default, base, tip)
