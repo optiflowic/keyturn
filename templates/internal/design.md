@@ -162,6 +162,7 @@ Required. Every acceptance criterion that is not removed, followed through this 
   - Decided from: the record the answer is chosen by, as entity and field of "Data model" (or the cookie, page state, or file), with its value at that moment; "none: <why>" only when the answer is the same whatever the state.
 - "What ends or takes away a state": everything that deletes, ends, revokes, blocks, or replaces something a later answer depends on, the threat model's mitigations included, with the criteria it touches. "None: <why>" instead of the table when nothing does.
 - "How a criterion is read": only for a criterion that could be read in more than one way and that the approved text, or the client's answer, settles: the reading, with the place and its words. Delete the heading otherwise.
+A record that is not there is a value too ("sessions: no row"). While a criterion waits for spec, its row gives the answer of the design now, and "does not fit: see Open questions".
 An empty cell, or one that only says it was checked, is not a result. A row whose answer is not the one its criterion names is a conflict: it is solved, in the design or through spec, before anything goes to the client.
 -->
 
