@@ -473,7 +473,7 @@ def docker_host() -> str | None:
     """Where Docker listens on this machine when only a Docker context in the home folder says so, or None. The checks do
     not see that folder, so it is looked up before. Only a local socket: a context for another machine needs the person's
     keys."""
-    if "DOCKER_HOST" in ENV or shutil.which("docker") is None:
+    if ENV.get("DOCKER_HOST") or shutil.which("docker") is None:
         return None
     try:
         result = subprocess.run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
@@ -532,7 +532,8 @@ def check_versions(parts: list[Part], temp: Path, timeout: float) -> None:
             if code != 0 or found != expected:
                 problems.append(f"{tool['command']} is another tool without your home folder, as the checks run (ADR 0089): "
                                 f"{expected or 'no output'} with it, {found or 'no output'} (exit {code}) without it. Put the "
-                                "folder that holds the tool itself first on PATH, not a version manager's command")
+                                "folder that holds the tool itself first on PATH, not a version manager's command, and unset a "
+                                "variable that selects its version")
     if problems:
         raise SetupError(sorted(set(problems)))
 

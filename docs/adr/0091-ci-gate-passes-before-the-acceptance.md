@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-19
-- Supersedes: in [0064](0064-qa-runs-the-gate-on-its-tests-and-fixes-them.md), the list of stops after which the maintainer may decide that QA fixes its tests (also after the gate failed in CI)
+- Supersedes: in [0064](0064-qa-runs-the-gate-on-its-tests-and-fixes-them.md), the list of stops after which the maintainer may decide that QA fixes its tests (also after the gate failed in CI); in [0065](0065-gate-marks-failures-only-in-qa-s-folders.md), that the developer never gets a marked failure (the maintainer may send one back after a failure in CI)
 
 ## Context
 
@@ -27,7 +27,9 @@ Option 3, in `merge.py`, which reads the workflow's runs already.
 - **After a failure in CI**, before the acceptance or at `merge`, the task stops for the maintainer, with three ways on:
   1. **Run CI again**: the task is resumed without a decision, and the resume's push starts CI. Nothing the client read changed, so an acceptance stays valid.
   2. **QA fixes its tests** ([ADR 0064](0064-qa-runs-the-gate-on-its-tests-and-fixes-them.md)), with the lines from CI, since the gate on the machine passes. It adds nothing to `Rework`.
-  3. **Back to the developer**, which counts as a round.
+  3. **Back to the developer**, which counts as a round. The developer gets every line, marked ones too: in CI, a failing test of QA's can come from the code.
+
+  A decision stands until it was acted on, whatever stops the task in between: a later plain resume never turns it into way 1.
 - After 2 or 3, the `deliver` step runs again from its start: the gate, the documents, and the gate in CI. From `merge`, the task goes back to `deliver`, and the client is asked again about the new documents.
 
 ## Reasons

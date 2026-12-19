@@ -19,7 +19,7 @@ In the part's folder, at the head of the range, in this order:
 
 Every `go` and `golangci-lint` command runs with `GOWORK=off` and `GOFLAGS=-mod=readonly`. A `go.work` file anywhere above the part is not used, so it cannot swap a module for other code. A committed `vendor/` folder is not used either, and every module is checked against `go.sum`.
 
-Before the checks, the setup runs `go mod verify`: the modules are kept in keyturn's own cache between runs, and `go.sum` alone does not find a file changed there after it was unpacked ([ADR 0089](../../docs/adr/0089-gate-runs-every-check-in-the-same-minimal-environment.md)). `go build` and `go test` download the modules that `go.mod` and `go.sum` name.
+Before the checks, the setup runs `go mod verify`: the modules are kept in keyturn's own cache between runs, and `go.sum` alone does not find a file changed there after it was unpacked ([ADR 0089](../../docs/adr/0089-gate-runs-every-check-in-the-same-minimal-environment.md)). `go build` and `go test` download the modules that `go.mod` and `go.sum` name. When the setup fails with `dir has been modified`, the cache on this machine is damaged, not the project: `GOMODCACHE=~/.cache/keyturn-gate/go-mod go clean -modcache` empties it.
 
 A check that fails only because of QA's folders is marked on its line, `FAIL <check> [<part>] (QA's folders only): ...`, and with `qa_only` in the log: the gate checks the head once more in a new worktree with QA's files removed, in the same order, and marks a failing check that passes there; a `suppressions` check is marked when every finding is in QA's folders ([ADR 0065](../../docs/adr/0065-gate-marks-failures-only-in-qa-s-folders.md)). `deliver` gives a marked failure to QA instead of the developer. The exit code stays 1.
 

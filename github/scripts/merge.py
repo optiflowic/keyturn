@@ -81,7 +81,7 @@ CONTROL_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b
 MAX_LOG_LINES = 120
 MAX_LOG_LINE = 500
 # The gate's own result lines (Result.line in gates/gate.py), so that a test runner's "PASS src/x.test.js" is not one.
-RESULT_RE = re.compile(r"(PASS|FAIL) [a-z][a-z-]*(?: \[[^\]]+\])?(?: \(QA's folders only\))?: ")
+RESULT_RE = re.compile(r"(PASS|FAIL) [a-z0-9][a-z0-9-]*(?: \[[^\]]+\])?(?: \(QA's folders only\))?: ")
 GATE_END_RE = re.compile(r"VERSIONS \[|gate: (?:passed|failed) \(|##\[(?:error|group|endgroup)\]")
 WATCH_WORKFLOW = ".github/workflows/keyturn-watch.yml"
 WATCH = "keyturn watch"
