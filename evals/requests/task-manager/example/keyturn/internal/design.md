@@ -199,6 +199,7 @@ No external services.
 | `POST /api/signout` | R-2, [ADR 0003](adr/0003-password-sign-in-with-server-sessions.md) | nothing: the `sessions` row is deleted | `GET /api/tasks`: `401`; the sign-in page | AC-1, which asks for that page; AC-4 and AC-7, which sign in again or try to |
 | 7 days after sign-in | T-2, [ADR 0003](adr/0003-password-sign-in-with-server-sessions.md) | a `sessions` row whose `expires_at` has passed, never accepted | `GET /api/tasks`: `401`; the sign-in page | none: no criterion lasts 7 days |
 | The fifth wrong password in a row | R-8, T-3 | the `users` row, with `blocked_until` set; open sessions stay | `POST /api/signin`: `429` with `retryAt`; a signed-in person's requests still get `200` | AC-7 |
+| `POST /api/signin` with the right password, when not blocked | R-8 | the `users` row, with `failed_signins` back to 0 | the next wrong password: `401`, counted as the first | AC-7, whose five wrong passwords come in a row, with no sign-in between them |
 | 15 minutes after the fifth wrong password | R-8 | the `users` row, with `blocked_until` passed | `POST /api/signin` with the right password: `200` | AC-7, whose message names that time |
 | `DELETE /api/tasks/{id}` | R-6 | nothing: the `tasks` row is deleted | `GET /api/tasks/{id}`: `404` "Task not found"; `GET /api/tasks`: `200` without it | AC-6 |
 

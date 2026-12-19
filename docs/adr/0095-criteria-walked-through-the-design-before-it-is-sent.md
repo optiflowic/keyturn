@@ -22,7 +22,7 @@ Options 1 and 2 together, done by `design` after the threat model and before the
 
 - Every row names the route with its method and path (or the page or command), the answer's status and result, and the record the answer is decided from. A row with an empty cell, or that only says it was checked, does not pass `design`'s own check.
 - A criterion that does not fit is settled before anything goes to the client. The design changes when the criterion can be read in one way only and no mitigation gets weaker.
-- A criterion that can be read in more than one way, or that no design meets, is a question for `spec`. `spec` answers only with a reading that the approved text or the client's own answer settles, and quotes it. Otherwise it sends a new version that says it clearly, and the client approves it or chooses something else.
+- A criterion that can be read in more than one way, or that no design meets, is a question for `spec`, never for the architect to decide, and never a decision card. `spec` answers only with a reading that the approved text or the client's own answer settles, and quotes it. Otherwise it sends a new version that says it clearly, and the client approves it or chooses something else.
 - When the same criterion still does not fit after `spec` answered, the task stops for the maintainer.
 - `security-review` and `review` do not repeat the walk.
 
@@ -35,7 +35,7 @@ Options 1 and 2 together, done by `design` after the threat model and before the
 
 ## Consequences
 
-- `templates/internal/design.md` and the worked example have the section. `design`, `deliver`, and `spec` follow it. QA reads only "How a criterion is read" of it, so that it tests the reading that was settled, and decides everything else from the requirements, as before.
+- `templates/internal/design.md` and the worked example have the section. `design`, `deliver`, and `spec` follow it. QA reads only "How a criterion is read" of it, so that it tests the reading that was settled, after checking the words it quotes, and decides everything else from the requirements, as before.
 - A design takes longer to write, and the client may be asked for one more approval, before the design instead of after a failed round.
 - The walk is the architect's own reading, and no script checks it. What it misses, QA still finds.
 - Decision cards wait while a question for `spec` is open, since its answer may change them.
