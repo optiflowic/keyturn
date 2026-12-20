@@ -17,20 +17,20 @@ What the MVP runs without (the sandbox and the profiles' security checks) is lis
 
 - Done when: a real application runs from request to a merged pull request with `deliver`, a stopped run is finished with `resume` in a new session, and the client can decide from the client-facing documents without reading the code.
 
-Everything else in the phases below is an enhancement after the MVP. The phases keep their numbers and order for it, and the two stages below come before them ([ADR 0096](../adr/0096-two-stages-between-the-mvp-and-the-numbered-phases.md)).
+Everything else in the phases below is an enhancement after the MVP. The phases keep their numbers and order for it, and the two stages that follow this section come before the numbered phases ([ADR 0096](../adr/0096-two-stages-between-the-mvp-and-the-numbered-phases.md)).
 
 ## Stabilization after the MVP
 
 The first stage after the MVP fixes what the MVP run found, before anything is built on top of it: the defects in the skills and scripts, the review points left for later until the MVP ([ADR 0026](../adr/0026-review-points-until-the-mvp.md)), the `SKILL.md` files that are still over their final size limit ([ADR 0071](../adr/0071-size-limits-for-agents-md-and-skills.md)), and the stops that cost the client or the maintainer more than they should.
 
-- Done when: every issue in its milestone is closed, each with a fix or with the reason it no longer applies, and every `SKILL.md` is within the final size limit.
+- Done when: every issue in its milestone, including those added during the stage, is closed, each with a fix or with the reason it no longer applies, and every `SKILL.md` is within the final size limit.
 
 ## Working as a team
 
 The second stage changes the unit of work from one large delivery to small tasks, the way a human team works:
 
 - The approved requirements are split into tasks, each with its own branch and pull request, kept in a backlog, so that one open question does not stop the others.
-- The client accepts a release, not each pull request, and gives feedback in a sprint review.
+- The tasks are built in sprints. A sprint ends with a sprint review, where the client sees what works and gives feedback. The client accepts a release (the merged tasks it covers), not each pull request.
 - The project chooses its team at the start, with a designer when the look needs one, and the client approves the look before the screens are built.
 - keyturn fixes only its promises, and the rest is chosen for each request. Proposing a stack that has no profile waits for phase 9.
 - The deliverable comes with a guide for the people who maintain it.
@@ -66,4 +66,4 @@ No role deploys the deliverable during this stage (that is phase 12, #220), so t
     - Done when: the same evaluation requests run on Codex as on Claude Code.
 11. **Existing-repository mode**: onboarding, then the first real issue on an existing repository
     - Done when: the delivery report and acceptance guide are good enough for the client to accept without reading the code.
-12. Later: security and operations roles, including building the infrastructure and deploying with a human approving every change to production; DAST (OWASP ZAP); scheduled unattended runs
+12. Later: security and operations roles, including building the infrastructure and deploying, once an ADR decides how that changes [Delivery Scope](delivery-scope.md); DAST (OWASP ZAP); scheduled unattended runs

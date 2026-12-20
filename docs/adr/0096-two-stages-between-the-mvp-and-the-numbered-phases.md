@@ -15,7 +15,7 @@ Their issues had no milestone, so nothing said when they are done, or whether th
 
 ## Options considered
 
-1. **Put each issue in the numbered phase closest to it.** No new stage, but the defects would be spread over several phases and wait for the ones before them, and the way of working would be split between phases 3 and 7.
+1. **Put each issue in the numbered phase closest to it.** No new stage, but the defects would be spread over several phases and wait for the ones before them, and the way of working would be split over several phases.
 2. **Add new numbered phases.** The order is plain, but it renumbers the phases, which the ADRs and the design refer to by number, or numbers them out of order.
 3. **Add two stages without numbers between the MVP and the numbered phases.** The numbers stay correct, and the order is still written in one place. The cost is a second kind of unit next to the phases.
 
@@ -24,7 +24,7 @@ Their issues had no milestone, so nothing said when they are done, or whether th
 Option 3. After the MVP come, in this order, "Stabilization after the MVP" and "Working as a team", and then what is left of the numbered phases, in their order. Each stage is a milestone, as a phase is. [Phases](../design/phases.md) says what each stage holds and when it is done.
 
 - Splitting a delivery into small issues (#171) and the backlog (#201) move from phase 7 to "Working as a team", since the rest of that stage builds on them.
-- Building the infrastructure and deploying (#220) is not in that stage: it belongs to the operations roles of phase 12.
+- Building the infrastructure and deploying (#220) is not in that stage: it belongs to the operations roles of phase 12, and needs an ADR of its own on how it changes [Delivery Scope](../design/delivery-scope.md).
 
 ## Reasons
 
