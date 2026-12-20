@@ -12,7 +12,7 @@ This is the only committed instructions file. If your tool reads a different fil
 ## How to work
 
 - Work phase by phase as described in `docs/design/phases.md`. Stop at the end of each phase and report whether the completion criteria are met.
-- Build the MVP first: the issues in the "MVP" milestone, in the order the maintainer gives ([ADR 0025](docs/adr/0025-mvp-first.md), "MVP" in `docs/design/phases.md`). Issues labeled `enhancement` wait until the MVP is done, unless the maintainer says otherwise.
+- Build the MVP first: the issues in the "MVP" milestone, in the order the maintainer gives ([ADR 0025](docs/adr/0025-mvp-first.md), "MVP" in `docs/design/phases.md`). Issues labeled `enhancement` wait until the MVP is done, unless the maintainer says otherwise. After it come "Stabilization after the MVP", then "Working as a team", then the numbered phases ([ADR 0096](docs/adr/0096-two-stages-between-the-mvp-and-the-numbered-phases.md)).
 - If the design or the maintainer's local plan lists an unresolved question about the work you are about to start, ask the human before starting.
 - Record decisions as ADRs in `docs/adr/`. Check existing ADRs before making a decision.
 - Keep work rules, decisions, and plans in the repository or in `.keyturn/`, never in a tool's memory (such as Claude Code's auto-memory): another tool, or a later session, does not read it.
@@ -66,7 +66,7 @@ When you try a change locally (a skill, a template, the gate, a profile, `github
 
 ## Task management
 
-- Work is tracked as GitHub issues. Each phase in `docs/design/phases.md` is a milestone, and each piece of work in a phase is an issue in that milestone.
+- Work is tracked as GitHub issues. Each phase in `docs/design/phases.md`, and each stage before the numbered phases, is a milestone, and each piece of work in it is an issue in that milestone.
 - One pull request per issue, linked with `Closes #N`. Small fixes are the exception: they ride along with another pull request or are batched, as "Small fixes" says.
 - Start each issue from the state of GitHub (issues, the project board, open pull requests, review threads) and of the repository, not from an earlier conversation. The maintainer clears the conversation after each issue, so anything that the next issue needs must be in an issue, a pull request, a review thread, or a committed file.
 - Write pull request bodies with every heading and the checklist from `.github/PULL_REQUEST_TEMPLATE.md`. `gh pr create --body` skips the template, so fill in the template in a file and pass it with `--body-file`.

@@ -2,7 +2,7 @@
 
 keyturn is developed by using it. New-project mode is validated on real applications first (no throwaway sample apps), and existing-repository mode comes after that.
 
-Stop at the end of each phase and report to the human whether the completion criteria are met.
+Stop at the end of each phase, and of each stage before the numbered phases, and report to the human whether the completion criteria are met.
 
 ## MVP
 
@@ -17,7 +17,27 @@ What the MVP runs without (the sandbox and the profiles' security checks) is lis
 
 - Done when: a real application runs from request to a merged pull request with `deliver`, a stopped run is finished with `resume` in a new session, and the client can decide from the client-facing documents without reading the code.
 
-Everything else in the phases below is an enhancement after the MVP. The phases keep their numbers and order for it.
+Everything else in the phases below is an enhancement after the MVP. The phases keep their numbers and order for it, and the two stages below come before them ([ADR 0096](../adr/0096-two-stages-between-the-mvp-and-the-numbered-phases.md)).
+
+## Stabilization after the MVP
+
+The first stage after the MVP fixes what the MVP run found, before anything is built on top of it: the defects in the skills and scripts, the review points left for later until the MVP ([ADR 0026](../adr/0026-review-points-until-the-mvp.md)), the `SKILL.md` files that are still over their final size limit ([ADR 0071](../adr/0071-size-limits-for-agents-md-and-skills.md)), and the stops that cost the client or the maintainer more than they should.
+
+- Done when: every issue in its milestone is closed, each with a fix or with the reason it no longer applies, and every `SKILL.md` is within the final size limit.
+
+## Working as a team
+
+The second stage changes the unit of work from one large delivery to small tasks, the way a human team works:
+
+- The approved requirements are split into tasks, each with its own branch and pull request, kept in a backlog, so that one open question does not stop the others.
+- The client accepts a release, not each pull request, and gives feedback in a sprint review.
+- The project chooses its team at the start, with a designer when the look needs one, and the client approves the look before the screens are built.
+- keyturn fixes only its promises, and the rest is chosen for each request. Proposing a stack that has no profile waits for phase 9.
+- The deliverable comes with a guide for the people who maintain it.
+
+No role deploys the deliverable during this stage (that is phase 12, #220), so the work on the sprint review (#256) also decides how the client is shown what works without a deployment: for example, recordings or screenshots of the screens, together with a report of what was tested.
+
+- Done when: a real application is delivered in at least two sprints, with several tasks merged separately, a task going on while another waits for an answer, and the client giving feedback in each sprint review and accepting a release without reading the code.
 
 ## Numbered phases
 
@@ -38,7 +58,7 @@ Everything else in the phases below is an enhancement after the MVP. The phases 
    - In the MVP: the first run, with the MVP gate and profiles and without the sandbox or the security checks of phase 5.
 7. **GitHub integration**: issues, Project board, labels, Actions, PR-based delivery
    - Done when: a task moves from issue to merged PR with the client only approving requirements and doing the final check.
-   - In the MVP: pushing the task branch, the pull request, the reviews on it, the gate in CI, and the PM's merge on machine-checked conditions. Issues, the Project board, labels, and a GitHub App for agents (so that the client's approval of the pull request can be a required review) are enhancements after it.
+   - In the MVP: pushing the task branch, the pull request, the reviews on it, the gate in CI, and the PM's merge on machine-checked conditions. Issues, the Project board, labels, and a GitHub App for agents (so that the client's approval of the pull request can be a required review) are enhancements after it. Splitting a delivery into tasks and the backlog come earlier, in [Working as a team](#working-as-a-team).
 8. **Client portal**: build it with keyturn, on top of the GitHub integration
    - Done when: the client can approve requirements, answer questions, and do acceptance checks from the portal alone.
 9. **More profiles**, one at a time
@@ -46,4 +66,4 @@ Everything else in the phases below is an enhancement after the MVP. The phases 
     - Done when: the same evaluation requests run on Codex as on Claude Code.
 11. **Existing-repository mode**: onboarding, then the first real issue on an existing repository
     - Done when: the delivery report and acceptance guide are good enough for the client to accept without reading the code.
-12. Later: security and operations roles; DAST (OWASP ZAP); scheduled unattended runs
+12. Later: security and operations roles, including building the infrastructure and deploying with a human approving every change to production; DAST (OWASP ZAP); scheduled unattended runs
