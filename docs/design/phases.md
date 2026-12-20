@@ -32,7 +32,7 @@ The second stage closes the security gaps the MVP runs with. Checking the delive
 - The rest of the Claude Code adapter from phase 3: the recommended sandbox, the full permission settings, and the translation subagent (#119).
 - All of phase 5: SAST, dependency scanning, and secret scanning in the profiles, run by the gate.
 
-- Done when: a task runs from request to a merged pull request inside the sandbox, the gate catches the vulnerabilities planted in the evaluation requests (phase 5), and the delivery report no longer lists the missing sandbox and the missing security checks under "What was not verified".
+- Done when: every issue in its milestone is closed, all of phase 5 is built, a task runs from request to a merged pull request inside the sandbox, the gate catches the vulnerabilities planted in the evaluation requests (phase 5), and the delivery report no longer lists the missing sandbox and the missing security checks under "What was not verified".
 
 ## Working as a team
 
@@ -44,9 +44,11 @@ The third stage changes the unit of work from one large delivery to small tasks,
 - keyturn fixes only its promises, and the rest is chosen for each request. Proposing a stack that has no profile waits for phase 9.
 - The deliverable comes with a guide for the people who maintain it.
 
+This list is where the stage is going, not a rule yet. Until ADRs of this stage replace them, the accepted rules hold: the client accepts each task before its pull request is merged ([ADR 0042](../adr/0042-pm-merges-on-machine-checked-conditions.md), [ADR 0046](../adr/0046-acceptance-record-conditions-check-and-merge-script.md)), and tasks run one at a time ([ADR 0031](../adr/0031-documents-fixed-once-implement-starts.md), [ADR 0034](../adr/0034-new-task-waits-for-unmerged-task-branches.md)).
+
 No role deploys the deliverable during this stage (that is phase 12, #220), so the work on the sprint review (#256) also decides how the client is shown what works without a deployment: for example, recordings or screenshots of the screens, together with a report of what was tested.
 
-- Done when: a real application is delivered in at least two sprints, with several tasks merged separately, a task going on while another waits for an answer, and the client giving feedback in each sprint review and accepting a release without reading the code.
+- Done when: every issue in its milestone is closed (what waits for phase 9 is first moved to an issue of that phase), and a real application is delivered in at least two sprints, with several tasks merged separately, a task going on while another waits for an answer, and the client giving feedback in each sprint review and accepting a release without reading the code.
 
 ## Numbered phases
 

@@ -43,4 +43,5 @@ Option 4. After the MVP come, in this order, "Stabilization after the MVP", "Sec
 - The sandbox and the security checks stay known gaps, which each delivery report lists, only until "Security" is done. Until then the runs stay on the maintainer's own repositories, with no production credentials, as ADR 0025 says.
 - "Working as a team" waits for two stages, so deliveries stay one large task until then.
 - Proposing a stack that has no profile (a part of #214) needs a profile drafted for the project (#135, phase 9), so that part waits for phase 9, and the stage does not wait for it.
+- This ADR decides only the order. Accepting a release instead of each task, and running several tasks at once, go against accepted ADRs (0031, 0034, 0042, 0046), so "Working as a team" starts with ADRs that replace those parts, and the rules hold until then.
 - The sprint review (#256) has to decide how the client sees what works while nothing is deployed for them.
