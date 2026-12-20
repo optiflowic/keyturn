@@ -238,11 +238,23 @@ In [`design/architecture.md`](design/architecture.md#gates).
 
 ## Phases
 
-[`design/phases.md`](design/phases.md): the order in which keyturn is built, the MVP that comes first, and when each phase is done.
+[`design/phases.md`](design/phases.md): the order in which keyturn is built, the MVP that comes first, the three stages after it, and when each phase is done.
 
 ### MVP
 
 In [`design/phases.md`](design/phases.md#mvp).
+
+### Stabilization after the MVP
+
+In [`design/phases.md`](design/phases.md#stabilization-after-the-mvp).
+
+### Security
+
+In [`design/phases.md`](design/phases.md#security).
+
+### Working as a team
+
+In [`design/phases.md`](design/phases.md#working-as-a-team).
 
 ### Numbered phases
 

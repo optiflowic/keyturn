@@ -1,6 +1,6 @@
 # 0025. Build a minimum viable keyturn first, and move the rest to enhancements
 
-- Status: accepted; the MVP's list, and merging as a later item, superseded by [0042](0042-pm-merges-on-machine-checked-conditions.md), which adds delivery through a pull request, the gate in CI, and the PM's merge on machine-checked conditions
+- Status: accepted; the MVP's list, and merging as a later item, superseded by [0042](0042-pm-merges-on-machine-checked-conditions.md), which adds delivery through a pull request, the gate in CI, and the PM's merge on machine-checked conditions; the order of what is left after the MVP superseded by [0096](0096-three-stages-between-the-mvp-and-the-numbered-phases.md), which puts three stages before the numbered phases
 - Date: 2026-11-21
 
 ## Context
