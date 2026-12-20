@@ -17,7 +17,7 @@ What the MVP runs without (the sandbox and the profiles' security checks) is lis
 
 - Done when: a real application runs from request to a merged pull request with `deliver`, a stopped run is finished with `resume` in a new session, and the client can decide from the client-facing documents without reading the code.
 
-Everything else in the phases below is an enhancement after the MVP. The phases keep their numbers and order for it, and the two stages that follow this section come before the numbered phases ([ADR 0096](../adr/0096-two-stages-between-the-mvp-and-the-numbered-phases.md)).
+Everything else in the phases below is an enhancement after the MVP. The phases keep their numbers and order for it, and the three stages that follow this section come before the numbered phases ([ADR 0096](../adr/0096-three-stages-between-the-mvp-and-the-numbered-phases.md)).
 
 ## Stabilization after the MVP
 
@@ -25,9 +25,18 @@ The first stage after the MVP fixes what the MVP run found, before anything is b
 
 - Done when: every issue in its milestone, including those added during the stage, is closed, each with a fix or with the reason it no longer applies, and every `SKILL.md` is within the final size limit.
 
+## Security
+
+The second stage closes the security gaps the MVP runs with. Checking the deliverable's security and its supply chain is part of what keyturn promises in every project, so these checks come before the way of working changes:
+
+- The rest of the Claude Code adapter from phase 3: the recommended sandbox, the full permission settings, and the translation subagent (#119).
+- All of phase 5: SAST, dependency scanning, and secret scanning in the profiles, run by the gate.
+
+- Done when: a task runs from request to a merged pull request inside the sandbox, the gate catches the vulnerabilities planted in the evaluation requests (phase 5), and the delivery report no longer lists the missing sandbox and the missing security checks under "What was not verified".
+
 ## Working as a team
 
-The second stage changes the unit of work from one large delivery to small tasks, the way a human team works:
+The third stage changes the unit of work from one large delivery to small tasks, the way a human team works:
 
 - The approved requirements are split into tasks, each with its own branch and pull request, kept in a backlog, so that one open question does not stop the others.
 - The tasks are built in sprints. A sprint ends with a sprint review, where the client sees what works and gives feedback. The client accepts a release (the merged tasks it covers), not each pull request.
@@ -46,12 +55,12 @@ No role deploys the deliverable during this stage (that is phase 12, #220), so t
 2. **Document templates**: client-facing and internal templates
    - Done when: the templates can be filled in by hand for one evaluation request, and the client-facing ones make it obvious what the client needs to check.
 3. **Phase 1 skills and the Claude Code adapter**: spec, design, conventions, implement, qa, security-review, review, deliver, resume, plus the recommended sandbox and permission settings
-   - Done when: one request runs from request to delivery, and a run that is stopped in the middle can be finished with `resume` in a new session. The MVP covers this on a real application; the sandbox and the translation subagent are enhancements after it.
+   - Done when: one request runs from request to delivery, and a run that is stopped in the middle can be finished with `resume` in a new session. The MVP covers this on a real application; the sandbox and the translation subagent are enhancements after it, built in [Security](#security).
 4. **Gate and the first two stack profiles**: gate.sh with one frontend and one backend profile (tests, linters, and the guardrail checks)
    - Done when: a failing test sends work back to the developer, the loop stops at the limit, and a developer change that deletes a test or adds a suppression is rejected.
    - Also: record the first evaluation baseline and make the eval suite runnable with one command.
    - In the MVP: the gate, the two profiles, and the protected-path, test-count, and suppression checks. Skipped tests, coverage, the baseline, and the eval suite are enhancements after it.
-5. **Security checks in the profiles**: add SAST, dependency scanning, and secret scanning
+5. **Security checks in the profiles**: add SAST, dependency scanning, and secret scanning. Built in [Security](#security), before the other numbered phases, and tracked in that stage's milestone
    - Done when: the vulnerabilities planted in the evaluation requests are caught by the gate.
 6. **Validation on a real application**: validate new-project mode end to end on a real (not sample) application, using the first two stack profiles. Which application is used follows the maintainer's local plan (see [Maintainer Notes](maintainer-notes.md)).
    - Done when: the client can accept it using only the client-facing documents, without reading the code.

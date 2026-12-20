@@ -12,7 +12,7 @@ This is the only committed instructions file. If your tool reads a different fil
 ## How to work
 
 - Work phase by phase as described in `docs/design/phases.md`. Stop at the end of each phase and report whether the completion criteria are met.
-- Build the MVP first: the issues in the "MVP" milestone, in the order the maintainer gives ([ADR 0025](docs/adr/0025-mvp-first.md), "MVP" in `docs/design/phases.md`). Issues labeled `enhancement` wait until the MVP is done, unless the maintainer says otherwise. After it come "Stabilization after the MVP", then "Working as a team", then the numbered phases ([ADR 0096](docs/adr/0096-two-stages-between-the-mvp-and-the-numbered-phases.md)).
+- Build the MVP first: the issues in the "MVP" milestone, in the order the maintainer gives ([ADR 0025](docs/adr/0025-mvp-first.md), "MVP" in `docs/design/phases.md`). Issues labeled `enhancement` wait until the MVP is done, unless the maintainer says otherwise. After it come "Stabilization after the MVP", then "Security", then "Working as a team", then the numbered phases ([ADR 0096](docs/adr/0096-three-stages-between-the-mvp-and-the-numbered-phases.md)).
 - If the design or the maintainer's local plan lists an unresolved question about the work you are about to start, ask the human before starting.
 - Record decisions as ADRs in `docs/adr/`. Check existing ADRs before making a decision.
 - Keep work rules, decisions, and plans in the repository or in `.keyturn/`, never in a tool's memory (such as Claude Code's auto-memory): another tool, or a later session, does not read it.
