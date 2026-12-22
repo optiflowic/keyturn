@@ -112,6 +112,10 @@ None.
 - Browsers on a real phone: the requirements ask only that the pages fit a phone's screen, checked at the design's widths (AC-12), and name no browser but Chrome on a computer; Firefox and Safari did not run.
 - The `Secure` cookie over HTTPS: the tests run on `localhost` without HTTPS. The client sets up HTTPS on their server, after the delivery.
 
+## Left out by the maintainer's decision
+
+None.
+
 ## Working tree after the run
 
 Clean.

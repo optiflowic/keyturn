@@ -43,14 +43,14 @@ In a few lines, in plain words:
 
 <!--
 One row per acceptance criterion of a requirement in this delivery that is not removed, in order.
-- "Result" is one of: passed, failed, partly checked, not checked (QA's pass, fail, partly tested, not tested), in the document language.
+- "Result" is one of: passed, failed, not met (accepted for this delivery), partly checked, not checked (QA's pass, fail, fail (accepted: <case>, by the maintainer's decision), partly tested, not tested), in the document language. For "not met (accepted for this delivery)", say under the criterion below which case is not met, and what the deliverable does now in that case, in plain words.
 - "Evidence" links to the criterion's heading below, and names its screenshots, or says "what we observed" when there are none.
 A criterion of a requirement outside this delivery is not listed here; say in "Summary" which requirements come in a later delivery.
 -->
 
 | Requirement | Criterion | Result | Evidence |
 |---|---|---|---|
-| R-<n>: <short title> | AC-<n>: <short title> | <passed \| failed \| partly checked \| not checked> | <link to the criterion below> |
+| R-<n>: <short title> | AC-<n>: <short title> | <passed \| failed \| not met (accepted for this delivery) \| partly checked \| not checked> | <link to the criterion below> |
 
 ## How each criterion was checked
 

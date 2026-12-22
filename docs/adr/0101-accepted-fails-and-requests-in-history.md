@@ -1,0 +1,41 @@
+# 0101. A fail the maintainer accepts for one case, and the maintainer's requests for a role, are recorded in "History" and given only to the roles that need them
+
+- Status: accepted
+- Date: 2026-12-23
+
+## Context
+
+In the run of #63 (#248), QA reported AC-21 as failing in one case, and the maintainer decided that it would not be met in this delivery. Nothing could record that: `deliver`'s step 5 sends the work back for every `fail`, so in the last round the accepted fail alone would have sent the task over the rework limit. The maintainer also asked for things for the next round (how QA's tests start their database, a line in the README); the agent wrote them in an extra bracket of a resume line, and passing them to the roles was its own judgment. The client's acceptance of the known gap existed only in "History".
+
+Two limits shape the answer. The gate fails a failing test, so an accepted case cannot stay as a failing test, and it fails a drop in the test count against the base. And the reviews are meant to judge on their own: `review` reads the change without the other roles' documents, the test report included (step 1 of its skill), and neither review should learn the maintainer's conclusions first.
+
+## Options considered
+
+1. **Fixed lines in "History", recorded by `resume`, and given by `deliver` only to the roles that need them**: no new field in the state file; each line names exactly what it covers; the reports say what was accepted.
+2. **A new section of the state file for decisions and requests**: easier to read, but a change to the template, `task_state.py`, and every reader, for what "History" already carries for thirteen other decisions.
+3. **Let the maintainer mark the criterion as removed**: a change to the requirements, which needs the client's approval, and loses that the criterion is still wanted.
+
+## Decision
+
+Option 1.
+
+- **The lines.** `resume` records three new decisions in the brackets of a `resumed:` line, only when the person says the maintainer made them, and only while the current step is `implement`, `qa`, `security-review`, or `review`:
+  - `criterion AC-<n> not met in this delivery (<case>), by the maintainer's decision: <why>`: exactly one criterion and one case. A decision that names no case, several criteria, every failure, or a review finding is not recorded: `resume` stops and asks.
+  - `withdraw acceptance of AC-<n> (<case>), by the maintainer's decision: <why>`: it ends the acceptance of the same criterion and case. Per criterion and case, the latest line counts.
+  - `request for <implement | qa> in round <n>, by the maintainer's decision: <what>`. A request for `security-review` or `review` is not recorded.
+- **QA.** The one exception to "never weaken, skip, or disable a test": QA leaves out the tests of exactly the accepted case, in a commit of their own. A test that also checks other cases is split so that they stay checked, or QA stops when it cannot split it. A test that was there before the task is never removed. The test report lists each test left out (file, name, commit, the line), and what the deliverable last did in that case. The row is `fail (accepted: <case>, by the maintainer's decision)` only when every other case passes. On a withdrawal, QA restores the tests from the content before the commit that left them out, never rewriting them, and stops if the file changed since.
+- **Step 5.** Such a row does not send the work back when an acceptance in effect names its criterion and case. Every other failure, of the same criterion too, a failed gate, and every finding of `security-review` or `review` rated medium or higher still send it back.
+- **Who is given what.** `qa` gets the acceptances in effect, the new withdrawals, and its requests; `implement` gets its requests; the `deliver` step's documents context gets the acceptances. `security-review` and `review` get none of them; `security-review` reads the test report as before, and `review` still does not.
+- **The client.** The delivery report has "Criteria not met in this delivery", and the acceptance guide names each of them first in "What you need to do", in the client's words: the criterion, the case, and what the deliverable does now. The client's acceptance covers them; no separate card is sent.
+
+## Reasons
+
+- Each line names one criterion and one case, so an acceptance cannot grow to cover other failures, and a script-like check in step 5 needs no judgment beyond matching the words.
+- Leaving out the tests in a commit of their own, listed in the report, keeps the gate's rules: nothing fails, the count does not drop below the base, and anyone can see what was left out and restore it.
+- Telling the client in the documents they already read keeps the client's attention budget, and their acceptance stays the one that counts (ADR 0009).
+
+## Consequences
+
+- **A limit on independence.** Keeping these lines out of what `security-review` and `review` are given does not guarantee that they never see them: in the run of #63 and in the second run of depwatch, subagents saw parts of the conversation that were not given to them. Until roles run in contexts that share nothing with the orchestrating session, the reviews' independence rests partly on the tool.
+- Where a request has no place among these forms, the task stops for the maintainer (#253).
+- A criterion accepted as not met stays in the requirements; a later task, or a change request, delivers it.
