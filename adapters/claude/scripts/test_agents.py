@@ -196,7 +196,7 @@ class EnvironmentSettings(unittest.TestCase):
     def test_the_aws_sdks_find_no_credentials_and_no_configuration(self):
         # ADR 0088: every process a session starts gets these, so an AWS SDK in a test finds no credentials, no
         # profile, and no instance metadata service, and fails as in CI instead of using the person's (#244).
-        self.assertEqual(list(self.settings), ["env", "autoMemoryEnabled"])
+        self.assertEqual(set(self.settings), {"env", "autoMemoryEnabled"})
         self.assertEqual(self.settings["env"], {
             "AWS_CONFIG_FILE": "/dev/null",
             "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",

@@ -20,7 +20,7 @@ Claude Code turns auto memory off with the setting `autoMemoryEnabled: false` (o
 
 ## Decision
 
-Option 1. `deliver` and `resume` each have the rule "The task lives in its branch": a task's decisions, requests, and plans go in the task branch, never in a tool's memory, and one with no place there is a question for the maintainer. `environment-settings.json` sets `autoMemoryEnabled` to `false`.
+Option 1. `deliver` and `resume` each have the rule "The task lives in its branch": a task's decisions, requests, and plans go in the task branch, never in a tool's memory, and when one has no place there, the task stops, waiting for the maintainer ("Stopping" in `deliver`). `environment-settings.json` sets `autoMemoryEnabled` to `false`.
 
 ## Reasons
 
@@ -30,5 +30,5 @@ Option 1. `deliver` and `resume` each have the rule "The task lives in its branc
 ## Consequences
 
 - In a session started with the settings, the person's own requests to that session are not remembered across sessions either: they go in the task branch, as the rule says, or in the project's instructions.
-- Where a request goes, when the state file has no field for it, is decided by #248; until then, the rule makes the agent ask the maintainer.
-- A session started without the settings keeps auto memory on; the rule in the skills still applies there.
+- Where a request goes, when the state file has no field for it, is decided by #248; until then, such a request (for example, one for a role in the next round, as in #63) stops the task for the maintainer each time. That is a known gap, not the intended end state.
+- A session started without the settings keeps auto memory on; the rule in the skills still applies there. Through Amazon Bedrock, where `environment-settings.json` is not used, the README says to set `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` instead.
