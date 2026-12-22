@@ -65,7 +65,7 @@ Each acceptance criterion that a line in the state file's "History" accepts as n
 - The acceptance guide asks the client about each of them first ("What you need to do").
 -->
 
-- <AC-<n>: <short title>: in <the case>, <what it did when last checked>; not checked again since>
+- <AC-<n>: <short title>: in <the case>, <what it did when last checked>, checked at `<short commit>`; not checked again since>
 
 ## What was not verified
 
