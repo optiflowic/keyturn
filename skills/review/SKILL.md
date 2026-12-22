@@ -7,7 +7,7 @@ description: Act as keyturn's reviewer. Review a change against the design, the 
 
 Read a change the way the person who maintains it next would, check that it builds what the design says in the place the design gives it, and report what is wrong so the developer can fix it. This is keyturn's reviewer. It covers what the gate cannot check: whether the code fits the design and the accepted decisions, whether it is easy to read, and the conventions that no tool enforces. Tests, lint, formatting, complexity limits, and scans belong to the gate; how the change could be attacked belongs to the security role.
 
-Paths below that start with `../../` are relative to the folder of this `SKILL.md` file. Paths that start with `keyturn/` are in the project's repository. Everything this skill needs is in this file and the templates it names. The background is in keyturn's `docs/design/` ("Design Principles" 3 and 11 in `principles.md`, "Who checks what" in `roles.md`, "Architecture decision records" in `documents.md`, and `guardrails.md`), for whoever has it; the procedure does not depend on reading it.
+Paths below that start with `../../` or `references/` are relative to the folder of this `SKILL.md` file. Paths that start with `keyturn/` are in the project's repository. Everything this skill needs is in this file, the files in `references/` it names, and the templates it names. The background is in keyturn's `docs/design/` ("Design Principles" 3 and 11 in `principles.md`, "Who checks what" in `roles.md`, "Architecture decision records" in `documents.md`, and `guardrails.md`), for whoever has it; the procedure does not depend on reading it.
 
 ## Rules
 
@@ -125,14 +125,7 @@ This skill does not write the task's state file, and does not send anything to t
 
 ### Rerunning after a fix
 
-When the developer has fixed findings and the review runs again:
-
-- Read the earlier `keyturn/internal/review.md` first, as it is at the commit this skill reported for it (step 6): `git show <commit>:keyturn/internal/review.md`. `deliver` gives that commit; on its own, ask whoever asked for it. If nobody can give it, review as on a first run, and say under "Missing inputs" that the earlier findings were not carried over.
-- The report's commit may come after `<head>` (when nothing was committed since it), so compare it with the branch as it is now. If that commit is not on the branch (`git merge-base --is-ancestor <commit> HEAD` fails), treat it as not given (above). List the commits that changed the report since: `git log --full-history --no-merges --format=%H --name-status <commit>..HEAD -- keyturn/internal/review.md`, with the same `^<parent>` as `<range>` (step 1) after `<commit>..HEAD`, so that the default branch's commits stay out. Each one is someone else's change (for example, a high finding set to `fixed`), even when a later commit undoes it: a high finding located at the report, naming the commit. So is a change to it that the merge check (step 1) finds over the same commits, and a difference that `git diff --quiet <commit> HEAD -- keyturn/internal/review.md` finds while that list is empty, unless the merge check shows that a merge took the default branch's version of the report. On a first run, do the same over `<range>`: every one is such a finding, unless `deliver` named it as the reviewer's or, on its own, whoever asked confirms it was this skill's; a commit nobody names is a finding.
-- Review the new range: from the same base, the one in the earlier report's "Reviewed change" (unless whoever asked names another), to the new head. If the default branch has been merged into the branch since, leave its commits out and read the documents and the content of the change at the new merge base ("Commits already on the default branch" in step 1). The report's own commits are not part of the change (step 1 leaves the report out of the diff): if no commit since the earlier report's "Reviewed change" head changes anything but `keyturn/internal/review.md`, the head has not moved (a change to the report by someone else is still a finding, above); say so, and redo the checks without renumbering the findings.
-- Check each open finding again. Set it to `fixed` only when you have read the fix; otherwise keep it `open`. Never change or reuse a finding's number; new findings get the next numbers.
-- A finding still open may become `accepted: decision card <n>` only as step 4 says.
-- Review the whole range again, not only the fixes: a fix can break something else.
+When the developer has fixed findings and the review runs again: read `references/rerunning-after-a-fix.md` and follow it, together with the steps above.
 
 ## When inputs are missing
 
