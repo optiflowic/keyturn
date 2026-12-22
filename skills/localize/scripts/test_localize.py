@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -193,7 +193,7 @@ class CommandsTest(unittest.TestCase):
         self.work_file.write_text(self.work_file.read_text(encoding="utf-8").replace("## First\n", "First\n"), encoding="utf-8")
         result = self.run_script("apply", "ja", "docs/GUIDE.md")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("another number of headings than the source in: First", result.stderr)
+        self.assertIn("another number of headings than the source in: section 2 (First)", result.stderr)
         self.assertTrue(self.work_file.exists())
         self.assertFalse(self.target.exists())
 
@@ -376,7 +376,18 @@ class SectionAnchorTest(unittest.TestCase):
         self.assertEqual(out, ['<a id="start"></a>\r\n## 開始\r\n'])
 
     def test_sections_whose_headings_differ_are_named(self):
-        self.assertEqual(localize.headings_that_differ(["## A\n\n### B\n", "## C\n"], ["## あ\n", "## し\n"]), ["A"])
+        self.assertEqual(localize.headings_that_differ(["## A\n\n### B\n", "## C\n"], ["## あ\n", "## し\n"]), ["section 1 (A)"])
+
+    def test_no_anchor_takes_an_id_another_heading_has(self):
+        out = localize.keep_source_anchors(["## Setup\n", "## Installation\n"], ["## Installation\n", "## Installation\n"])
+        self.assertEqual(out, ['<a id="setup"></a>\n## Installation\n', "## Installation\n"])  # "installation" is the first one's own
+
+    def test_marks_are_kept_in_slugs(self):
+        self.assertEqual(localize.slug("हिंदी"), "हिंदी")
+
+    def test_only_links_in_the_new_sections_are_checked(self):
+        whole = "## あ\n\n[x](#gone)\n\n## い\n\n[y](#also-gone)\n"
+        self.assertEqual(localize.broken_section_links(whole, "## い\n\n[y](#also-gone)\n"), ["also-gone"])
 
     def test_links_in_code_are_not_checked(self):
         self.assertEqual(localize.broken_section_links("`[x](#nowhere)`\n<!-- [y](#gone) -->\n"), [])
