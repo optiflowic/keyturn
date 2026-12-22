@@ -382,6 +382,27 @@ class SectionAnchorTest(unittest.TestCase):
         out = localize.keep_source_anchors(["## Setup\n", "## Installation\n"], ["## Installation\n", "## Installation\n"])
         self.assertEqual(out, ['<a id="setup"></a>\n## Installation\n', "## Installation\n"])  # "installation" is the first one's own
 
+    def test_character_references_are_decoded_in_slugs(self):
+        self.assertEqual(localize.slug("Caf&eacute;"), "café")
+        self.assertEqual(localize.slug("Use `&amp;`"), "use-amp")
+
+    def test_a_number_is_never_one_an_earlier_heading_has(self):
+        self.assertEqual(localize.numbered_slugs(["Notes", "Notes", "Notes-1"]), ["notes", "notes-1", "notes-1-1"])
+
+    def test_a_source_anchor_that_another_translated_heading_has_is_a_collision(self):
+        source, translated = ["## Setup\n", "## Installation\n"], ["## Installation\n", "## Installation\n"]
+        self.assertEqual(localize.anchor_collisions(source, translated, {0}), ["#installation (section 2)"])
+        self.assertEqual(localize.anchor_collisions(source, translated, set()), [])
+        self.assertEqual(localize.anchor_collisions(source, ["## 準備\n", "## 導入\n"], {0, 1}), [])
+
+    def test_anchors_in_code_are_not_targets(self):
+        text = '## あ\n\n```html\n<a id="missing"></a>\n```\n\n`<a id="also"></a>`\n\n[x](#missing) [y](#also)\n'
+        self.assertEqual(localize.broken_section_links(text), ["also", "missing"])
+
+    def test_inline_code_does_not_span_paragraphs(self):
+        text = "## あ\n\none ` tick\n\n[x](#gone)\n\nanother ` tick\n"
+        self.assertEqual(localize.broken_section_links(text), ["gone"])
+
     def test_marks_are_kept_in_slugs(self):
         self.assertEqual(localize.slug("हिंदी"), "हिंदी")
 
