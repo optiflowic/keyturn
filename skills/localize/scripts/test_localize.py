@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -93,7 +94,9 @@ class CommandsTest(unittest.TestCase):
     def translate_work_file(self, marker: str) -> None:
         """Stand in for the AI: tag every line of the work file as translated."""
         lines = self.work_file.read_text(encoding="utf-8").splitlines(keepends=True)
-        translated = [line if line.startswith("<!--") else f"{marker} {line}" for line in lines]
+        # A heading stays a heading, and a code fence a fence, as a translator keeps them (#254).
+        translated = [line if line.startswith(("<!--", "```")) else re.sub(r"^(#{1,6} )?", lambda m: f"{m.group(0)}{marker} ", line, count=1)
+                      for line in lines]
         self.work_file.write_text("".join(translated), encoding="utf-8")
 
     def first_translation(self) -> None:
@@ -165,6 +168,34 @@ class CommandsTest(unittest.TestCase):
         self.translate_work_file("[v2]")
         self.run_script("apply", "ja", "docs/GUIDE.md")
         self.assertIn("![A page](../../../../docs/shots/page.png)", self.target.read_text(encoding="utf-8"))
+
+    def test_apply_keeps_links_to_sections_and_refuses_a_broken_one(self):
+        self.source.write_text("# Guide\n\nSee [First](#first).\n\n## First\n\nOne.\n", encoding="utf-8")
+        self.run_script("prepare", "ja", "docs/GUIDE.md")
+        work = self.work_file.read_text(encoding="utf-8")
+        self.work_file.write_text(work.replace("# Guide", "# ガイド").replace("## First", "## 最初").replace("See", "見る")
+                                  .replace("(#first)", "(#the-first)"), encoding="utf-8")
+        result = self.run_script("apply", "ja", "docs/GUIDE.md")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("#the-first", result.stderr)
+        self.assertTrue(self.work_file.exists())
+        self.assertFalse(self.target.exists())
+
+        self.work_file.write_text(self.work_file.read_text(encoding="utf-8").replace("(#the-first)", "(#first)"), encoding="utf-8")
+        self.assertEqual(self.run_script("apply", "ja", "docs/GUIDE.md").returncode, 0)
+        translation = self.target.read_text(encoding="utf-8")
+        self.assertIn('<a id="first"></a>\n## 最初\n', translation)
+        self.assertIn('<a id="guide"></a>\n# ガイド\n', translation)
+        self.assertEqual(self.run_script("status", "ja", "docs/GUIDE.md").stdout, "fresh docs/GUIDE.md\n")
+
+    def test_apply_refuses_a_work_file_that_lost_a_heading(self):
+        self.run_script("prepare", "ja", "docs/GUIDE.md")
+        self.work_file.write_text(self.work_file.read_text(encoding="utf-8").replace("## First\n", "First\n"), encoding="utf-8")
+        result = self.run_script("apply", "ja", "docs/GUIDE.md")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another number of headings than the source in: section 2 (First)", result.stderr)
+        self.assertTrue(self.work_file.exists())
+        self.assertFalse(self.target.exists())
 
     def test_image_links_that_are_urls_or_leave_the_repository_are_kept(self):
         text = "![u](https://example.com/a.png) ![r](/a.png) ![h](#a) ![o](../../a.png)\n"
@@ -298,6 +329,96 @@ class CommandsTest(unittest.TestCase):
         self.assertFalse(exclude.exists() and ".keyturn/" in exclude.read_text(encoding="utf-8"))
 
 
+class SectionAnchorTest(unittest.TestCase):
+    """#254: links to a section keep working in a translation whose headings are translated."""
+
+    def test_slug_follows_github(self):
+        self.assertEqual(localize.slug("Before you start"), "before-you-start")
+        self.assertEqual(localize.slug("What's in `keyturn/` (and why)"), "whats-in-keyturn-and-why")
+        self.assertEqual(localize.slug("[Link](x.md) and **bold**"), "link-and-bold")
+        self.assertEqual(localize.slug("始める前に"), "始める前に")
+        self.assertEqual(localize.numbered_slugs(["Notes", "Other", "Notes", "Notes"]), ["notes", "other", "notes-1", "notes-2"])
+
+    def test_translated_headings_get_the_source_anchor(self):
+        source = ["# Guide\n\nSee [the start](#before-you-start).\n", "## Before you start\n\nText.\n", "## Notes\n\n```md\n# not a heading\n```\n"]
+        translated = ["# ガイド\n\n[はじめ](#before-you-start)を見てください。\n", "## 始める前に\n\n本文。\n", "## Notes\n\n```md\n# not a heading\n```\n"]
+        out = localize.keep_source_anchors(source, translated)
+        self.assertEqual(out[0], '<a id="guide"></a>\n# ガイド\n\n[はじめ](#before-you-start)を見てください。\n')
+        self.assertEqual(out[1], '<a id="before-you-start"></a>\n## 始める前に\n\n本文。\n')
+        self.assertEqual(out[2], translated[2])  # same slug: no anchor
+        self.assertEqual(localize.keep_source_anchors(source, out), out)  # applied again: nothing added
+        self.assertEqual(localize.broken_section_links("".join(out)), [])
+        self.assertEqual(localize.broken_section_links("".join(translated)), ["before-you-start"])
+
+    def test_repeated_headings_keep_their_numbered_anchors(self):
+        source = ["## Notes\n\na\n", "## Notes\n\nb\n"]
+        out = localize.keep_source_anchors(source, ["## 注記\n\na\n", "## 注記\n\nb\n"])
+        self.assertTrue(out[0].startswith('<a id="notes"></a>\n'))
+        self.assertTrue(out[1].startswith('<a id="notes-1"></a>\n'))
+
+    def test_a_section_whose_headings_do_not_line_up_is_left_as_it_is(self):
+        self.assertEqual(localize.keep_source_anchors(["## A\n\n### B\n"], ["## あ\n"]), ["## あ\n"])
+
+    def test_an_anchor_whose_numbering_changed_is_replaced(self):
+        # A reused section keeps the anchor of an earlier run; a new "## Notes" before it makes its slug notes-1.
+        out = localize.keep_source_anchors(["## Notes\n\na\n", "## Notes\n\nb\n"],
+                                           ["## 注記\n\na\n", '<a id="notes"></a>\n## 注記\n\nb\n'])
+        self.assertEqual(out[1], '<a id="notes-1"></a>\n## 注記\n\nb\n')
+
+    def test_details_of_the_slug(self):
+        self.assertEqual(localize.slug("Learn C#"), "learn-c")
+        self.assertEqual(localize.heading_lines("## Learn C#\n## Closed ##\n"), [(0, "Learn C#"), (1, "Closed")])
+        self.assertEqual(localize.slug("_it_ and snake_case"), "it-and-snake_case")
+        self.assertEqual(localize.slug("[bar][ref]"), "bar")
+
+    def test_the_anchor_keeps_the_line_ending(self):
+        out = localize.keep_source_anchors(["## Start\r\n"], ["## 開始\r\n"])
+        self.assertEqual(out, ['<a id="start"></a>\r\n## 開始\r\n'])
+
+    def test_sections_whose_headings_differ_are_named(self):
+        self.assertEqual(localize.headings_that_differ(["## A\n\n### B\n", "## C\n"], ["## あ\n", "## し\n"]), ["section 1 (A)"])
+
+    def test_no_anchor_takes_an_id_another_heading_has(self):
+        out = localize.keep_source_anchors(["## Setup\n", "## Installation\n"], ["## Installation\n", "## Installation\n"])
+        self.assertEqual(out, ['<a id="setup"></a>\n## Installation\n', "## Installation\n"])  # "installation" is the first one's own
+
+    def test_character_references_are_decoded_in_slugs(self):
+        self.assertEqual(localize.slug("Caf&eacute;"), "café")
+        self.assertEqual(localize.slug("Use `&amp;`"), "use-amp")
+
+    def test_a_number_is_never_one_an_earlier_heading_has(self):
+        self.assertEqual(localize.numbered_slugs(["Notes", "Notes", "Notes-1"]), ["notes", "notes-1", "notes-1-1"])
+
+    def test_a_source_anchor_that_another_translated_heading_has_is_a_collision(self):
+        source, translated = ["## Setup\n", "## Installation\n"], ["## Installation\n", "## Installation\n"]
+        self.assertEqual(localize.anchor_collisions(source, translated, {0}), ["#installation (section 2)"])
+        self.assertEqual(localize.anchor_collisions(source, translated, set()), [])
+        self.assertEqual(localize.anchor_collisions(source, ["## 準備\n", "## 導入\n"], {0, 1}), [])
+
+    def test_anchors_in_code_are_not_targets(self):
+        text = '## あ\n\n```html\n<a id="missing"></a>\n```\n\n`<a id="also"></a>`\n\n[x](#missing) [y](#also)\n'
+        self.assertEqual(localize.broken_section_links(text), ["also", "missing"])
+
+    def test_inline_code_does_not_span_paragraphs(self):
+        text = "## あ\n\none ` tick\n\n[x](#gone)\n\nanother ` tick\n"
+        self.assertEqual(localize.broken_section_links(text), ["gone"])
+
+    def test_inline_code_does_not_span_paragraphs_with_crlf(self):
+        text = "## あ\r\n\r\none ` tick\r\n\r\n[x](#gone)\r\n\r\nanother ` tick\r\n"
+        self.assertEqual(localize.broken_section_links(text), ["gone"])
+        self.assertEqual(localize.broken_section_links(text.replace("\r\n\r\n", "\r\n \t\r\n")), ["gone"])
+
+    def test_marks_are_kept_in_slugs(self):
+        self.assertEqual(localize.slug("हिंदी"), "हिंदी")
+
+    def test_only_links_in_the_new_sections_are_checked(self):
+        whole = "## あ\n\n[x](#gone)\n\n## い\n\n[y](#also-gone)\n"
+        self.assertEqual(localize.broken_section_links(whole, "## い\n\n[y](#also-gone)\n"), ["also-gone"])
+
+    def test_links_in_code_are_not_checked(self):
+        self.assertEqual(localize.broken_section_links("`[x](#nowhere)`\n<!-- [y](#gone) -->\n"), [])
+
+
 class CleanBodyTest(unittest.TestCase):
     def test_hidden_html_comments_are_dropped_but_inline_code_is_kept(self):
         body = "Visible.\n<!-- hidden\ndata -->\nUse `<!-- x -->` here.\n"
@@ -407,7 +528,8 @@ class FetchTest(unittest.TestCase):
         if self.work_file.exists():
             lines = self.work_file.read_text(encoding="utf-8").splitlines(keepends=True)
             self.work_file.write_text(
-                "".join(line if line.startswith("<!--") else f"{marker} {line}" for line in lines),
+                "".join(line if line.startswith(("<!--", "```")) else re.sub(r"^(#{1,6} )?", lambda m: f"{m.group(0)}{marker} ", line, count=1)
+                        for line in lines),
                 encoding="utf-8",
             )
             self.assertEqual(self.run_script("apply", "ja", self.source).returncode, 0)
