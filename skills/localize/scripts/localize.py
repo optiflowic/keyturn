@@ -367,14 +367,19 @@ def heading_lines(text: str) -> list[tuple[int, str]]:
     lines = text.splitlines(keepends=True)
     for index, line in enumerate(lines):
         if open_fence is None and HEADING_RE.match(line):
-            found.append((index, re.sub(r"^ {0,3}#{1,6}", "", line.rstrip("\r\n")).strip().rstrip("#").strip()))
+            text = re.sub(r"^ {0,3}#{1,6}", "", line.rstrip("\r\n"))
+            found.append((index, re.sub(r"(^|\s)#+\s*$", "", text).strip()))  # a closing sequence needs a space before it
         open_fence = next_fence(line, open_fence)
     return found
 
 
 def slug(heading: str) -> str:
-    """The anchor GitHub gives a heading: its visible text, lowercased, with punctuation dropped and spaces as hyphens."""
-    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading)  # links and images: their text
+    """The anchor GitHub gives a heading: its visible text, lowercased, with punctuation dropped and spaces as hyphens.
+
+    An approximation: emphasis, inline code, links, and HTML tags are reduced to their text; entities are not.
+    """
+    text = re.sub(r"!?\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])", r"\1", heading)  # links and images: their text
+    text = re.sub(r"(?<!\w)_+|_+(?!\w)", "", text)  # emphasis with underscores, not snake_case
     text = re.sub(r"<[^>]+>", "", text).replace("`", "")
     return re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
 
@@ -395,7 +400,9 @@ def keep_source_anchors(source_texts: list[str], translated_texts: list[str]) ->
     """Put the source heading's anchor before each translated heading whose own anchor differs (#254).
 
     Links to a section (`#slug`) are kept as they are in the translation, so the source's slugs must still lead
-    somewhere. A section whose headings do not line up one to one with the source's is left as it is.
+    somewhere. An anchor this function put there earlier, with another id (the source's numbering changed), is
+    replaced. A section whose headings do not line up one to one with the source's is left as it is: `apply` refuses
+    a newly translated one (headings_that_differ).
     """
     source_slugs = iter(numbered_slugs([h for text in source_texts for _, h in heading_lines(text)]))
     translated_slugs = iter(numbered_slugs([h for text in translated_texts for _, h in heading_lines(text)]))
@@ -409,11 +416,22 @@ def keep_source_anchors(source_texts: list[str], translated_texts: list[str]) ->
             continue
         lines = text.splitlines(keepends=True)
         for (index, _), want, have in reversed(list(zip(headings, wanted, own))):
-            before = lines[index - 1].rstrip("\r\n") if index else ""
-            if want and want != have and not ANCHOR_RE.match(before):
-                lines.insert(index, f'<a id="{want}"></a>\n')
+            before = ANCHOR_RE.match(lines[index - 1].rstrip("\r\n")) if index else None
+            ending = lines[index][len(lines[index].rstrip("\r\n")):] or "\n"
+            if before and (before.group(1) != want or want == have):
+                del lines[index - 1]  # an earlier anchor that no longer fits
+                index -= 1
+            if want and want != have and not (before and before.group(1) == want):
+                lines.insert(index, f'<a id="{want}"></a>{ending}')
         out.append("".join(lines))
     return out
+
+
+def headings_that_differ(source_texts: list[str], translated_texts: list[str]) -> list[str]:
+    """The first heading of each source section whose translation has another number of headings."""
+    return [(heading_lines(source)[:1] or [(0, "(the text before the first heading)")])[0][1]
+            for source, text in zip(source_texts, translated_texts)
+            if len(heading_lines(source)) != len(heading_lines(text))]
 
 
 def broken_section_links(text: str) -> list[str]:
@@ -445,6 +463,14 @@ def cmd_apply(lang: str, path: str) -> None:
     _, old_sections = existing_sections(target)
     available = {s.sha: s.text for s in old_sections}
     available.update(zip(hashes["sections"], new_texts))
+    if posixpath.splitext(source.rel_path)[1].lower() in MARKDOWN_SUFFIXES:
+        by_sha = {s.sha: s.text for s in source.sections}
+        differ = headings_that_differ([by_sha[sha] for sha in hashes["sections"]], new_texts)
+        if differ:
+            raise LocalizeError(
+                f"the translation of {source.rel_path} has another number of headings than the source in: "
+                + "; ".join(differ) + "; keep every heading, one for one, in the work file, and run apply again"
+            )
 
     merged: list[Section] = []
     for section in source.sections:

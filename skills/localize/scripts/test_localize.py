@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import subprocess
 import sys
@@ -93,7 +94,9 @@ class CommandsTest(unittest.TestCase):
     def translate_work_file(self, marker: str) -> None:
         """Stand in for the AI: tag every line of the work file as translated."""
         lines = self.work_file.read_text(encoding="utf-8").splitlines(keepends=True)
-        translated = [line if line.startswith("<!--") else f"{marker} {line}" for line in lines]
+        # A heading stays a heading, and a code fence a fence, as a translator keeps them (#254).
+        translated = [line if line.startswith(("<!--", "```")) else re.sub(r"^(#{1,6} )?", lambda m: f"{m.group(0)}{marker} ", line, count=1)
+                      for line in lines]
         self.work_file.write_text("".join(translated), encoding="utf-8")
 
     def first_translation(self) -> None:
@@ -184,6 +187,15 @@ class CommandsTest(unittest.TestCase):
         self.assertIn('<a id="first"></a>\n## 最初\n', translation)
         self.assertIn('<a id="guide"></a>\n# ガイド\n', translation)
         self.assertEqual(self.run_script("status", "ja", "docs/GUIDE.md").stdout, "fresh docs/GUIDE.md\n")
+
+    def test_apply_refuses_a_work_file_that_lost_a_heading(self):
+        self.run_script("prepare", "ja", "docs/GUIDE.md")
+        self.work_file.write_text(self.work_file.read_text(encoding="utf-8").replace("## First\n", "First\n"), encoding="utf-8")
+        result = self.run_script("apply", "ja", "docs/GUIDE.md")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another number of headings than the source in: First", result.stderr)
+        self.assertTrue(self.work_file.exists())
+        self.assertFalse(self.target.exists())
 
     def test_image_links_that_are_urls_or_leave_the_repository_are_kept(self):
         text = "![u](https://example.com/a.png) ![r](/a.png) ![h](#a) ![o](../../a.png)\n"
@@ -347,6 +359,25 @@ class SectionAnchorTest(unittest.TestCase):
     def test_a_section_whose_headings_do_not_line_up_is_left_as_it_is(self):
         self.assertEqual(localize.keep_source_anchors(["## A\n\n### B\n"], ["## あ\n"]), ["## あ\n"])
 
+    def test_an_anchor_whose_numbering_changed_is_replaced(self):
+        # A reused section keeps the anchor of an earlier run; a new "## Notes" before it makes its slug notes-1.
+        out = localize.keep_source_anchors(["## Notes\n\na\n", "## Notes\n\nb\n"],
+                                           ["## 注記\n\na\n", '<a id="notes"></a>\n## 注記\n\nb\n'])
+        self.assertEqual(out[1], '<a id="notes-1"></a>\n## 注記\n\nb\n')
+
+    def test_details_of_the_slug(self):
+        self.assertEqual(localize.slug("Learn C#"), "learn-c")
+        self.assertEqual(localize.heading_lines("## Learn C#\n## Closed ##\n"), [(0, "Learn C#"), (1, "Closed")])
+        self.assertEqual(localize.slug("_it_ and snake_case"), "it-and-snake_case")
+        self.assertEqual(localize.slug("[bar][ref]"), "bar")
+
+    def test_the_anchor_keeps_the_line_ending(self):
+        out = localize.keep_source_anchors(["## Start\r\n"], ["## 開始\r\n"])
+        self.assertEqual(out, ['<a id="start"></a>\r\n## 開始\r\n'])
+
+    def test_sections_whose_headings_differ_are_named(self):
+        self.assertEqual(localize.headings_that_differ(["## A\n\n### B\n", "## C\n"], ["## あ\n", "## し\n"]), ["A"])
+
     def test_links_in_code_are_not_checked(self):
         self.assertEqual(localize.broken_section_links("`[x](#nowhere)`\n<!-- [y](#gone) -->\n"), [])
 
@@ -460,7 +491,8 @@ class FetchTest(unittest.TestCase):
         if self.work_file.exists():
             lines = self.work_file.read_text(encoding="utf-8").splitlines(keepends=True)
             self.work_file.write_text(
-                "".join(line if line.startswith("<!--") else f"{marker} {line}" for line in lines),
+                "".join(line if line.startswith(("<!--", "```")) else re.sub(r"^(#{1,6} )?", lambda m: f"{m.group(0)}{marker} ", line, count=1)
+                        for line in lines),
                 encoding="utf-8",
             )
             self.assertEqual(self.run_script("apply", "ja", self.source).returncode, 0)
