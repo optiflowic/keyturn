@@ -21,10 +21,10 @@ Based on requirements version <n>. Test report: <link to test-report.md>. Delive
 ## What you need to do
 
 <!-- Only what the client must do now. Usually: read the test report, do the checks we ask of you (if any), and tell us whether you accept the delivery. Trying the deliverable yourself is optional.
-When the delivery report lists criteria under "Criteria not met in this delivery", the first item names each of them, with the case and what the deliverable does now, in plain words, and asks the client to accept the delivery knowing them (ADR 0101 in keyturn's `docs/adr/`). Otherwise leave it out. -->
+When the delivery report lists criteria under "Criteria not met in this delivery", the first item names each of them, with the case and what the deliverable did in it when last checked (not checked again since), in plain words, and asks the client to accept the delivery knowing them (ADR 0101 in keyturn's `docs/adr/`). Otherwise leave it out. -->
 
 > [!IMPORTANT]
-> - <only when the delivery report lists criteria not met: know that <AC-<n>: short title> is not met in <the case>: <what the deliverable does now>; your acceptance includes it>
+> - <only when the delivery report lists criteria not met: know that <AC-<n>: short title> is not met in <the case>: <what it did when last checked; not checked again since>; your acceptance includes it>
 > - <for example: read the test report (about 20 minutes), do the 1 check below (about 5 minutes), and tell us in your own words whether you accept the delivery>
 
 ## Checks we ask of you

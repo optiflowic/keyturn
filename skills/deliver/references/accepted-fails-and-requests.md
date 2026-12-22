@@ -17,7 +17,7 @@ For each criterion and case, only the latest acceptance or withdrawal counts: an
 - **The `deliver` step's documents context**: every acceptance in effect, word for word, for "Criteria not met in this delivery" in the delivery report and the first item of "What you need to do" in the acceptance guide.
 - **Nobody else.** Never give these lines, or what they say, to `security-review` or `review`, nor to `spec`, `design`, or `conventions`: the reviews judge on their own, from their own inputs. `security-review` reads the test report as before; `review` still does not read it. This keeps the lines out of what each review is given. It does not keep them from what the reviews read anyway: `security-review` reads the test report, whose "Left out by the maintainer's decision" quotes them, and both reviews see QA's commits that leave tests out; nor does it stop a tool from showing a subagent other parts of the conversation (ADR 0101).
 
-A request for a round that has passed is not given again. A request for a role other than `implement` or `qa`, or with no round, is not one of these lines: stop and ask the maintainer.
+A request is given once, to the first run of its role after the line. A request for a role other than `implement` or `qa` is not one of these lines: stop and ask the maintainer.
 
 ## Applying an acceptance before `implement`
 
@@ -29,7 +29,7 @@ Run this from the `implement` step's "Before it", after its other checks and pro
 
 ## In step 5
 
-A row of the test report whose result is `fail (accepted: <case>, by the maintainer's decision)` does not send the work back when an acceptance in effect names that criterion and that case, in the same words. Any other failing row, of the same criterion too, a `not tested` row, a failed gate, and any finding of `security-review` or `review` rated medium or higher send it back as before; so does a row with that result that no acceptance in effect names (the report says the case was left out without a decision: stop and ask the maintainer instead of going on).
+A row of the test report whose result is `fail (accepted: <case>; <case>, by the maintainer's decision)` (one case or several, each separated by `; `) does not send the work back when, for each case it names, an acceptance in effect names that criterion and that case, in the same words. Any other failing row, of the same criterion too, a `not tested` row, a failed gate, and any finding of `security-review` or `review` rated medium or higher send it back as before; so does a row with that result that no acceptance in effect names (the report says the case was left out without a decision: stop and ask the maintainer instead of going on).
 
 ## After the `qa` step
 
@@ -37,4 +37,4 @@ For each acceptance in effect, the test report lists the tests left out for it u
 
 ## After the `deliver` step's documents
 
-The delivery report's "Criteria not met in this delivery" and the first item of the acceptance guide's "What you need to do" name every acceptance in effect, by its criterion and case, and nothing else; otherwise, stop and ask the maintainer.
+The delivery report's "Criteria not met in this delivery" and the first item of the acceptance guide's "What you need to do" name every acceptance in effect, by its criterion and case, and nothing else (with no acceptance in effect, the report's section is `None.` and the guide has no such item), and each says when the case was last checked and that it was not checked again since; otherwise, stop and ask the maintainer.

@@ -61,11 +61,11 @@ Name who did each check in plain words, as in the rows below, not with internal 
 
 <!--
 Each acceptance criterion that a line in the state file's "History" accepts as not met for one case, by the maintainer's decision, in effect at delivery (ADR 0101 in keyturn's `docs/adr/`), or "None."
-- One item per criterion and case: the criterion, the case that is not met, and what the deliverable does now in that case, in plain words, in the document language. Never the maintainer's reasons in internal terms.
+- One item per criterion and case: the criterion, the case that is not met, and what the deliverable did in that case when it was last checked, at which commit, and that it was not checked again since (the delivery may have changed it), in plain words, in the document language. Never the maintainer's reasons in internal terms.
 - The acceptance guide asks the client about each of them first ("What you need to do").
 -->
 
-- <AC-<n>: <short title>: in <the case>, <what the deliverable does now>>
+- <AC-<n>: <short title>: in <the case>, <what it did when last checked>; not checked again since>
 
 ## What was not verified
 

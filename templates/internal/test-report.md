@@ -31,7 +31,7 @@ Otherwise delete the note.
 
 <!--
 One row per acceptance criterion that is not removed.
-- Result is pass, fail, fail (accepted: <case>, by the maintainer's decision) (only for a case a line in the state file's "History" accepts as not met, with every other case of the criterion passing; ADR 0101 in keyturn's `docs/adr/`), partly tested (tests ran and passed for only part of the expected result, or in only some of the browsers the requirements name), or not tested. A "partly tested" or "not tested" row is also listed under "Untested areas" with what was not tested and why.
+- Result is pass, fail, fail (accepted: <case>, by the maintainer's decision) (several accepted cases of one criterion separated by `; `; only for a case a line in the state file's "History" accepts as not met, with every other case of the criterion passing; ADR 0101 in keyturn's `docs/adr/`), partly tested (tests ran and passed for only part of the expected result, or in only some of the browsers the requirements name), or not tested. A "partly tested" or "not tested" row is also listed under "Untested areas" with what was not tested and why.
 - "Tests" says where the tests for the criterion are (files or test names). QA's tests are only in the folders listed under "QA's tests" in design.md.
 Without a specification, use one row per observed behavior instead, with a short name in place of the AC-n ID.
 -->
@@ -126,7 +126,7 @@ Each test QA left out for a case that a line in the state file's "History" accep
 - For each case, what the deliverable did in it when the test last ran, from "Failures" of the report before the leaving-out, or that no earlier report has it.
 -->
 
-- `<test file>`: `<test name>`, left out in `<commit>` for: `criterion AC-<n> not met in this delivery (<case>), by the maintainer's decision: <why>`. Last observed in that case: <what the deliverable did>
+- `<test file>`: `<test name>`, left out in `<commit>` for: `criterion AC-<n> not met in this delivery (<case>), by the maintainer's decision: <why>`. Last observed in that case, at `<the developer's head that run tested>`, not checked since: <what the deliverable did>
 
 ## Working tree after the run
 
