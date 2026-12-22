@@ -1,6 +1,6 @@
 # 0071. `AGENTS.md` and each `SKILL.md` have a size limit that a test checks; what only some sessions need lives in files of its own
 
-- Status: accepted
+- Status: accepted; "put steps a role rarely takes in the skill's `references/`" superseded by [0099](0099-references-hold-what-one-step-reads.md)
 - Date: 2026-11-28
 
 ## Context
