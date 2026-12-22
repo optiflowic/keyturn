@@ -464,7 +464,7 @@ def prose(text: str) -> str:
             lines.append("\n")
         open_fence = fence
     text = re.sub(r"<!--[\s\S]*?-->", "", "".join(lines))
-    return "".join(re.sub(r"(`+)[\s\S]*?\1", "", block) for block in re.split(r"(\n[ \t]*\n)", text))
+    return "".join(re.sub(r"(`+)[\s\S]*?\1", "", block) for block in re.split(r"(\r?\n[ \t]*\r?\n|\r[ \t]*\r)", text))
 
 
 def headings_that_differ(source_texts: list[str], translated_texts: list[str]) -> list[str]:

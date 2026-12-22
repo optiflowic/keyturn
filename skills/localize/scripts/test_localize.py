@@ -403,6 +403,11 @@ class SectionAnchorTest(unittest.TestCase):
         text = "## あ\n\none ` tick\n\n[x](#gone)\n\nanother ` tick\n"
         self.assertEqual(localize.broken_section_links(text), ["gone"])
 
+    def test_inline_code_does_not_span_paragraphs_with_crlf(self):
+        text = "## あ\r\n\r\none ` tick\r\n\r\n[x](#gone)\r\n\r\nanother ` tick\r\n"
+        self.assertEqual(localize.broken_section_links(text), ["gone"])
+        self.assertEqual(localize.broken_section_links(text.replace("\r\n\r\n", "\r\n \t\r\n")), ["gone"])
+
     def test_marks_are_kept_in_slugs(self):
         self.assertEqual(localize.slug("हिंदी"), "हिंदी")
 
