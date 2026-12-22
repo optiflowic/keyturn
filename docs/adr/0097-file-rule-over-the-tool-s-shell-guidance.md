@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-22
+- Relates to: [0036](0036-minimal-permission-rules.md), [0041](0041-agents-push-task-branches-and-open-pull-requests.md), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)
 
 ## Context
 
@@ -27,6 +28,7 @@ Option 1.
 
 ## Reasons
 
+- ADR 0036 kept the recommended rules minimal so that they would not get in the way of the skills, and ADR 0041 and ADR 0088 added only what guards the remote and the credentials. These rules get in the way of no skill either (no skill tells a role to run them), and they guard a rule every role already has; what they cost falls on the person's own sessions, and the README says so.
 - A deny rule holds whatever guidance the context carries; the sentence in the definitions tells the role why, and which tool to use instead, so that a denied command is not retried in another form (each definition already says not to).
 - The deny rules match the commands as Claude Code splits a compound command, so `git show <commit>:<path> | grep x` is denied for its `grep` while `git show` alone runs. That is what the rule asks: read the file with Read.
 - Discarding a back-translation costs one more small translation; editing one could leave part of the inserted text, or cut part of the translation, and the client would confirm it.
@@ -36,4 +38,6 @@ Option 1.
 - In a project with the recommended rules, the person's own Claude Code sessions are denied the same commands. The adapter's README says so; a person who does not want it removes those rules (the roles then rely on the sentence alone).
 - A profile's tools run by the gate are not affected: the gate runs them as its own subprocesses.
 - If a skill ever needs one of these commands, it must use a file operation instead, or this ADR is revisited.
+- The rules are a partial guard: a path (`/usr/bin/grep`), a wrapper (`command`, `env`, `xargs`), other flag orders of `perl`, and an interpreter (`python3 -c`) get round them, as does a redirection. The sentence in the definitions carries those cases.
+- `Bash(find * -delete)` and `Bash(find * -delete *)` (ADR 0059) are now covered by `Bash(find *)`; they stay, so that removing these rules keeps the guard against recursive deletes.
 - A hook (option 2) stays possible if the deny rules prove too broad for the person's own work.
