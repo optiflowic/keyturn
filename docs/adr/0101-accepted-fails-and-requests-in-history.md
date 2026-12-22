@@ -19,11 +19,12 @@ Two limits shape the answer. The gate fails a failing test, so an accepted case 
 
 Option 1.
 
-- **The lines.** `resume` records three new decisions in the brackets of a `resumed:` line, only when the person says the maintainer made them, and only while the current step is `implement`, `qa`, `security-review`, or `review`:
+- **The lines.** `resume` records three new decisions in the brackets of a `resumed:` line, only when the person says the maintainer made them, and only while the current step is `implement` (after the work went back, the stop at the rework limit included) or `qa`:
   - `criterion AC-<n> not met in this delivery (<case>), by the maintainer's decision: <why>`: exactly one criterion and one case. A decision that names no case, several criteria, every failure, or a review finding is not recorded: `resume` stops and asks.
   - `withdraw acceptance of AC-<n> (<case>), by the maintainer's decision: <why>`: it ends the acceptance of the same criterion and case. Per criterion and case, the latest line counts.
   - `request for <implement | qa> in round <n>, by the maintainer's decision: <what>`. A request for `security-review` or `review` is not recorded.
 - **QA.** The one exception to "never weaken, skip, or disable a test": QA leaves out the tests of exactly the accepted case, in a commit of their own. A test that also checks other cases is split so that they stay checked, or QA stops when it cannot split it. A test that was there before the task is never removed. The test report lists each test left out (file, name, commit, the line), and what the deliverable last did in that case. The row is `fail (accepted: <case>, by the maintainer's decision)` only when every other case passes. On a withdrawal, QA restores the tests from the content before the commit that left them out, never rewriting them, and stops if the file changed since.
+- **QA first.** When an acceptance or a withdrawal is recorded after QA's last run, `deliver` runs `qa` before `implement`, without counting a round, and judges step 5 again with the new report: the work goes on, or goes back in the same round. After a failed gate, `qa` cannot run, and the task stops for the maintainer.
 - **Step 5.** Such a row does not send the work back when an acceptance in effect names its criterion and case. Every other failure, of the same criterion too, a failed gate, and every finding of `security-review` or `review` rated medium or higher still send it back.
 - **Who is given what.** `qa` gets the acceptances in effect, the new withdrawals, and its requests; `implement` gets its requests; the `deliver` step's documents context gets the acceptances. `security-review` and `review` get none of them; `security-review` reads the test report as before, and `review` still does not.
 - **The client.** The delivery report has "Criteria not met in this delivery", and the acceptance guide names each of them first in "What you need to do", in the client's words: the criterion, the case, and what the deliverable does now. The client's acceptance covers them; no separate card is sent.
@@ -36,6 +37,6 @@ Option 1.
 
 ## Consequences
 
-- **A limit on independence.** Keeping these lines out of what `security-review` and `review` are given does not guarantee that they never see them: in the run of #63 and in the second run of depwatch, subagents saw parts of the conversation that were not given to them. Until roles run in contexts that share nothing with the orchestrating session, the reviews' independence rests partly on the tool.
+- **A limit on independence.** Keeping these lines out of what `security-review` and `review` are given does not keep the conclusion from them: `security-review` reads the test report, which quotes the line, and both see QA's commits that leave tests out. Nor does it guarantee that they never see what was not given: in the run of #63 and in the second run of depwatch, subagents saw parts of the conversation that were not given to them. Until roles run in contexts that share nothing with the orchestrating session, the reviews' independence rests partly on the tool.
 - Where a request has no place among these forms, the task stops for the maintainer (#253).
 - A criterion accepted as not met stays in the requirements; a later task, or a change request, delivers it.

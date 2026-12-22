@@ -12,12 +12,20 @@ The current round is one more than the count in `Rework`. For each criterion and
 
 ## Who gets them
 
-- **`qa`**: every acceptance in effect, and every withdrawal recorded since `qa` last ran, word for word, with the base (its skill's "A fail the maintainer accepted"); and the requests for `qa` in the current round.
+- **`qa`**: every acceptance in effect, and every withdrawal recorded after the newest commit listed as `qa` in "Commits" ("since `qa` last ran"), word for word, with the base (its skill's "A fail the maintainer accepted"); and the requests for `qa` in the current round.
 - **`implement`**: the requests for `implement` in the current round, word for word. Never the acceptances: the developer fixes what the report says fails, and an accepted case is not reported as failing.
 - **The `deliver` step's documents context**: every acceptance in effect, word for word, for "Criteria not met in this delivery" in the delivery report and the first item of "What you need to do" in the acceptance guide.
-- **Nobody else.** Never give these lines, or what they say, to `security-review` or `review`, nor to `spec`, `design`, or `conventions`: the reviews judge on their own, from their own inputs. `security-review` reads the test report as before; `review` still does not read it. (This keeps them out of what each role is given; it does not stop a tool from showing a subagent other parts of the conversation, ADR 0101.)
+- **Nobody else.** Never give these lines, or what they say, to `security-review` or `review`, nor to `spec`, `design`, or `conventions`: the reviews judge on their own, from their own inputs. `security-review` reads the test report as before; `review` still does not read it. This keeps the lines out of what each review is given. It does not keep them from what the reviews read anyway: `security-review` reads the test report, whose "Left out by the maintainer's decision" quotes them, and both reviews see QA's commits that leave tests out; nor does it stop a tool from showing a subagent other parts of the conversation (ADR 0101).
 
 A request for a round that has passed is not given again. A request for a role other than `implement` or `qa`, or with no round, is not one of these lines: stop and ask the maintainer.
+
+## Applying an acceptance before `implement`
+
+When the current step is `implement` and a resume line with an acceptance or a withdrawal comes after the newest commit listed as `qa` in "Commits", QA's last report was written without it. Before `implement` runs:
+
+1. If the `implement` row's "Notes" say `gate failed` (the developer's last head did not pass the gate, so `qa` cannot run on it), stop, waiting for the maintainer, with `Can continue: when the maintainer decides: an acceptance was recorded after a failed gate: <the failing checks, in one line>`; at the rework limit, as "After the rework limit" in the `implement` step says.
+2. Otherwise, run `qa` in a context of its own ("Before every step" first), on the developer's head in the `implement` row's "Commit", and give it what the `qa` step gives it, these lines included. Check what it left as "After the `qa` step" below, and as step 4 ("Record a step") says in its items 1 and 2; list each commit as `qa`; set the `qa` row's "Output", "Commit", and "Notes" from the new report, leave every row's status as it is, and check, commit (`chore(state): record QA's run for an acceptance of <task>`), and push the state file. This run does not count toward `Rework`.
+3. Then judge step 5 again with the new test report, and the security review and the review already there, when the heads they reviewed are that same developer's head (their reports' "Reviewed change"); otherwise run `security-review` and `review` on it first, as their steps say, without changing the rows of the steps before them. Step 5 then decides in the same round: when it sends the work back, set no row and add nothing to `Rework` (the round already counts), and run `implement`; at the rework limit, stop again as step 5 says. When it does not, set `implement`, `qa`, `security-review`, and `review` to done with the commits and reports they have, check and commit the state file (`chore(state): go on with the deliver step of <task>`), and go on with the `deliver` step.
 
 ## In step 5
 
