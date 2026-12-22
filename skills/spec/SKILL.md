@@ -146,6 +146,7 @@ Applies when `design` asks how an approved criterion is read, or says that no de
 
 ## When inputs are missing
 
+- **A file in `references/` it names cannot be read**: stop and report it; never do that part from memory.
 - **No request**: ask the client what they want built.
 - **No `keyturn/config.json`**: create it with the `project-config` skill, by asking the client, then go on (step 1). Do not guess the language.
 - **No templates**: stop and report it; the documents must follow keyturn's templates.

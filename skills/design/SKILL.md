@@ -257,6 +257,7 @@ Applies once the first `implement` step has started, when you are asked to answe
 
 ## When inputs are missing
 
+- **A file in `references/` it names cannot be read**: stop and report it; never do that part from memory.
 - **No `keyturn/config.json`**: create it with the `project-config` skill, by asking the client, then go on. Do not guess the language.
 - **No `requirements.md`, or no approval**: do not design from guesses. Ask for requirements to be written and approved with the `spec` skill first. If a person running this skill on its own declines and gives you what to build in another form, design from that, write "Based on: <what you were given>, not approved requirements" instead of the version line in every output, list the misuse cases yourself in step 5, and say in the design summary that the requirements were not approved. Say that `deliver` will not take this design in: it can be delivered only after requirements are approved with `spec` and the design is updated to be based on them ("Changing the design"). The person may still use `implement` on its own with it; its handoff notes then say that they are not based on approved requirements. Running inside `deliver`, there is no such fallback: stop and ask for approved requirements.
 - **No profile**: step 3.

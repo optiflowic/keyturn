@@ -194,6 +194,7 @@ When the developer has fixed a failure, or the requirements have changed:
 
 ## When inputs are missing
 
+- **A file in `references/` it names cannot be read**: stop and report it; never do that part from memory.
 - **No `requirements.md`, or no approval**: do not invent the specification. Ask whether requirements should be written and approved with the `spec` skill first. If a person running this skill on its own wants tests anyway, test the current behavior instead, as `references/without-requirements.md` says. Running inside `deliver`, there is no such exception: stop and ask for approved requirements.
 - **No `keyturn/config.json`**: when there are requirements to check, create it with the `project-config` skill, by asking the client, then go on. Without requirements, it is not needed.
 - **No handoff notes, or no "How to run"**: ask whoever runs QA how to build, start, and test the deliverable. You may also read the repository's README and its build files (for example, `package.json` scripts, `go.mod`, a `Makefile`) for the commands, but never its source code. If it still cannot be run, write the report with every criterion "not tested", reason "the deliverable could not be run", and report it to the developer.
