@@ -577,9 +577,9 @@ def history_status_problems(state: StateFile, status: str, reason: str | None) -
     if status == "stopped":
         if kinds[-1] != "stopped":
             return [f'History: the last line should be "stopped: <reason>, in <step>" when Status is stopped, not "{kinds[-1]}"']
-        stopped_reason = state.history_texts[-1].split(", in ", 1)[0].strip()
-        if reason and reason != "none" and stopped_reason != reason:
-            return [f'History: the last "stopped" line should give the reason in "Stopped because", "{reason}", not "{stopped_reason}"']
+        text = state.history_texts[-1]
+        if reason and reason != "none" and not (text == reason or re.match(rf"{re.escape(reason)}[,:( ]", text)):
+            return [f'History: the last "stopped" line should start with the reason in "Stopped because", "{reason}": "stopped: {text}"']
     elif "stopped" in kinds:
         last_stop = len(kinds) - 1 - kinds[::-1].index("stopped")
         if "resumed" not in kinds[last_stop + 1:]:

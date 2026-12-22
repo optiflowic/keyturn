@@ -411,8 +411,26 @@ class ConsistencyTest(unittest.TestCase):
     def test_the_stopped_line_gives_the_reason_of_the_stop(self):
         problems = check(STOPPED.replace("- Stopped because: usage limit", "- Stopped because: waiting for the maintainer")
                          .replace("- Can continue: after 2026-11-08T15:30Z", "- Can continue: when the maintainer decides: what to do"))
-        self.assertIn('History: the last "stopped" line should give the reason in "Stopped because", '
-                      '"waiting for the maintainer", not "usage limit"', problems)
+        self.assertIn('History: the last "stopped" line should start with the reason in "Stopped because", '
+                      '"waiting for the maintainer": "stopped: usage limit, in implement (5-hour window at 80%, resets at '
+                      '2026-11-08T15:30Z)"', problems)
+
+    def test_the_stopped_line_may_say_more_after_the_reason(self):
+        error = (STOPPED.replace("- Stopped because: usage limit", "- Stopped because: error")
+                 .replace("- Can continue: after 2026-11-08T15:30Z", "- Can continue: now"))
+        for line in ("error, in implement (git push failed)", "error: push rejected, in the remote, in implement",
+                     "error (the gate script crashed)", "error"):
+            with self.subTest(line=line):
+                text = error.replace("stopped: usage limit, in implement (5-hour window at 80%, resets at 2026-11-08T15:30Z)",
+                                     f"stopped: {line}")
+                self.assertEqual(check(text), [])
+        self.assertTrue(check(error.replace("stopped: usage limit, in implement", "stopped: errors, in implement")))
+
+    def test_stopped_resumed_and_stopped_again(self):
+        again = STOPPED.rstrip("\n") + ("\n- 2026-11-08T15:41Z: resumed: in implement, from commit `4f8d2c0`"
+                                        "\n- 2026-11-08T18:02Z: stopped: usage limit, in implement (5-hour window at 80%, "
+                                        "resets at 2026-11-08T20:30Z)\n")
+        self.assertEqual(check(again.replace("after 2026-11-08T15:30Z", "after 2026-11-08T20:30Z")), [])
 
     def test_a_running_task_has_a_resumed_line_after_its_last_stop(self):
         running = (STOPPED.replace("- Status: stopped", "- Status: running")
