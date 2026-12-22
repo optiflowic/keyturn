@@ -426,6 +426,11 @@ class ConsistencyTest(unittest.TestCase):
                 self.assertEqual(check(text), [])
         self.assertTrue(check(error.replace("stopped: usage limit, in implement", "stopped: errors, in implement")))
 
+    def test_a_stopped_line_without_a_reason(self):
+        text = STOPPED.replace("stopped: usage limit, in implement (5-hour window at 80%, resets at 2026-11-08T15:30Z)", "stopped:")
+        self.assertIn('History: the last "stopped" line has no reason; it should start with "usage limit", from "Stopped because"',
+                      check(text))
+
     def test_stopped_resumed_and_stopped_again(self):
         again = STOPPED.rstrip("\n") + ("\n- 2026-11-08T15:41Z: resumed: in implement, from commit `4f8d2c0`"
                                         "\n- 2026-11-08T18:02Z: stopped: usage limit, in implement (5-hour window at 80%, "
