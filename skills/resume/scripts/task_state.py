@@ -319,6 +319,7 @@ class StateFile:
     open_questions: list[str]
     history_kinds: list[str]
     title_task: str | None = None
+    history_texts: list[str] = dataclass_field(default_factory=list)  # what follows "<kind>: " on each History line, in order
     commits: list[tuple[int, str, str]] = dataclass_field(default_factory=list)  # (line, hash without backticks, role) of each line in its form
 
 
@@ -500,6 +501,7 @@ def check_history(lines: list[tuple[int, str]], template: Template, state: State
         if kind not in template.history_kinds:
             problems.append(f'line {number}: "{kind}" should be one of: {", ".join(template.history_kinds)}')
         state.history_kinds.append(kind)
+        state.history_texts.append(match.group(2)[len(kind) + 1:].strip())
     if state.history_kinds and state.history_kinds[0] != "started":
         problems.append(f'History: the first line should be "started", not "{state.history_kinds[0]}"')
     return problems
@@ -542,6 +544,7 @@ def consistency_problems(state: StateFile, file_name: str | None) -> list[str]:
             problems.append('field "Stopped because": should give the reason when Status is stopped, not "none"')
         if status == "running" and reason not in (None, "none"):
             problems.append(f'field "Stopped because": should be "none" when Status is running, not "{reason}"')
+        problems += history_status_problems(state, status, reason)
         if step and step != "none" and state.steps:
             problems += current_step_problems(state, step)
 
@@ -564,6 +567,24 @@ def consistency_problems(state: StateFile, file_name: str | None) -> list[str]:
         elif not any(re.search(rf"\b{re.escape(waited_for)}\b", line) for line in state.open_questions):
             problems.append(f'Open questions: should list "{waited_for}", which the task waits for')
     return problems
+
+
+def history_status_problems(state: StateFile, status: str, reason: str | None) -> list[str]:
+    """A stop and a resume are both on History's last lines, so that deliver and resume can read where the task is (#255)."""
+    kinds = state.history_kinds
+    if not kinds:
+        return []
+    if status == "stopped":
+        if kinds[-1] != "stopped":
+            return [f'History: the last line should be "stopped: <reason>, in <step>" when Status is stopped, not "{kinds[-1]}"']
+        stopped_reason = state.history_texts[-1].split(", in ", 1)[0].strip()
+        if reason and reason != "none" and stopped_reason != reason:
+            return [f'History: the last "stopped" line should give the reason in "Stopped because", "{reason}", not "{stopped_reason}"']
+    elif "stopped" in kinds:
+        last_stop = len(kinds) - 1 - kinds[::-1].index("stopped")
+        if "resumed" not in kinds[last_stop + 1:]:
+            return ['History: the last "stopped" line should be followed by a "resumed" line when Status is running']
+    return []
 
 
 DOCUMENT_ROLES = ("spec", "design", "conventions")

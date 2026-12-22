@@ -80,6 +80,9 @@ WAITING = (
     .replace("| implement | in progress | | | second round |", "| implement | not started | | | |")
     .replace("None.", "- [decision card 2](../../client/decision-card-2.md): which sign-in to use. "
                       "Waiting since 2026-11-08T03:20Z. Blocks: design and every later step")
+    # Its History ends with the stop it is in (#255).
+    .replace("- 2026-11-08T06:02Z: resumed: in design, from commit `7c9e011`\n"
+             "- 2026-11-08T12:48Z: stopped: usage limit, in implement (5-hour window at 80%, resets at 2026-11-08T15:30Z)\n", "")
 )
 
 # Stopped in merge, waiting for the client to accept the delivery, as item 2 of deliver's merge step writes it.
@@ -394,8 +397,39 @@ class ConsistencyTest(unittest.TestCase):
         problems = check(ACCEPTING.replace("Blocks: merge", "Blocks: shipping"))
         self.assertTrue(any("shipping" in problem for problem in problems), problems)
 
+    def test_a_stop_needs_its_stopped_line_last_in_history(self):
+        # #255: a stop recorded in the fields without its "stopped" line in History.
+        without_line = STOPPED.replace(
+            "- 2026-11-08T12:48Z: stopped: usage limit, in implement (5-hour window at 80%, resets at 2026-11-08T15:30Z)\n", "")
+        self.assertIn('History: the last line should be "stopped: <reason>, in <step>" when Status is stopped, not "resumed"',
+                      check(without_line))
+        only_started = WAITING.replace(
+            "- 2026-11-08T03:20Z: stopped: waiting for the client, in design (decision cards 1 and 2)\n", "")
+        self.assertIn('History: the last line should be "stopped: <reason>, in <step>" when Status is stopped, not "started"',
+                      check(only_started))
+
+    def test_the_stopped_line_gives_the_reason_of_the_stop(self):
+        problems = check(STOPPED.replace("- Stopped because: usage limit", "- Stopped because: waiting for the maintainer")
+                         .replace("- Can continue: after 2026-11-08T15:30Z", "- Can continue: when the maintainer decides: what to do"))
+        self.assertIn('History: the last "stopped" line should give the reason in "Stopped because", '
+                      '"waiting for the maintainer", not "usage limit"', problems)
+
+    def test_a_running_task_has_a_resumed_line_after_its_last_stop(self):
+        running = (STOPPED.replace("- Status: stopped", "- Status: running")
+                   .replace("- Stopped because: usage limit", "- Stopped because: none")
+                   .replace("- Can continue: after 2026-11-08T15:30Z", "- Can continue: not applicable"))
+        self.assertIn('History: the last "stopped" line should be followed by a "resumed" line when Status is running',
+                      check(running))
+        resumed = running.rstrip("\n") + "\n- 2026-11-08T15:41Z: resumed: in implement, from commit `4f8d2c0`\n"
+        self.assertEqual(check(resumed), [])
+        never_stopped = (running.replace("- 2026-11-08T03:20Z: stopped: waiting for the client, in design (decision cards 1 and 2)\n", "")
+                         .replace("- 2026-11-08T06:02Z: resumed: in design, from commit `7c9e011`\n", "")
+                         .replace("- 2026-11-08T12:48Z: stopped: usage limit, in implement (5-hour window at 80%, resets at 2026-11-08T15:30Z)\n", ""))
+        self.assertEqual(check(never_stopped), [])
+
     def test_waiting_for_the_maintainer_says_what_they_decide(self):
         text = (WAITING.replace("- Stopped because: waiting for the client", "- Stopped because: waiting for the maintainer")
+                .replace("stopped: waiting for the client, in design", "stopped: waiting for the maintainer, in design")
                 .replace("- Can continue: when the client answers: decision card 2", "- Can continue: when the maintainer decides: whether to go on without R-3"))
         self.assertEqual(check(text), [])
         problems = check(text.replace("when the maintainer decides: whether to go on without R-3", "now"))
