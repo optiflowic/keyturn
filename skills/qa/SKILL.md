@@ -113,7 +113,7 @@ When the deliverable has screens, every acceptance criterion in scope whose "Whe
 
 #### The look
 
-When the deliverable has screens, every look criterion in scope is checked on the pages in a real browser (ADR 0069): read `references/the-look.md` and follow it.
+When the deliverable has screens, every look criterion in scope is checked on the pages in a real browser (ADR 0069): read `references/the-look.md` and follow it, and the item "In every named browser" of `references/criteria-on-the-screens.md`, which says which browsers are named ("every named browser" and the "Browsers" row below mean those).
 
 ### 6. Run the tests
 

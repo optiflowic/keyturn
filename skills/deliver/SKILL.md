@@ -123,10 +123,10 @@ After each step, check what it left, then record it.
 
 1. **What it committed.** `git status --porcelain` must print nothing: a role commits everything it writes. If it prints anything, follow "Interrupted outputs". List the step's commits: `git rev-list --reverse <the head before the step>..HEAD`. A step with no commit is right only for a rerun of `security-review` or `review` that found the same (it gives the commit of its earlier report), for a step that waits (`design`), and for a `design` step done without a new commit, by the maintainer's decision to go on without sending the summary or on a rerun that finds it already `sent for information on <date>` (its "Commit" is the newest commit listed as `design`'s); any other step with no commit: stop and ask the maintainer.
 2. **Approved input, and the reports' form.** If an output of the step says that it is not based on approved requirements, or the test report says `Specification: none`, stop and ask the maintainer: such an output is never taken in. After `security-review` or `review`, run `conditions.sh --report keyturn/internal/<the step>.md`, which reads the report as the merge conditions do (ADR 0079). When it does not print `ok`, the report is not taken in either: the conditions would never hold on it, and only its role writes it. Set the row to `in progress` with the step's commits in "Commit" and "report form: <what it printed, in one line>" in "Notes" ("report check could not run: ..." for its exit 2), then stop in that step ("Stopping"), waiting for the maintainer, with `Can continue: when the maintainer decides: the <step> report's form: <what it printed, in one line>`. After its exit 1, a plain resume runs the step again, as a rerun, which writes the report again and checks it; after its exit 2, the check itself could not run, and a rerun helps only once the maintainer has put right what it printed.
-3. **The row.** Set it to `done` (or as the step says above), with links to its outputs, the step's last commit (or the earlier report's commit it gave) in "Commit", and a few words in "Notes" (for example "gate passed", "3 of 9 criteria fail", "1 high, 2 low").
+3. **The row.** Set it to `done` (or as the step's entry says), with links to its outputs, the step's last commit (or the earlier report's commit it gave) in "Commit", and a few words in "Notes" (for example "gate passed", "3 of 9 criteria fail", "1 high, 2 low").
 4. **The commits**: add the lines "The commits" says.
 5. **The fields.** `Current step`: the next step that is neither done nor skipped. `Updated`: now. "Summary": where the task is, in one or two lines a client could follow.
-6. Run `task_state.py check <the state file>` until it prints `ok`, and commit the state file alone, as in step 1, with the message `chore(state): record <step> of <task>`. Then push ("Pushing").
+6. Run `task_state.py check <the state file>` until it prints `ok`, and commit the state file alone, with the message `chore(state): record <step> of <task>`: `git add -- <the state file>`, then `git commit -m "<message>" -- <the state file>`, as every state commit is made. Then push ("Pushing").
 
 ### 5. Send the work back, or go on
 
@@ -177,7 +177,7 @@ In item 3 of the `merge` step, and after `merge.py`: read `references/finishing.
 
 ### Pushing
 
-The task's branch is on `origin` at every step boundary (ADR 0041). Whenever this file says to push, or to open the pull request, read `references/pushing.md` and follow it.
+The task's branch is on `origin` at every step boundary (ADR 0041). Whenever this file says to push, or to open the pull request, and when `resume` posts the reviews ("Posting the reviews"), read `references/pushing.md` and follow it.
 
 ### Interrupted outputs
 
@@ -185,7 +185,7 @@ Applies when `git status --porcelain` prints anything before or after a step (st
 
 ### The commits
 
-**`<base>`**, the base of the gate and of the reviews, is where the task branch left the default branch: `git merge-base <default branch> HEAD`, with the default branch found as in step 1 (item 2 of `references/starting-a-task.md`; ADR 0032). Since the default branch is never merged into the task branch, it does not move during the task, and no commit on the branch can move it. Never take it from the state file. A ref can still be moved by anyone who can write to the repository, so check it against the branch's history: it must be the first parent of the commit that added the state file (`git log --diff-filter=A --reverse --format=%H -- <the state file>`, the first line; then `git rev-parse <that commit>^`). If they differ, stop and ask the maintainer.
+**`<base>`**, the base of the gate and of the reviews, is where the task branch left the default branch: `git merge-base <default branch> HEAD`, with the default branch the remote ref that `git symbolic-ref --short refs/remotes/origin/HEAD` names, as in step 1 (ADR 0032). Since the default branch is never merged into the task branch, it does not move during the task, and no commit on the branch can move it. Never take it from the state file. A ref can still be moved by anyone who can write to the repository, so check it against the branch's history: it must be the first parent of the commit that added the state file (`git log --diff-filter=A --reverse --format=%H -- <the state file>`, the first line; then `git rev-parse <that commit>^`). If they differ, stop and ask the maintainer.
 
 **The lines.** Every state commit lists, under "Commits", the commits after the newest one already listed (or after `<base>`, for the first), each with the step it belongs to. How to write each line and how to decide its step: read `references/listing-commits.md` and follow it, every time.
 
@@ -195,7 +195,7 @@ Applies when `git status --porcelain` prints anything before or after a step (st
 
 - **No Git repository**: stop and report it; the task's state and every step's outputs are commits.
 - **No request** for a new task: ask the client what they want built.
-- **No `keyturn/config.json`**: step 1.6. **No `parts`**: before `conventions`, stop and ask (step 3).
+- **No `keyturn/config.json`**: item 6 of `references/starting-a-task.md` (step 1). **No `parts`**: before `conventions`, stop and ask (step 3).
 - **No state file on a task `resume` continues**: stop and report it; `resume` should not have continued.
 - **A role skill, a script, the gate, or the template is missing**: stop and report it before the step that needs it. A step is never done by hand in its place.
 - **No usage check** for the tool you run in: step 2.1.
