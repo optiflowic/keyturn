@@ -79,6 +79,15 @@ class AgentDefinitions(unittest.TestCase):
                 self.assertEqual(tools, TOOLS[path.stem])
                 self.assertNotIn("disallowedTools", fields)
 
+    def test_every_role_has_the_file_tools_and_puts_the_file_rule_over_the_shell_guidance(self):
+        # ADR 0097: auto mode suggests cat, sed, and heredocs; the definitions say the skill's rule wins (#252).
+        for path in sorted(AGENTS.glob("*.md")):
+            with self.subTest(agent=path.stem):
+                self.assertTrue({"Read", "Grep", "Glob", "Edit", "Write"} <= set(TOOLS[path.stem]))
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("wins over the tool's general guidance on using the shell", text)
+                self.assertIn("never through Bash (ADR 0097", text)
+
     def test_skills_are_namespaced_and_exist(self):
         for path in sorted(AGENTS.glob("*.md")):
             with self.subTest(agent=path.stem):

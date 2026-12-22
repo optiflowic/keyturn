@@ -112,4 +112,5 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0094](0094-design-decides-the-repository-s-shape.md) | The design decides the repository's shape from the project's scale, its team, and how it runs, and a design for several repositories stops the task | accepted |
 | [0095](0095-criteria-walked-through-the-design-before-it-is-sent.md) | Every acceptance criterion is walked through the design before it is sent, and one that does not fit is settled first | accepted |
 | [0096](0096-three-stages-between-the-mvp-and-the-numbered-phases.md) | Three stages come between the MVP and the numbered phases: stabilization, security, then working as a team | accepted |
+| [0097](0097-file-rule-over-the-tool-s-shell-guidance.md) | The roles' file rule wins over the tool's shell guidance, and a back-translation with other text in it is redone | accepted |
 | [0099](0099-references-hold-what-one-step-reads.md) | A skill's `references/` may hold what only one step reads, also on every run | accepted |
