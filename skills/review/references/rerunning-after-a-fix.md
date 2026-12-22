@@ -1,6 +1,6 @@
 # Rerunning after a fix
 
-Part of the `review` skill. Read it only when its `SKILL.md` says ("Rerunning after a fix", when the developer has fixed findings and the review runs again). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
+Part of the `review` skill. Read it on every run, as its `SKILL.md` says ("Rerunning after a fix"): its second item on a first run too, and all of it when the review runs again. Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
 
 When the developer has fixed findings and the review runs again:
 

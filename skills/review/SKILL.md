@@ -125,7 +125,7 @@ This skill does not write the task's state file, and does not send anything to t
 
 ### Rerunning after a fix
 
-When the review runs again (an earlier report exists, after fixes or otherwise): read `references/rerunning-after-a-fix.md` and follow it, together with the steps above.
+Read `references/rerunning-after-a-fix.md` on every run, after step 1: its second item checks the changes to this skill's own report, on a first run too. The rest of it applies when the review runs again (an earlier report exists, after fixes or otherwise), together with the steps above.
 
 ## When inputs are missing
 
