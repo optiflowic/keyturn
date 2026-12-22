@@ -31,6 +31,6 @@ Nothing else is left out, weakened, skipped, or disabled. A failure of the same 
 
 For each test that an earlier report lists under "Left out by the maintainer's decision" for that criterion and case:
 
-1. Restore it from the content before the commit that left it out (`git show <that commit>^:<path>`), word for word; never write it again. When a split test is restored, the whole file goes back to that content, so the test of the other cases that the split made goes away with it.
+1. Restore it from the content before the commit that left it out (`git show <that commit>^:<path>`), word for word; never write it again. Every file that commit changed goes back to its content before it, and a file it added is removed, so the test of the other cases that a split made goes away with it, wherever it was.
 2. If a later commit changed that file, restoring it would undo that change too: stop and report it for the maintainer, and change nothing.
 3. Commit the restoring alone, with `test(qa): restore the tests of AC-<n> (<case>), as the maintainer withdrew the acceptance`. Then run every test as step 6 says. A failure is an ordinary `fail`, and the report no longer lists the case under "Left out by the maintainer's decision".
