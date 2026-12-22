@@ -29,10 +29,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import posixpath
 import re
 import subprocess
+import unicodedata
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -357,6 +359,133 @@ def point_images_at_repository(text: str, rel_path: str, lang: str) -> str:
     return "".join(out)
 
 
+ANCHOR_RE = re.compile(r'^<a id="([^"]+)"></a>$')
+LINK_TO_SECTION_RE = re.compile(r"\]\(\s*<?#([^)\s>]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
+
+
+def heading_lines(text: str) -> list[tuple[int, str]]:
+    """The index and the text of each ATX heading line outside code fences."""
+    found, open_fence = [], None
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if open_fence is None and HEADING_RE.match(line):
+            text = re.sub(r"^ {0,3}#{1,6}", "", line.rstrip("\r\n"))
+            found.append((index, re.sub(r"(^|\s)#+\s*$", "", text).strip()))  # a closing sequence needs a space before it
+        open_fence = next_fence(line, open_fence)
+    return found
+
+
+def slug(heading: str) -> str:
+    """The anchor GitHub gives a heading: its visible text, lowercased, with punctuation dropped and spaces as hyphens.
+
+    An approximation: emphasis, inline code, links, and HTML tags are reduced to their text, and character
+    references outside inline code to the characters they stand for.
+    """
+    heading = "".join(piece if piece.startswith("`") else html.unescape(piece)
+                      for piece in re.split(r"(`+[^`]*`+)", heading))
+    text = re.sub(r"!?\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])", r"\1", heading)  # links and images: their text
+    text = re.sub(r"(?<!\w)_+|_+(?!\w)", "", text)  # emphasis with underscores, not snake_case
+    text = re.sub(r"<[^>]+>", "", text).replace("`", "")
+    kept = (c for c in text.lower() if c in "-_ " or unicodedata.category(c)[0] in "LNM")  # marks too, as GitHub keeps them
+    return "".join(kept).replace(" ", "-")
+
+
+def numbered_slugs(headings: list[str]) -> list[str]:
+    """Slugs in document order, a repeated one numbered -1, -2, ... as GitHub does: a number is never one that an
+    earlier heading already has (Notes, Notes, Notes-1 give notes, notes-1, notes-1-1)."""
+    count: dict[str, int] = {}
+    taken: set[str] = set()
+    out = []
+    for heading in headings:
+        base = candidate = slug(heading)
+        while candidate in taken:
+            count[base] = count.get(base, 0) + 1
+            candidate = f"{base}-{count[base]}"
+        taken.add(candidate)
+        out.append(candidate)
+    return out
+
+
+def keep_source_anchors(source_texts: list[str], translated_texts: list[str]) -> list[str]:
+    """Put the source heading's anchor before each translated heading whose own anchor differs (#254).
+
+    Links to a section (`#slug`) are kept as they are in the translation, so the source's slugs must still lead
+    somewhere. An anchor this function put there earlier, with another id (the source's numbering changed), is
+    replaced. A section whose headings do not line up one to one with the source's is left as it is: `apply` refuses
+    a newly translated one (headings_that_differ).
+    """
+    source_slugs = iter(numbered_slugs([h for text in source_texts for _, h in heading_lines(text)]))
+    all_own = numbered_slugs([h for text in translated_texts for _, h in heading_lines(text)])
+    translated_slugs = iter(all_own)
+    out = []
+    for source_text, text in zip(source_texts, translated_texts):
+        source_count, headings = len(heading_lines(source_text)), heading_lines(text)
+        wanted = [next(source_slugs) for _ in range(source_count)]
+        own = [next(translated_slugs, "") for _ in headings]
+        if len(headings) != source_count:
+            out.append(text)
+            continue
+        lines = text.splitlines(keepends=True)
+        for (index, _), want, have in reversed(list(zip(headings, wanted, own))):
+            before = ANCHOR_RE.match(lines[index - 1].rstrip("\r\n")) if index else None
+            ending = lines[index][len(lines[index].rstrip("\r\n")):] or "\n"
+            if before and (before.group(1) != want or want == have):
+                del lines[index - 1]  # an earlier anchor that no longer fits
+                index -= 1
+            # Never an id another translated heading already has: the link would lead to that one.
+            if want and want != have and want not in all_own and not (before and before.group(1) == want):
+                lines.insert(index, f'<a id="{want}"></a>{ending}')
+        out.append("".join(lines))
+    return out
+
+
+def anchor_collisions(source_texts: list[str], translated_texts: list[str], new: set[int]) -> list[str]:
+    """Each source slug that, in the translation, is another heading's own anchor, so that a link to it would lead
+    to the wrong section, where either heading is in a section whose index is in new (just translated)."""
+    source = list(zip([i for i, text in enumerate(source_texts) for _ in heading_lines(text)],
+                      numbered_slugs([h for text in source_texts for _, h in heading_lines(text)])))
+    own = list(zip([i for i, text in enumerate(translated_texts) for _ in heading_lines(text)],
+                   numbered_slugs([h for text in translated_texts for _, h in heading_lines(text)])))
+    if len(source) != len(own):
+        return []
+    holder = {name: i for i, name in own}
+    return [f"#{want} (section {i + 1})" for (i, want), (_, have) in zip(source, own)
+            if want != have and want in holder and (i in new or holder[want] in new)]
+
+
+def prose(text: str) -> str:
+    """The text without fenced code, HTML comments, and inline code, each code span found within its paragraph."""
+    lines, open_fence = [], None
+    for line in text.splitlines(keepends=True):
+        fence = next_fence(line, open_fence)
+        if open_fence is None and fence is None:
+            lines.append(line)
+        else:
+            lines.append("\n")
+        open_fence = fence
+    text = re.sub(r"<!--[\s\S]*?-->", "", "".join(lines))
+    return "".join(re.sub(r"(`+)[\s\S]*?\1", "", block) for block in re.split(r"(\r?\n[ \t]*\r?\n|\r[ \t]*\r)", text))
+
+
+def headings_that_differ(source_texts: list[str], translated_texts: list[str]) -> list[str]:
+    """Each work-file section, by its marker number and its source's first heading, whose translation has another
+    number of headings than its source."""
+    return [f"section {number} ({(heading_lines(source)[:1] or [(0, 'the text before the first heading')])[0][1]})"
+            for number, (source, text) in enumerate(zip(source_texts, translated_texts), start=1)
+            if len(heading_lines(source)) != len(heading_lines(text))]
+
+
+def broken_section_links(text: str, links_in: str | None = None) -> list[str]:
+    """The `#slug` links of a Markdown text (or only those in links_in, a part of it) that lead to no heading or
+    anchor in it."""
+    targets = set(numbered_slugs([h for _, h in heading_lines(text)]))
+    rendered = prose(text)
+    targets |= {m.group(1) for line in rendered.splitlines() if (m := ANCHOR_RE.match(line.strip()))}
+    targets |= set(re.findall(r'<a (?:id|name)="([^"]+)"', rendered))
+    plain = prose(text if links_in is None else links_in)
+    return sorted({m.group(1) for m in LINK_TO_SECTION_RE.finditer(plain) if m.group(1) not in targets})
+
+
 def cmd_apply(lang: str, path: str) -> None:
     """Merge the translated work file with the reused sections, in source order."""
     root = repo_root()
@@ -377,12 +506,43 @@ def cmd_apply(lang: str, path: str) -> None:
     _, old_sections = existing_sections(target)
     available = {s.sha: s.text for s in old_sections}
     available.update(zip(hashes["sections"], new_texts))
+    if posixpath.splitext(source.rel_path)[1].lower() in MARKDOWN_SUFFIXES:
+        by_sha = {s.sha: s.text for s in source.sections}
+        differ = headings_that_differ([by_sha[sha] for sha in hashes["sections"]], new_texts)
+        if differ:
+            raise LocalizeError(
+                f"the translation of {source.rel_path} has another number of headings than the source in: "
+                + "; ".join(differ) + "; keep every heading, one for one, in the work file, and run apply again"
+            )
 
     merged: list[Section] = []
     for section in source.sections:
         if section.sha not in available:
             raise LocalizeError(f"no translation for a section of {source.rel_path}; run prepare again")
         merged.append(Section(section.sha, available[section.sha]))
+
+    if posixpath.splitext(source.rel_path)[1].lower() in MARKDOWN_SUFFIXES:
+        texts = keep_source_anchors([s.text for s in source.sections], [s.text for s in merged])
+        merged = [Section(s.sha, text) for s, text in zip(merged, texts)]
+        new_shas = set(hashes["sections"])
+        collisions = anchor_collisions([s.text for s in source.sections], texts,
+                                       {i for i, s in enumerate(merged) if s.sha in new_shas})
+        if collisions:
+            raise LocalizeError(
+                f"the translation of {source.rel_path} gives a heading the anchor of another section of the source: "
+                + ", ".join(collisions)
+                + "; translate the headings so that no two sections share a heading, and run apply again"
+            )
+        source_broken = set(broken_section_links("".join(s.text for s in source.sections)))
+        # Only the links of the sections just translated: a reused one cannot be fixed in the work file.
+        new_part = "".join(text for s, text in zip(merged, texts) if s.sha in new_shas)
+        broken = [name for name in broken_section_links("".join(texts), new_part) if name not in source_broken]
+        if broken:
+            raise LocalizeError(
+                f"the translation of {source.rel_path} links to sections it does not have: "
+                + ", ".join(f"#{name}" for name in broken)
+                + "; keep each link's target as in the source, in the work file, and run apply again"
+            )
 
     write_text(target, render_translation(source, lang, merged))
     work_file.unlink()

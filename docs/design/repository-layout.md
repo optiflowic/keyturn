@@ -4,7 +4,7 @@
 .claude-plugin/
   plugin.json             # Claude Code plugin manifest (the repository root is the plugin root)
   marketplace.json        # Claude Code marketplace definition
-skills/                   # role procedures (shared across tools); rarely taken steps in <name>/references/
+skills/                   # role procedures (shared across tools); rarely taken steps, or what one step reads, in <name>/references/
   spec/SKILL.md           # PM: requirements and acceptance criteria
   design/SKILL.md         # architect: design, decisions, threat model
   conventions/SKILL.md    # standards: conventions and tool rules
