@@ -196,7 +196,7 @@ class EnvironmentSettings(unittest.TestCase):
     def test_the_aws_sdks_find_no_credentials_and_no_configuration(self):
         # ADR 0088: every process a session starts gets these, so an AWS SDK in a test finds no credentials, no
         # profile, and no instance metadata service, and fails as in CI instead of using the person's (#244).
-        self.assertEqual(list(self.settings), ["env"])
+        self.assertEqual(list(self.settings), ["env", "autoMemoryEnabled"])
         self.assertEqual(self.settings["env"], {
             "AWS_CONFIG_FILE": "/dev/null",
             "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
@@ -205,6 +205,11 @@ class EnvironmentSettings(unittest.TestCase):
             "AWS_SECRET_ACCESS_KEY": "",
             "AWS_SESSION_TOKEN": "",
         })
+
+    def test_auto_memory_is_off(self):
+        # ADR 0098: a task's requests and decisions go in the task branch, and the roles work from their own
+        # context, so the sessions that run keyturn neither write nor read the tool's memory (#253).
+        self.assertIs(self.settings["autoMemoryEnabled"], False)
 
     def test_the_subprocess_scrub_is_not_set(self):
         # Tried on Claude Code 2.1.345 (ADR 0088): CLAUDE_CODE_SUBPROCESS_ENV_SCRUB has no effect in a settings file,
