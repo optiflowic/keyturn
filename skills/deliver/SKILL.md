@@ -248,7 +248,7 @@ To stop, edit the state file, keeping to the template:
 - `Status: stopped`, `Stopped because:` and `Can continue:` as the case says, `Current step`, and `Updated: <time>`.
 - "Open questions": what waits for the client, as the step said. "Summary": why it stopped and when it can go on, in plain words.
 - "Commits": the lines "The commits" says.
-- "History": ``- <time>: stopped: <reason>, in <step>``, with what it waits for in brackets (for example "(decision cards 1 and 2)", or for a usage limit "(5-hour window at 80%, resets at 2026-11-08T15:30Z)"). Never change the earlier lines.
+- "History": ``- <time>: stopped: <reason>, in <step>``, `<reason>` the value of `Stopped because`, with what it waits for in brackets (for example "(decision cards 1 and 2)", or for a usage limit "(5-hour window at 80%, resets at 2026-11-08T15:30Z)"). Never change the earlier lines.
 
 Check it with `task_state.py check` until it prints `ok`, and commit it alone (`chore(state): stop <task> in <step>`), and push it ("Pushing"; when the stop is itself a failed push, do not push again). Then tell the person, in their language: why the task stopped; what it waits for, and who does what next (the client answers; their answer is recorded with `spec`, its step 6, or `design`, its step 9; the maintainer decides; a person installs a tool); that the task goes on with the `resume` skill and the task's name; and any post of the reviews that failed in this run, with the script's message. A usage-limit stop may then wait for the reset in this session: `references/waiting-for-a-usage-reset.md` (ADR 0086).
 
