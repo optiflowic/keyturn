@@ -1,8 +1,7 @@
-# 0097. The roles' file rule wins over the tool's shell guidance, and the recommended rules deny the shell's file commands
+# 0097. The roles' file rule wins over the tool's shell guidance, and a back-translation with other text in it is redone
 
 - Status: accepted
 - Date: 2026-12-22
-- Relates to: [0036](0036-minimal-permission-rules.md), [0041](0041-agents-push-task-branches-and-open-pull-requests.md), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)
 
 ## Context
 
@@ -14,30 +13,25 @@ The same run showed a second, related problem: a subagent's report, a back-trans
 
 ## Options considered
 
-1. **Say it in each subagent definition, back it with deny rules in the recommended permission rules, and have `localize` discard a back-translation that holds anything but the translation**: the definitions are Claude Code's own, so they can name auto mode; a deny rule stops the command whatever the model was told; the back-translation is redone, not cleaned up. The rules are the person's, and they apply to the whole session, so the person's own shell reads in that project are denied too.
-2. **A `PreToolUse` hook that denies the commands only in the roles' subagents**: narrower, and a hook is a safety guardrail ("Gates" in [Architecture](../design/architecture.md)). But a hook is always on while the plugin is enabled, in every project, and it would have to parse every command (pipes, redirections, here-documents) to tell a read from the commands the skills name; the deny rules already match each part of a compound command.
-3. **Only the sentence in the definitions**: the orchestrator already wrote it in every prompt in the run, and the roles still used the shell.
+1. **Say it in each subagent definition, and have `localize` check each back-translation before it is written**: the definitions are Claude Code's own, so they can name auto mode and the file tools to use instead; nothing else changes.
+2. **Option 1, and deny `cat`, `head`, `tail`, `sed`, `awk`, `grep`, `find`, `tee`, and `perl -i` in the recommended permission rules**: a deny rule holds whatever guidance the context carries. But a rule matches the command, not what it reads, so it also denies filtering a command's output (`go test ./... | tail -30`, `npm test | grep FAIL`), which no rule of the roles forbids; each definition says not to run a denied command in another form, so such a step would stop. It also goes beyond what the design has the adapter deny during the MVP: the push and merge commands and destructive ones ("4. The environment limits the damage" in [Guardrails](../design/guardrails.md)). It would apply to the person's own sessions in the project too.
+3. **A `PreToolUse` hook that denies those commands only on files**: it would have to parse every command (pipes, redirections, here-documents) to tell a read of a file from a filter, and the plugin's hooks are for safety guardrails only.
+4. **Only the prompts, as in the run**: they did not hold.
 
 ## Decision
 
 Option 1.
 
-- Each subagent definition in `adapters/claude/agents/` says that the skill's rule on files (for `pm-delivery`, the rule `deliver` gives it) wins over the tool's general guidance on using the shell, names auto mode's suggestion as the example, and names the file tools to use: Read, Grep, Glob, Edit, and Write. Every definition has all five.
-- `adapters/claude/permission-settings.json` denies `cat`, `head`, `tail`, `sed`, `awk`, `grep`, `egrep`, `fgrep`, `rg`, `find`, `tee`, and `perl -i` / `perl -pi`. The commands the skills name (keyturn's scripts, `git`, including `git grep` and `git show`, the gate, and the part's tools) stay allowed. A redirection (`>`, `printf >`, a here-document into a file) cannot be matched by a rule; the rule in the skills and the definitions covers it.
-- `localize`'s "Writing into English": when a back-translation comes back with anything but the translation (a tagged block such as `<system-reminder>`, or words addressed to the translator), it is discarded whole and done again in a new context, never shown to the writer and never edited into shape.
+- Each subagent definition in `adapters/claude/agents/` says that the skill's rule on files (for `pm-delivery`, the rule `deliver` gives it) wins over the tool's general guidance on using the shell, names auto mode's suggestion as the example, and names the file tools to use: Read, Grep, Glob, Edit, and Write. Every definition has all five, and a test checks both.
+- `localize`'s "Writing into English": before a back-translation is added, it is checked to hold nothing that is not a translation of the English (a tagged block such as `<system-reminder>`, or words addressed to the translator). One that does is discarded whole, never written or shown, and done again in a new context; when the second one does too, the person is told that it could not be made, without either being shown. Each back-translation in the correction loop gets the same check.
 
 ## Reasons
 
-- ADR 0036 kept the recommended rules minimal so that they would not get in the way of the skills, and ADR 0041 and ADR 0088 added only what guards the remote and the credentials. These rules get in the way of no skill either (no skill tells a role to run them), and they guard a rule every role already has; what they cost falls on the person's own sessions, and the README says so.
-- A deny rule holds whatever guidance the context carries; the sentence in the definitions tells the role why, and which tool to use instead, so that a denied command is not retried in another form (each definition already says not to).
-- The deny rules match the commands as Claude Code splits a compound command, so `git show <commit>:<path> | grep x` is denied for its `grep` while `git show` alone runs. That is what the rule asks: read the file with Read.
+- The definitions are the one place keyturn can name a tool's guidance, and they are loaded at every role's start, before the guidance is followed.
 - Discarding a back-translation costs one more small translation; editing one could leave part of the inserted text, or cut part of the translation, and the client would confirm it.
+- Deny rules (option 2) need a decision on output filters and a change of the design's guardrails first; they are left for that decision (#252).
 
 ## Consequences
 
-- In a project with the recommended rules, the person's own Claude Code sessions are denied the same commands. The adapter's README says so; a person who does not want it removes those rules (the roles then rely on the sentence alone).
-- A profile's tools run by the gate are not affected: the gate runs them as its own subprocesses.
-- If a skill ever needs one of these commands, it must use a file operation instead, or this ADR is revisited.
-- The rules are a partial guard: a path (`/usr/bin/grep`), a wrapper (`command`, `env`, `xargs`), other flag orders of `perl`, and an interpreter (`python3 -c`) get round them, as does a redirection. The sentence in the definitions carries those cases.
-- `Bash(find * -delete)` and `Bash(find * -delete *)` (ADR 0059) are now covered by `Bash(find *)`; they stay, so that removing these rules keeps the guard against recursive deletes.
-- A hook (option 2) stays possible if the deny rules prove too broad for the person's own work.
+- The rule still rests on the model following its definition; if the next run shows roles still using the shell for files, option 2 or 3 is decided with the cases above.
+- Text in the English that is itself a tag (for example, code kept unchanged) is a translation of the English, and passes the check.

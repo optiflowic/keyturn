@@ -147,15 +147,6 @@ class PermissionSettings(unittest.TestCase):
         for tool in ("Edit", "Write"):
             self.assertIn(f"{tool}(/{PLUGIN}/**)", deny)
 
-    def test_the_shell_commands_that_read_search_or_write_files_are_denied(self):
-        # ADR 0097 backs the roles' file rule (ADR 0059, ADR 0080) with the recommended rules (#252).
-        deny = self.settings["permissions"]["deny"]
-        for command in ("cat", "head", "tail", "sed", "awk", "grep", "egrep", "fgrep", "rg", "find", "tee"):
-            with self.subTest(command=command):
-                self.assertIn(f"Bash({command} *)", deny)
-        self.assertIn("Bash(perl -i*)", deny)
-        self.assertIn("Bash(perl -pi*)", deny)
-
     def test_every_push_is_denied(self):
         self.assertIn("Bash(git push *)", self.settings["permissions"]["deny"])
 
