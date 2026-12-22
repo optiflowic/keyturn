@@ -166,6 +166,25 @@ class CommandsTest(unittest.TestCase):
         self.run_script("apply", "ja", "docs/GUIDE.md")
         self.assertIn("![A page](../../../../docs/shots/page.png)", self.target.read_text(encoding="utf-8"))
 
+    def test_apply_keeps_links_to_sections_and_refuses_a_broken_one(self):
+        self.source.write_text("# Guide\n\nSee [First](#first).\n\n## First\n\nOne.\n", encoding="utf-8")
+        self.run_script("prepare", "ja", "docs/GUIDE.md")
+        work = self.work_file.read_text(encoding="utf-8")
+        self.work_file.write_text(work.replace("# Guide", "# ガイド").replace("## First", "## 最初").replace("See", "見る")
+                                  .replace("(#first)", "(#the-first)"), encoding="utf-8")
+        result = self.run_script("apply", "ja", "docs/GUIDE.md")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("#the-first", result.stderr)
+        self.assertTrue(self.work_file.exists())
+        self.assertFalse(self.target.exists())
+
+        self.work_file.write_text(self.work_file.read_text(encoding="utf-8").replace("(#the-first)", "(#first)"), encoding="utf-8")
+        self.assertEqual(self.run_script("apply", "ja", "docs/GUIDE.md").returncode, 0)
+        translation = self.target.read_text(encoding="utf-8")
+        self.assertIn('<a id="first"></a>\n## 最初\n', translation)
+        self.assertIn('<a id="guide"></a>\n# ガイド\n', translation)
+        self.assertEqual(self.run_script("status", "ja", "docs/GUIDE.md").stdout, "fresh docs/GUIDE.md\n")
+
     def test_image_links_that_are_urls_or_leave_the_repository_are_kept(self):
         text = "![u](https://example.com/a.png) ![r](/a.png) ![h](#a) ![o](../../a.png)\n"
         self.assertEqual(localize.point_images_at_repository(text, "docs/GUIDE.md", "ja"), text)
@@ -296,6 +315,40 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("already git-ignored", result.stdout)
         exclude = self.root / ".git/info/exclude"
         self.assertFalse(exclude.exists() and ".keyturn/" in exclude.read_text(encoding="utf-8"))
+
+
+class SectionAnchorTest(unittest.TestCase):
+    """#254: links to a section keep working in a translation whose headings are translated."""
+
+    def test_slug_follows_github(self):
+        self.assertEqual(localize.slug("Before you start"), "before-you-start")
+        self.assertEqual(localize.slug("What's in `keyturn/` (and why)"), "whats-in-keyturn-and-why")
+        self.assertEqual(localize.slug("[Link](x.md) and **bold**"), "link-and-bold")
+        self.assertEqual(localize.slug("始める前に"), "始める前に")
+        self.assertEqual(localize.numbered_slugs(["Notes", "Other", "Notes", "Notes"]), ["notes", "other", "notes-1", "notes-2"])
+
+    def test_translated_headings_get_the_source_anchor(self):
+        source = ["# Guide\n\nSee [the start](#before-you-start).\n", "## Before you start\n\nText.\n", "## Notes\n\n```md\n# not a heading\n```\n"]
+        translated = ["# ガイド\n\n[はじめ](#before-you-start)を見てください。\n", "## 始める前に\n\n本文。\n", "## Notes\n\n```md\n# not a heading\n```\n"]
+        out = localize.keep_source_anchors(source, translated)
+        self.assertEqual(out[0], '<a id="guide"></a>\n# ガイド\n\n[はじめ](#before-you-start)を見てください。\n')
+        self.assertEqual(out[1], '<a id="before-you-start"></a>\n## 始める前に\n\n本文。\n')
+        self.assertEqual(out[2], translated[2])  # same slug: no anchor
+        self.assertEqual(localize.keep_source_anchors(source, out), out)  # applied again: nothing added
+        self.assertEqual(localize.broken_section_links("".join(out)), [])
+        self.assertEqual(localize.broken_section_links("".join(translated)), ["before-you-start"])
+
+    def test_repeated_headings_keep_their_numbered_anchors(self):
+        source = ["## Notes\n\na\n", "## Notes\n\nb\n"]
+        out = localize.keep_source_anchors(source, ["## 注記\n\na\n", "## 注記\n\nb\n"])
+        self.assertTrue(out[0].startswith('<a id="notes"></a>\n'))
+        self.assertTrue(out[1].startswith('<a id="notes-1"></a>\n'))
+
+    def test_a_section_whose_headings_do_not_line_up_is_left_as_it_is(self):
+        self.assertEqual(localize.keep_source_anchors(["## A\n\n### B\n"], ["## あ\n"]), ["## あ\n"])
+
+    def test_links_in_code_are_not_checked(self):
+        self.assertEqual(localize.broken_section_links("`[x](#nowhere)`\n<!-- [y](#gone) -->\n"), [])
 
 
 class CleanBodyTest(unittest.TestCase):

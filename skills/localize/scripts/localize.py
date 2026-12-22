@@ -357,6 +357,74 @@ def point_images_at_repository(text: str, rel_path: str, lang: str) -> str:
     return "".join(out)
 
 
+ANCHOR_RE = re.compile(r'^<a id="([^"]+)"></a>$')
+LINK_TO_SECTION_RE = re.compile(r"\]\(\s*<?#([^)\s>]+)>?(?:\s+\"[^\"\n]*\")?\s*\)")
+
+
+def heading_lines(text: str) -> list[tuple[int, str]]:
+    """The index and the text of each ATX heading line outside code fences."""
+    found, open_fence = [], None
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if open_fence is None and HEADING_RE.match(line):
+            found.append((index, re.sub(r"^ {0,3}#{1,6}", "", line.rstrip("\r\n")).strip().rstrip("#").strip()))
+        open_fence = next_fence(line, open_fence)
+    return found
+
+
+def slug(heading: str) -> str:
+    """The anchor GitHub gives a heading: its visible text, lowercased, with punctuation dropped and spaces as hyphens."""
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading)  # links and images: their text
+    text = re.sub(r"<[^>]+>", "", text).replace("`", "")
+    return re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
+
+
+def numbered_slugs(headings: list[str]) -> list[str]:
+    """Slugs in document order, a repeated one numbered -1, -2, ... as GitHub does."""
+    seen: dict[str, int] = {}
+    out = []
+    for heading in headings:
+        base = slug(heading)
+        count = seen.get(base, 0)
+        out.append(base if count == 0 else f"{base}-{count}")
+        seen[base] = count + 1
+    return out
+
+
+def keep_source_anchors(source_texts: list[str], translated_texts: list[str]) -> list[str]:
+    """Put the source heading's anchor before each translated heading whose own anchor differs (#254).
+
+    Links to a section (`#slug`) are kept as they are in the translation, so the source's slugs must still lead
+    somewhere. A section whose headings do not line up one to one with the source's is left as it is.
+    """
+    source_slugs = iter(numbered_slugs([h for text in source_texts for _, h in heading_lines(text)]))
+    translated_slugs = iter(numbered_slugs([h for text in translated_texts for _, h in heading_lines(text)]))
+    out = []
+    for source_text, text in zip(source_texts, translated_texts):
+        source_count, headings = len(heading_lines(source_text)), heading_lines(text)
+        wanted = [next(source_slugs) for _ in range(source_count)]
+        own = [next(translated_slugs, "") for _ in headings]
+        if len(headings) != source_count:
+            out.append(text)
+            continue
+        lines = text.splitlines(keepends=True)
+        for (index, _), want, have in reversed(list(zip(headings, wanted, own))):
+            before = lines[index - 1].rstrip("\r\n") if index else ""
+            if want and want != have and not ANCHOR_RE.match(before):
+                lines.insert(index, f'<a id="{want}"></a>\n')
+        out.append("".join(lines))
+    return out
+
+
+def broken_section_links(text: str) -> list[str]:
+    """The `#slug` links of a Markdown text that lead to no heading or anchor in it."""
+    targets = set(numbered_slugs([h for _, h in heading_lines(text)]))
+    targets |= {m.group(1) for line in text.splitlines() if (m := ANCHOR_RE.match(line.strip()))}
+    targets |= set(re.findall(r'<a (?:id|name)="([^"]+)"', text))
+    plain = INLINE_CODE_OR_HTML_COMMENT_RE.sub("", text)
+    return sorted({m.group(1) for m in LINK_TO_SECTION_RE.finditer(plain) if m.group(1) not in targets})
+
+
 def cmd_apply(lang: str, path: str) -> None:
     """Merge the translated work file with the reused sections, in source order."""
     root = repo_root()
@@ -383,6 +451,18 @@ def cmd_apply(lang: str, path: str) -> None:
         if section.sha not in available:
             raise LocalizeError(f"no translation for a section of {source.rel_path}; run prepare again")
         merged.append(Section(section.sha, available[section.sha]))
+
+    if posixpath.splitext(source.rel_path)[1].lower() in MARKDOWN_SUFFIXES:
+        texts = keep_source_anchors([s.text for s in source.sections], [s.text for s in merged])
+        merged = [Section(s.sha, text) for s, text in zip(merged, texts)]
+        source_broken = set(broken_section_links("".join(s.text for s in source.sections)))
+        broken = [name for name in broken_section_links("".join(texts)) if name not in source_broken]
+        if broken:
+            raise LocalizeError(
+                f"the translation of {source.rel_path} links to sections it does not have: "
+                + ", ".join(f"#{name}" for name in broken)
+                + "; keep each link's target as in the source, in the work file, and run apply again"
+            )
 
     write_text(target, render_translation(source, lang, merged))
     work_file.unlink()
