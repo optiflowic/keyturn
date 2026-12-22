@@ -112,3 +112,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0094](0094-design-decides-the-repository-s-shape.md) | The design decides the repository's shape from the project's scale, its team, and how it runs, and a design for several repositories stops the task | accepted |
 | [0095](0095-criteria-walked-through-the-design-before-it-is-sent.md) | Every acceptance criterion is walked through the design before it is sent, and one that does not fit is settled first | accepted |
 | [0096](0096-three-stages-between-the-mvp-and-the-numbered-phases.md) | Three stages come between the MVP and the numbered phases: stabilization, security, then working as a team | accepted |
+| [0100](0100-an-agreement-with-conditions-is-sent-again.md) | An agreement with conditions is written into the decision and sent to the client again | accepted |
