@@ -17,7 +17,8 @@ reviews:
     # Review each pull request once automatically. Re-reviews are asked for with
     # `@coderabbitai review` after all fixes are pushed, to save the review allowance.
     auto_incremental_review: false
-    # Skip automatic reviews of small pull requests that are merged without waiting for a review.
+    # Skip automatic reviews of pull requests labeled `no-review` (ADR 0027): only README.md and .github/ changes
+    # that change no rule, or a pull request the maintainer says needs no review.
     labels:
       - "!no-review"
 

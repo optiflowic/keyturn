@@ -20,7 +20,7 @@
 
 ## Review Skipped
 
-<!-- If an agent added the `no-review` label, say that CodeRabbit's review was skipped and how each condition in ADR 0027 is met: 1. only `README.md` and files in `.github/` changed; 2. no rule or decision changed; 3. the review before the pull request left no finding unfixed. If the maintainer asked for the label, say so. -->
+<!-- If an agent added the `no-review` label, say that CodeRabbit's review was skipped and how each condition in ADR 0027 is met: 1. only `README.md` and files in `.github/` changed; 2. no rule or decision changed; 3. the review before the pull request left no finding unfixed, including points left for later under ADR 0026. If the maintainer asked for the label on a pull request that does not meet all three, name the conditions it does not meet and the maintainer's request instead. -->
 <!-- Write "None" if the pull request does not have the label. -->
 
 ## Related Design and ADRs
