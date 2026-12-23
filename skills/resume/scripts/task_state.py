@@ -467,10 +467,10 @@ def check_open_questions(lines: list[tuple[int, str]], template: Template, state
         # a delivery that was not accepted, for a card, "- [after not accepted (row <k>): decision card <n>](card)" (ADR 0047).
         # A wait for the client's confirmation of an English text has no committed document to link to (ADR 0013, #287).
         if not re.match(rf"- \[?((after not accepted \(row \d+\): )?decision card \d+\b|requirements version \d+\b|design summary\b"
-                        rf"|acceptance of {TASK_RE.pattern}(?![a-z0-9-])|the English of [^:\]]+:)", line):
+                        rf"|acceptance of {TASK_RE.pattern}(?![a-z0-9-])|the English of [a-z0-9]+(-[a-z0-9]+)*:)", line):
             problems.append(f'line {number}: "{line}" should start with "- [decision card <n>](link)", "- [requirements version <n>](link)", '
                             '"- [design summary](link)", "- [acceptance of <task>](link)", '
-                            '"- [after not accepted (row <k>): decision card <n>](link)", or "- the English of <what>: "')
+                            '"- [after not accepted (row <k>): decision card <n>](link)", or "- the English of <name>: " (the name localize gave the file)')
         elif not waiting_since:
             problems.append(f'line {number}: "{line}" should say "since {TIME_FORM}. Blocks: ..."')
         else:
