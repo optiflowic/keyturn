@@ -112,7 +112,7 @@ When the deliverable has screens, every look criterion in scope is checked on th
 
 ### 6. Run the tests
 
-Read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says when a criterion's result is `pass`, `fail`, or `not tested`.
+Read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says what each criterion's result means.
 
 ### 7. Write the test report
 
@@ -127,7 +127,7 @@ Start from `templates/internal/test-report.md`, write `keyturn/internal/test-rep
 - **Look**: one row per look criterion in scope, with the widths it was checked at, what was measured and its result, what you judged from the screenshots and your judgment, by browser where it differs, and the screenshots, by their names in `keyturn/client/evidence/<task>/`. Without screens, `None (no screens).`
 - **Untested areas**: every "not tested" criterion with its reason (not in this task, a missing interface, tool, or test environment, a browser or device the tool cannot run, a named system you do not run on, or something only a person can judge, which belongs in the client's acceptance guide), each such browser in one item that names the criteria it leaves, why, and their requirements' priorities; and behavior the criteria do not cover that a reader could assume was tested.
 - **Left out by the maintainer's decision**: as `references/accepted-fails.md` says, or `None.`
-- **Working tree after the run**: `Clean.`, or each path from step 6, item 6, with the step of "How to run" that was running when it appeared, for the developer.
+- **Working tree after the run**: `Clean.`, or each path from step 6, item 6 (`references/running-the-tests.md`), with the step of "How to run" that was running when it appeared, for the developer.
 - **Test counts**: the number of tests that ran, the total first and then by runner in parentheses (for example, "39 (32 Go, 7 browser)"), because the gate reads the first number; skipped or disabled tests, and which, from the runners' output; coverage when the runner measures it, and how (for example, across packages with `go test -coverpkg=./...`, because QA's Go tests are in a package of their own), or `not measured`.
 
 ### 8. Check, commit, and run the gate
