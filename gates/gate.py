@@ -27,13 +27,16 @@ with an empty home folder, and with caches in a folder of keyturn's own (~/.cach
 tool that is another one there than for the caller is a setup error (ADR 0089).
 
 Then one VERSIONS line per part: the versions of the tools its checks ran, as its profile reads them (recorded, never judged).
+Then one NOT SCANNED line per part whose profile has no check for a kind of security scan (sast, dependencies, secrets),
+also in the log under "not_scanned", and on the last line: a known gap, never a pass, which does not change the exit
+code (ADR 0104, proposed).
 
 A failing check that fails only because of QA's folders (from the design's "QA's tests") is marked on its line, as
 `FAIL <check> [<part>] (QA's folders only): ...`, and with "qa_only" in the log (ADR 0065): a profile check that passes when
 the head is checked again, in a new worktree with QA's files removed, in the same order as the first time (only in a part
 that has some of them, when the part's setup worked and the check did not time out), and a `suppressions` check whose
 every finding is in QA's folders. protected-paths, pinned-tools,
-install-scripts, and test-count are never marked. The exit code stays 1.
+install-scripts, test-count, and the checks a profile names as security scans are never marked. The exit code stays 1.
 
 Exit codes: 0 every check passed; 1 at least one check failed; 2 the gate could not run (setup error).
 Needs Python 3.9 or later and Git. Uses only the standard library.
@@ -780,7 +783,9 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
     QA's files, whose setup worked, and whose first run did not time out can be marked: removing nothing tells nothing,
     a check that never ran has no result to compare, and a timeout may pass on a second run for other reasons."""
     by_path = {part.path: part for part in parts}
-    failing = [result for result in results if not result.passed and not trees.prepare("head", by_path[result.part])
+    scans = {(part.path, name) for part in parts for name in part.profile["scans"].values() if name is not None}
+    failing = [result for result in results if not result.passed and (result.part, result.check) not in scans
+               and not trees.prepare("head", by_path[result.part])
                and not result.details[0].startswith("exit 124:")]
     if not failing:
         return
@@ -1296,7 +1301,8 @@ def main() -> int:
     for gap in gaps:
         print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for these, "
               "so they were not checked")
-    print(f"gate: {'passed' if passed else 'failed'} ({base[:12]}..{head[:12]})")
+    gap = "".join(f", not scanned [{g['part']}]: {', '.join(g['kinds'])}" for g in gaps)
+    print(f"gate: {'passed' if passed else 'failed'}{gap} ({base[:12]}..{head[:12]})")
     if args.log is not None:
         record = {"base": base, "head": head, "passed": passed,
                   "checks": [{"check": r.check, "part": r.part, "passed": r.passed, "qa_only": r.qa_only, "details": r.details}

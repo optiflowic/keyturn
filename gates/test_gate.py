@@ -146,7 +146,10 @@ class GateTest(unittest.TestCase):
         self.assertIn("NOT SCANNED [app]: sast, dependencies, secrets: the profile fake has no scan for these, so they "
                       "were not checked", result.stdout)
         self.assertNotIn("PASS sast", result.stdout)
+        self.assertTrue(result.stdout.splitlines()[-1].startswith(
+            "gate: passed, not scanned [app]: sast, dependencies, secrets ("), result.stdout)
         record = json.loads(log.read_text(encoding="utf-8"))
+        self.assertTrue(record["passed"])
         self.assertEqual(record["not_scanned"], [{"part": "app", "profile": "fake", "kinds": ["sast", "dependencies", "secrets"]}])
 
     def test_a_scan_runs_as_its_check_and_fails_the_gate(self):
@@ -159,6 +162,21 @@ class GateTest(unittest.TestCase):
         result = self.gate()
         self.assert_fails(result, "FAIL secret-scan [app]: exit 1")
         self.assertIn("NOT SCANNED [app]: sast, dependencies: the profile fake", result.stdout)
+
+    def test_a_scan_that_times_out_or_is_not_found_fails(self):
+        for run, start in (([sys.executable, "-c", "import time; time.sleep(30)"], "FAIL slow-scan [app]: exit 124"),
+                           (["no-such-scanner-keyturn"], "FAIL slow-scan [app]: exit 127")):
+            with self.subTest(run=run):
+                self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
+                                        scans={"sast": "slow-scan", "dependencies": None, "secrets": None}))
+                self.assert_fails(self.gate("--timeout-minutes", "0.02"), start)
+
+    def test_a_scan_that_exits_0_passes_whatever_it_prints(self):
+        # The gate judges a scan by its exit code only; failing on findings and empty scans is the check's duty (ADR 0104).
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "quiet", "run": [sys.executable, "-c", "pass"]}],
+                                scans={"sast": "quiet", "dependencies": None, "secrets": None}))
+        self.commit("nothing")
+        self.assertIn("PASS quiet [app]: ok", self.gate().stdout)
 
     def test_a_profile_with_every_scan_prints_no_gap(self):
         checks = PROFILE["checks"] + [{"name": name, "run": [sys.executable, "-c", "pass"]} for name in ("s1", "s2", "s3")]
@@ -1247,7 +1265,7 @@ class TaskRangeTest(unittest.TestCase):
         self.step("qa")
         result = self.task_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"gate: passed ({self.base[:12]}..", result.stdout)
+        self.assertIn(f"gate: passed, not scanned [app]: sast, dependencies, secrets ({self.base[:12]}..", result.stdout)
 
     def test_the_head_state_commit_that_no_line_lists_is_deliver_s(self):
         self.put("app/src/main.py", "print('task')\n")
