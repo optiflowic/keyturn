@@ -25,13 +25,16 @@ Option 3, by the maintainer's decision.
 - **The adapter.** `adapters/claude/README.md` says to start each role with its type, `keyturn:<name>`, and the translations `pm` and `architect` start as fresh `general-purpose` subagents; their definitions say so. `environment-settings.json` sets `CLAUDE_CODE_FORK_SUBAGENT` to `0` ([ADR 0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)'s file), and `permission-settings.json` denies `Agent(fork)` ([ADR 0036](0036-minimal-permission-rules.md)'s rules). The deny rule also holds where the environment settings cannot be used (Claude Code on Amazon Bedrock).
 - **The limit, revised.** With roles in their own subagents and forks denied, a role starts with only what the orchestrating session writes in its prompt. What is left of ADR 0101's limit:
   - the prompt is still written by the orchestrating agent, which has read the maintainer's messages; the skills say what to give each role, and the reviews still see what their inputs show (the test report's quote of an accepted fail, QA's commits that leave tests out);
-  - the settings stop forks only in the sessions that use them: a session started without the recommended rules and settings can still fork, and the skills' words are then all that stops it.
+  - the settings stop forks only in the sessions that use them: a session started without the recommended rules and settings can still fork, and the skills' words are then all that stops it;
+  - a back-translation subagent still has the session's tools, so it could open the client's original, which `localize` keeps under `.keyturn/i18n/inbound/`; nothing but its prompt keeps it from doing so until the translation subagent with fewer tools, or the sandbox, exists (#119).
+
+Tried on Claude Code 2.1.352, headless, with a code word in the parent's message: with no settings, a fork started and knew the word; with only `environment-settings.json`, there was no fork type to start; with only the `Agent(fork)` deny rule, the start was refused by that rule; and an Agent call with no type started a subagent that did not know the word.
 
 ## Reasons
 
 - A fork is the one way a subagent gets the parent conversation, and the run's symptoms (quotes of messages never given) match it; naming the kind and denying the other closes it on both sides.
 - The skills stay tool-neutral: they say what the context must not hold, and the adapter says which Claude Code feature gives it ("Separate the 'what' from the 'who'" in [`docs/design/architecture.md`](../design/architecture.md)).
-- Claude Code applies deny rules itself, in every permission mode and inside subagents, so a fork the agent starts by mistake is meant to be refused; the trial in `docs/trying-locally.md` checks that it is.
+- Claude Code applies deny rules itself, in every permission mode and inside subagents, so a fork the agent starts by mistake is refused (tried, below).
 
 ## Consequences
 
