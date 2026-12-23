@@ -151,6 +151,7 @@ class PermissionSettings(unittest.TestCase):
         # ADR 0105: a fork inherits the whole conversation, the maintainer's messages and a translation's original
         # included (#286), so no role and no back-translation may start as one.
         self.assertIn("Agent(fork)", self.settings["permissions"]["deny"])
+        # An allow rule for the Agent tool could let a fork start again.
         self.assertFalse(any(rule.startswith("Agent(") for rule in self.settings["permissions"]["allow"]))
 
     def test_every_push_is_denied(self):
@@ -210,8 +211,7 @@ class EnvironmentSettings(unittest.TestCase):
 
     def test_the_aws_sdks_find_no_credentials_and_no_configuration(self):
         # ADR 0088: every process a session starts gets these, so an AWS SDK in a test finds no credentials, no
-        # profile, and no instance metadata service, and fails as in CI instead of using the person's (#244). ADR 0105:
-        # fork mode is off, so no subagent starts with the session's conversation (#286).
+        # profile, and no instance metadata service, and fails as in CI instead of using the person's (#244).
         self.assertEqual(list(self.settings), ["env"])
         self.assertEqual(self.settings["env"], {
             "AWS_CONFIG_FILE": "/dev/null",
@@ -220,8 +220,11 @@ class EnvironmentSettings(unittest.TestCase):
             "AWS_ACCESS_KEY_ID": "",
             "AWS_SECRET_ACCESS_KEY": "",
             "AWS_SESSION_TOKEN": "",
-            "CLAUDE_CODE_FORK_SUBAGENT": "0",
-        })
+        } | {"CLAUDE_CODE_FORK_SUBAGENT": "0"})
+
+    def test_fork_mode_is_off(self):
+        # ADR 0105: no subagent starts with the session's conversation (#286).
+        self.assertEqual(self.settings["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0")
 
     def test_the_subprocess_scrub_is_not_set(self):
         # Tried on Claude Code 2.1.345 (ADR 0088): CLAUDE_CODE_SUBPROCESS_ENV_SCRUB has no effect in a settings file,

@@ -2,8 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Supersedes: the "A limit on independence" consequence of [0101](0101-accepted-fails-and-requests-in-history.md)
-- Relates to: [0013](0013-confirming-translations-into-english.md), [0035](0035-subagent-tools-and-models.md), [0036](0036-minimal-permission-rules.md), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)
+- Replaces part of: [0101](0101-accepted-fails-and-requests-in-history.md) (its "A limit on independence" consequence)
+- Relates to: [0013](0013-confirming-translations-into-english.md), [0035](0035-subagent-tools-and-models.md), [0036](0036-minimal-permission-rules.md) (as superseded by [0041](0041-agents-push-task-branches-and-open-pull-requests.md)), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)
 
 ## Context
 
@@ -31,7 +31,7 @@ Option 3, by the maintainer's decision.
 
 - A fork is the one way a subagent gets the parent conversation, and the run's symptoms (quotes of messages never given) match it; naming the kind and denying the other closes it on both sides.
 - The skills stay tool-neutral: they say what the context must not hold, and the adapter says which Claude Code feature gives it ("Separate the 'what' from the 'who'" in [`docs/design/architecture.md`](../design/architecture.md)).
-- A deny rule is refused by Claude Code itself, in every permission mode and inside subagents, so a choice the agent gets wrong does not start.
+- Claude Code applies deny rules itself, in every permission mode and inside subagents, so a fork the agent starts by mistake is meant to be refused; the trial in `docs/trying-locally.md` checks that it is.
 
 ## Consequences
 
