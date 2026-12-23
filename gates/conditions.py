@@ -423,7 +423,7 @@ def main() -> int:
             raise SetupError(["--task is required"])
         if bool(args.base) == bool(args.default_branch):
             raise SetupError(["give either --default-branch (as in CI) or --base with --others (as deliver runs it)"])
-        base, head, results = conditions(args.task, args.default_branch or "", args.head or "HEAD", args.documents_vouched,
+        base, head, results = conditions(args.task, args.default_branch or "", "HEAD" if args.head is None else args.head, args.documents_vouched,
                                          args.base, args.others, not args.before_acceptance)
     except SetupError as error:
         for problem in error.problems:

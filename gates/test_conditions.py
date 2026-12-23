@@ -438,6 +438,17 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
 
 
+class WrapperTest(unittest.TestCase):
+    def test_without_python3_the_wrappers_exit_2(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as empty:
+            for name in ("gate.sh", "conditions.sh"):
+                result = subprocess.run(["/bin/sh", str(CONDITIONS.parent / name), "--help"], capture_output=True,
+                                        text=True, env={"PATH": empty})
+                self.assertEqual(result.returncode, 2, name)
+                self.assertIn("setup error: python3 not found", result.stderr)
+
+
 class CardTest(unittest.TestCase):
     def test_a_card_is_answered_only_with_a_date_and_no_placeholder(self):
         import conditions
@@ -445,6 +456,7 @@ class CardTest(unittest.TestCase):
         self.assertFalse(conditions.card_answered(CARD_WAITING))
         self.assertFalse(conditions.card_answered("# Decision\n\n## Your answer\n\n- Answer: A\n"))
         self.assertFalse(conditions.card_answered(CARD_ANSWERED.replace("2026-11-21", "2026-02-30")))
+        self.assertTrue(conditions.card_answered(CARD_ANSWERED.replace("2026-11-21", "2026-02-30, then 2026-11-21")))
 
 
 if __name__ == "__main__":
