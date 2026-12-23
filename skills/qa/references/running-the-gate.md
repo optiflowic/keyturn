@@ -8,7 +8,7 @@ Run the gate on your commits, as the gate after the next `implement` will run it
 2. **Exit 0**: go on with step 9.
 3. **Exit 1**: read every `FAIL` line. A line marked `(QA's folders only)` (`FAIL <check> [<part>] (QA's folders only): ...`) is one whose check passes with QA's folders removed: it fails only because of something in them, but it can still be a test that fails because the deliverable does not meet its criterion (ADR 0065). These are yours to fix:
    - a finding located in QA's folders or in the report: a lint, format, vet, or type error in your test files, a suppression comment in one (the gate checks your commits for them as it checks the developer's), or a test file that does not compile;
-   - a test of yours that passed in your run (step 6) but fails here: it relies on something the gate's checkout does not have ("Rely only on what the gate has", step 5).
+   - a test of yours that passed in your run (step 6) but fails here: it relies on something the gate's checkout does not have ("Rely only on what the gate has", step 5, `references/writing-the-tests.md`).
 
    Fix them only by changing your tests, in QA's folders: write the test so that the finding goes away (for example, split a long test into smaller ones), never with a suppression comment, a change to a tool's configuration, or a weaker check. These are not yours: a test that fails in your run too and matches its criterion (it stays `fail`, step 6), a failure in a file outside QA's folders, and a drop in the test count that "Summary" explains (a removed criterion, or a test taken out because its design answer was withdrawn). Do not fix them; report them in step 9 with their `FAIL` lines.
 

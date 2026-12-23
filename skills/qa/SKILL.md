@@ -98,9 +98,7 @@ If a criterion needs a tool that is not listed, not checked, or not agreed, do n
 
 ### 5. Write the tests
 
-For every acceptance criterion in scope, write one or more tests:
-
-Read `references/writing-the-tests.md` and follow every rule in it: test the whole expected result, keep tests independent and repeatable, and rely only on what the gate has, among the others it lists.
+For every acceptance criterion in scope, write one or more tests, following every rule in `references/writing-the-tests.md` (read it now): test the whole expected result, keep tests independent and repeatable, and rely only on what the gate has, among the others it lists.
 
 #### Criteria done on the screens
 
@@ -112,7 +110,7 @@ When the deliverable has screens, every look criterion in scope is checked on th
 
 ### 6. Run the tests
 
-Read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says what each criterion's result means.
+Read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says what each criterion's result means. It stops when anything but QA's own work is uncommitted or `HEAD` is detached, and when a build step fails or an install script needs an ADR.
 
 ### 7. Write the test report
 
@@ -120,7 +118,7 @@ Start from `templates/internal/test-report.md`, write `keyturn/internal/test-rep
 
 - **Header**: the task or issue, `Specification: requirements version <n>`, the tested commit from step 6, and today's date. Delete the warning note (it is only for a run without a specification).
 - **Summary**: how many criteria pass, fail, were partly tested, or were not tested, and the most important failure.
-- **Results**: one row per acceptance criterion that is not removed, in order, with its "Covers", its result, and its tests (file and test names, all in QA's folders).
+- **Results**: one row per acceptance criterion that is not removed, in order, with its "Covers", its result (as `references/running-the-tests.md` defines them), and its tests (file and test names, all in QA's folders).
 - **Checks**: one heading per criterion in scope whose tests ran, with the steps the tests follow, as a person would do them, in plain words (never the tests' code or names), what the tests observed (the text a page showed, or what the deliverable answered where no screen shows it), and the screenshots that show the expected result, by their names in `keyturn/client/evidence/<task>/`. The PM writes the client's test report from it, without reading your tests, so write only what the tests do and check (ADR 0070).
 - **Browsers**: one row per named browser, with what the tool ran for it, its version, the system it ran on, and, when it is not that browser itself, that it has the same engine and the browser itself did not run, or why it is left; with none named, or none the tool can run, the one that ran. Without screens, `None (no screens).`
 - **Failures**: one heading per failed criterion: what the test does, what the criterion expects, and what happened. A failing test of the developer's is not a result of a criterion: say in "Summary" which one failed, from the runner's output.
@@ -141,7 +139,7 @@ Check that:
 
 Commit the tests, the report, and the screenshots together, with a message such as `test(qa): test delivery 1 against its acceptance criteria`. This is the step's checkpoint: a rerun starts from these files.
 
-Then run the gate on your commits, as the gate after the next `implement` will run it on them (ADR 0064 in keyturn's `docs/adr/`): read `references/running-the-gate.md` and follow its numbered items, which say which of its findings are yours, how you fix them, and when you stop.
+Then run the gate on your commits, as the gate after the next `implement` will run it on them (ADR 0064 in keyturn's `docs/adr/`): read `references/running-the-gate.md` and follow its numbered items, which say which of its findings are yours, how you fix them, and when you stop (after at most three runs of the gate).
 
 ### 9. Report
 
