@@ -380,6 +380,13 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("2 found, 1 of that form", result.stdout)
         self.assertIsNone(conditions.reviewed_range(text))
+        for second in ("* Reviewed change: 1111111..2222222", "-  Reviewed change: 1111111..2222222",
+                       "- **Reviewed change**: 1111111..2222222", "- reviewed change : 1111111..2222222"):
+            other = report("Review", self.BASE, self.HEAD).replace("## Summary", f"{second}\n\n## Summary", 1)
+            self.assertIsNone(conditions.reviewed_range(other), second)
+        fenced = report("Review", self.BASE, self.HEAD).replace(
+            "## Summary", "```\n- Reviewed change: 1111111..2222222\n```\n\n## Summary", 1)
+        self.assertIsNotNone(conditions.reviewed_range(fenced))
 
     def test_report_takes_no_head_or_vouched_documents(self):
         for extra in (["--head", "HEAD"], ["--documents-vouched", "t:abc"]):

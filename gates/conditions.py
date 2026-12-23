@@ -78,7 +78,8 @@ CARD = "keyturn/client/decision-card-{}.md"
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 FINDING_RE = re.compile(r"^### (F-\d+)\b")
 FIELD_RE = re.compile(r"^- ([A-Za-z ]+): *(.*?)\s*$")
-LOOSE_RANGE_RE = re.compile(r"^- Reviewed change:", re.MULTILINE)
+# Any list item that reads as a "Reviewed change" line, whatever its marker, emphasis, spacing, or case (#118).
+LOOSE_RANGE_RE = re.compile(r"^[-*+]\s+\**\s*reviewed change\s*\**\s*:", re.MULTILINE | re.IGNORECASE)
 RANGE_RE = re.compile(r"^- Reviewed change: *`?([0-9a-f]{7,40})`?\.\.`?([0-9a-f]{7,40})`?[ \t]*$", re.MULTILINE)
 ACCEPTED_RE = re.compile(r"accepted: decision card ([1-9][0-9]*)")
 SEVERITIES = ("high", "medium", "low")
@@ -230,7 +231,7 @@ def read_report(text: str, role: str, path: str) -> tuple[list[str], tuple[str, 
             problems.append(f"{path}: {number}: a security finding is never accepted; it stays open until it is fixed (ADR 0042)")
         else:
             read.append((number, severity, status))
-    return problems, (ranges[0] if len(ranges) == 1 else None), read
+    return problems, (ranges[0] if len(ranges) == 1 and lines == 1 else None), read
 
 
 def check_report(root: Path, head: str, role: str, developer_last: str, cards_at: str) -> Result:
@@ -423,7 +424,8 @@ def main() -> int:
             raise SetupError(["--task is required"])
         if bool(args.base) == bool(args.default_branch):
             raise SetupError(["give either --default-branch (as in CI) or --base with --others (as deliver runs it)"])
-        base, head, results = conditions(args.task, args.default_branch or "", "HEAD" if args.head is None else args.head, args.documents_vouched,
+        head_rev = "HEAD" if args.head is None else args.head
+        base, head, results = conditions(args.task, args.default_branch or "", head_rev, args.documents_vouched,
                                          args.base, args.others, not args.before_acceptance)
     except SetupError as error:
         for problem in error.problems:
