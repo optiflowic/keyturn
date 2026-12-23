@@ -35,6 +35,10 @@ R-5, R-6, and R-9 are planned for delivery 2, so that each delivery covers no mo
 | Security issues tools cannot find | Security reviewer | tried to reach another account's tasks, tried many wrong passwords at the same moment, and checked every threat we listed | two serious problems were found and fixed; every listed threat now has a protection in place | [security review](../internal/security-review.md) |
 | The code follows the design and is easy to maintain | Code reviewer | read the changes against the design and the coding conventions | two problems were found and fixed | [code review](../internal/review.md) |
 
+## Criteria not met in this delivery
+
+None.
+
 ## What was not verified
 
 - The app behind HTTPS on your server: the tests ran on one computer without HTTPS. The sign-in only works over HTTPS (or on `localhost`), on purpose, to protect it.

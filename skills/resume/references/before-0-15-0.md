@@ -1,0 +1,5 @@
+# A state file from before keyturn 0.15.0
+
+Part of the `resume` skill. Read it only when its `SKILL.md` says (step 3, item 1, when `task_state.py list --task <task>` prints `Steps: step "merge" is missing`). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
+
+**A state file from before keyturn 0.15.0.** A done task from then has no `merge` row and is still valid: a person merged it, and nothing is added to it. When a task that is not done has `Steps: step "merge" is missing` as its only `error:` line, do items 2 and 3 first, so that the commit is on the task branch, then add `| merge | not started | | | |` after the `deliver` row of the steps table, change nothing else, check it with `task_state.py check` until it prints `ok`, commit it alone (`chore(state): add the merge step to <task>`), and run `list --task <task>` again. Do this only for that one error.

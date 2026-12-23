@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-22
-- Relates to: [0011](0011-task-state-file.md), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)
+- Relates to: [0011](0011-task-state-file.md), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md), [0101](0101-accepted-fails-and-requests-in-history.md)
 
 ## Context
 
@@ -20,7 +20,7 @@ Claude Code turns auto memory off with the setting `autoMemoryEnabled: false` (o
 
 ## Decision
 
-Option 1. `deliver` and `resume` each have the rule "The task lives in its branch": what a later round or session of the task needs (a decision, a request, a plan) goes in the task branch, never in memory the tool keeps across sessions, and when it has no place there, the task stops, waiting for the maintainer, with it in `Can continue` ("Stopping" in `deliver`), so that it is in the branch even then. Requests about the session itself (an unattended run, ADR 0087) are not covered. `environment-settings.json` sets `autoMemoryEnabled` to `false`, a key next to ADR 0088's `env`, which it extends.
+Option 1. `deliver` and `resume` each have the rule "The task lives in its branch": what a later round or session of the task needs (a decision, a request, a plan) goes in the task branch, never in memory the tool keeps across sessions. A maintainer's request for `implement` or `qa` has its place: `resume` records it in "History" in the form of [ADR 0101](0101-accepted-fails-and-requests-in-history.md), and the task goes on. Any other request with no place there, and in `deliver` a request made while the task runs, stops the task, waiting for the maintainer, with it in `Can continue` ("Stopping" in `deliver`), so that it is in the branch even then. Requests about the session itself (an unattended run, ADR 0087) are not covered. `environment-settings.json` sets `autoMemoryEnabled` to `false`, a key next to ADR 0088's `env`, which it extends.
 
 ## Reasons
 
@@ -30,6 +30,6 @@ Option 1. `deliver` and `resume` each have the rule "The task lives in its branc
 ## Consequences
 
 - In a session started with the settings, the person's own requests to that session are not remembered across sessions either: they go in the task branch, as the rule says, or in the project's instructions.
-- Where a request goes, when the state file has no field for it, is decided by #248; until then, such a request (for example, one for a role in the next round, as in #63) stops the task for the maintainer each time, and a resume cannot record it either, so the maintainer goes on without it or sets the task aside. That is a known gap, not the intended end state.
+- A request for `implement` or `qa` does not stop the task: ADR 0101 gives it a line in "History". A request for any other role (`security-review` and `review` judge on their own), or one that ADR 0101 does not let `resume` record, still stops the task for the maintainer, who goes on without it, has it done another way, or sets the task aside. `deliver` itself records no such line, so a request made while a task runs stops it, and `resume` records it.
 - Not tried yet on a real run: that `autoMemoryEnabled` in a `--settings` file, and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, turn auto memory off for the session and its subagents, as Claude Code's documentation says. The trial in `docs/trying-locally.md` checks it; if it does not hold, this ADR is revisited.
 - A session started without the settings keeps auto memory on; the rule in the skills still applies there. Through Amazon Bedrock, where `environment-settings.json` is not used, the README says to set `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` instead.
