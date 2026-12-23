@@ -40,6 +40,7 @@ Needs Python 3.9 or later and Git. Uses only the standard library.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import importlib.util
 import re
@@ -77,6 +78,7 @@ CARD = "keyturn/client/decision-card-{}.md"
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 FINDING_RE = re.compile(r"^### (F-\d+)\b")
 FIELD_RE = re.compile(r"^- ([A-Za-z ]+): *(.*?)\s*$")
+LOOSE_RANGE_RE = re.compile(r"^- Reviewed change:", re.MULTILINE)
 RANGE_RE = re.compile(r"^- Reviewed change: *`?([0-9a-f]{7,40})`?\.\.`?([0-9a-f]{7,40})`?[ \t]*$", re.MULTILINE)
 ACCEPTED_RE = re.compile(r"accepted: decision card ([1-9][0-9]*)")
 SEVERITIES = ("high", "medium", "low")
@@ -154,7 +156,16 @@ def card_answered(text: str) -> bool:
     if not starts:
         return False
     last = "\n".join(lines[starts[-1] + 1:])
-    return bool(DATE_RE.search(last)) and not PLACEHOLDER_RE.search(last)
+    return any(is_date(found) for found in DATE_RE.findall(last)) and not PLACEHOLDER_RE.search(last)
+
+
+def is_date(text: str) -> bool:
+    """Whether a YYYY-MM-DD is a day of the calendar: 2026-02-30 is not (#118)."""
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 def reviewed_ranges(text: str) -> list[tuple[str, str]]:
@@ -167,10 +178,17 @@ def reviewed_ranges(text: str) -> list[tuple[str, str]]:
     return [(match.group(1), match.group(2)) for match in RANGE_RE.finditer(joined)]
 
 
+def range_lines(text: str) -> int:
+    """How many "Reviewed change" lines the report shows, of any form: a second line that is malformed still counts,
+    so that a report never has two ranges of which one is read (#118)."""
+    joined = "\n".join(line.strip() for line in without_fences_and_comments(text))
+    return len(LOOSE_RANGE_RE.findall(joined))
+
+
 def reviewed_range(text: str) -> tuple[str, str] | None:
-    """The report's reviewed range, only when it says it exactly once."""
+    """The report's reviewed range, only when it says it exactly once, on its only "Reviewed change" line."""
     ranges = reviewed_ranges(text)
-    return ranges[0] if len(ranges) == 1 else None
+    return ranges[0] if len(ranges) == 1 and range_lines(text) == 1 else None
 
 
 def read_report(text: str, role: str, path: str) -> tuple[list[str], tuple[str, str] | None, list[tuple[str, str, str]]]:
@@ -182,10 +200,10 @@ def read_report(text: str, role: str, path: str) -> tuple[list[str], tuple[str, 
     or an acceptance the report may never make. An open high or medium finding is not one: it is a condition.
     """
     problems = []
-    ranges = reviewed_ranges(text)
-    if len(ranges) != 1:
+    ranges, lines = reviewed_ranges(text), range_lines(text)
+    if len(ranges) != 1 or lines != 1:
         problems.append(f"{path}: not exactly one \"Reviewed change\" line of the form <base>..<head>, with nothing "
-                        f"after the range on that line ({len(ranges)} found)")
+                        f"after the range on that line ({lines} found, {len(ranges)} of that form)")
     found = findings(text)
     if found is None:
         problems.append(f"{path}: its \"Findings\" section cannot be read: it must be \"None.\" or findings under "
@@ -357,14 +375,14 @@ def conditions(task: str, default_rev: str, head_rev: str, vouched: str = "", ba
     deliver gives them to the gate; otherwise they are found as in CI (ADR 0043). Without `acceptance`, every condition
     but the client's acceptance (#229)."""
     root = gate.repo_root()
+    head = gate.commit_of(root, head_rev)  # resolved once, so that every check reads the same head (#118)
     if base_rev:
         base = gate.commit_of(root, base_rev)
         values = others_values or []
     else:
         if others_values:
             raise SetupError(["--others needs --base: in CI the other roles' commits are found from the state file"])
-        base, values = gate.task_range(root, task, default_rev, head_rev, vouched)
-    head = gate.commit_of(root, head_rev)
+        base, values = gate.task_range(root, task, default_rev, head, vouched)
     others = gate.parse_others(root, values)
     commits = [commit for commit, _ in gate.range_commits(root, base, head)]
     developer = [commit for commit in commits if commit not in others]
@@ -385,7 +403,7 @@ def main() -> int:
                              "and print ok or each problem (#229); every other option is then left out")
     parser.add_argument("--task", help="the task, whose branch is task/<task>")
     parser.add_argument("--default-branch", help="the default branch the task branch left (for example origin/main)")
-    parser.add_argument("--head", default="HEAD", help="the head to check (default: HEAD)")
+    parser.add_argument("--head", help="the head to check (default: HEAD)")
     parser.add_argument("--documents-vouched", default="", metavar="VALUE",
                         help="the value of the repository variable KEYTURN_DOCUMENTS, as for gate.sh --task (ADR 0057)")
     parser.add_argument("--base", default="", metavar="REV",
@@ -397,14 +415,15 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.report is not None:
-            if args.task or args.default_branch or args.base or args.others or args.before_acceptance:
+            if (args.task or args.default_branch or args.base or args.others or args.before_acceptance
+                    or args.head is not None or args.documents_vouched):
                 raise SetupError(["--report checks one file and takes no other option"])
             return check_report_file(args.report)
         if not args.task:
             raise SetupError(["--task is required"])
         if bool(args.base) == bool(args.default_branch):
             raise SetupError(["give either --default-branch (as in CI) or --base with --others (as deliver runs it)"])
-        base, head, results = conditions(args.task, args.default_branch or "", args.head, args.documents_vouched,
+        base, head, results = conditions(args.task, args.default_branch or "", args.head or "HEAD", args.documents_vouched,
                                          args.base, args.others, not args.before_acceptance)
     except SetupError as error:
         for problem in error.problems:

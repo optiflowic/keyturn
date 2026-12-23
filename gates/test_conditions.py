@@ -365,12 +365,28 @@ class ReportTest(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / name
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(text.encode("utf-8"))
             return subprocess.run([sys.executable, str(CONDITIONS), "--report", str(path)], capture_output=True, text=True)
 
     def test_a_report_in_the_template_s_form_is_ok_with_an_open_finding(self):
         result = self.check(report("Security review", self.BASE, self.HEAD, ("high", "open"), ("low", "fixed")))
         self.assertEqual((result.returncode, result.stdout), (0, "ok\n"), result.stderr)
+
+    def test_a_second_malformed_range_line_still_counts(self):
+        import conditions
+        text = report("Review", self.BASE, self.HEAD).replace(
+            "## Summary", f"- Reviewed change: {self.BASE}..{self.HEAD} and more\n\n## Summary", 1)
+        result = self.check(text, "review.md")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("2 found, 1 of that form", result.stdout)
+        self.assertIsNone(conditions.reviewed_range(text))
+
+    def test_report_takes_no_head_or_vouched_documents(self):
+        for extra in (["--head", "HEAD"], ["--documents-vouched", "t:abc"]):
+            result = subprocess.run([sys.executable, str(CONDITIONS), "--report", "/nonexistent/review.md", *extra],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("takes no other option", result.stderr)
 
     def test_full_hashes_without_backticks_are_ok(self):
         text = report("Review", self.BASE, self.HEAD).replace(f"`{self.BASE[:7]}`..`{self.HEAD[:7]}`", f"{self.BASE}..{self.HEAD}")
@@ -428,6 +444,7 @@ class CardTest(unittest.TestCase):
         self.assertTrue(conditions.card_answered(CARD_ANSWERED))
         self.assertFalse(conditions.card_answered(CARD_WAITING))
         self.assertFalse(conditions.card_answered("# Decision\n\n## Your answer\n\n- Answer: A\n"))
+        self.assertFalse(conditions.card_answered(CARD_ANSWERED.replace("2026-11-21", "2026-02-30")))
 
 
 if __name__ == "__main__":
