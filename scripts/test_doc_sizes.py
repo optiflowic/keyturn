@@ -23,7 +23,6 @@ SKILL_MD_LIMIT = 30_000
 INTERIM_SKILL_MD_LIMITS = {
     "design": 51_000,  # lowered by #227, #247, and #208 (rare branches and "Look" moved to references/), after #211 and #216 raised it
     "qa": 42_000,  # lowered before #245 and by #208 (rare branches and the checks on screens moved to references/)
-    "security-review": 41_200,  # lowered by #208 ("Rerunning after a fix" moved to references/; its first-run checks stay)
     "review": 35_000,  # lowered by #208 ("Rerunning after a fix" moved to references/)
 }
 
