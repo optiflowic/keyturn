@@ -38,5 +38,6 @@
     ".semgrep.yaml",
     ".semgrep/**"
   ],
-  "scans": {"sast": null, "dependencies": null, "secrets": null}
+  "scans": {"sast": null, "dependencies": null},
+  "scan_ignores": []
 }

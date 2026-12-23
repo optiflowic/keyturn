@@ -27,9 +27,9 @@ with an empty home folder, and with caches in a folder of keyturn's own (~/.cach
 tool that is another one there than for the caller is a setup error (ADR 0089).
 
 Then one VERSIONS line per part: the versions of the tools its checks ran, as its profile reads them (recorded, never judged).
-Then one NOT SCANNED line per part whose profile has no check for a kind of security scan (sast, dependencies, secrets),
-also in the log under "not_scanned", and on the last line: a known gap, never a pass, which does not change the exit
-code (ADR 0104, proposed).
+Then one NOT SCANNED line per part whose profile has no check for a kind of security scan (sast, dependencies), and
+one for the secret scan, which is the gate's own for every stack and not there yet, also in the log under "not_scanned",
+and on the last line: a known gap, never a pass, which does not change the exit code (ADR 0104, proposed).
 
 A failing check that fails only because of QA's folders (from the design's "QA's tests") is marked on its line, as
 `FAIL <check> [<part>] (QA's folders only): ...`, and with "qa_only" in the log (ADR 0065): a profile check that passes when
@@ -108,10 +108,12 @@ ROLE_PATHS = {
 EVIDENCE = "keyturn/client/evidence/{task}/*.png"
 
 PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions", "caches", "pinned", "install_scripts",
-                  "source_files", "suppressions", "protected", "scans"}
+                  "source_files", "suppressions", "protected", "scans", "scan_ignores"}
 # The kinds of security scan every profile answers for (ADR 0104): each names the check that runs it, or null when the
-# profile has none, which the gate reports as a gap, never as a pass.
-SCAN_KINDS = ("sast", "dependencies", "secrets")
+# profile has none, which the gate reports as a gap, never as a pass. The secret scan is not one of them: it is the
+# gate's own, one for every stack (#270), and until it is there the gate reports it as a gap too.
+SCAN_KINDS = ("sast", "dependencies")
+SECRET_SCAN = None  # the gate's secret scan, once #270 adds it
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ADR_REF_RE = re.compile(r"\bADR-(\d{4})\b")
@@ -407,7 +409,7 @@ def profile_problems(name: str, profile: object) -> list[str]:
     elif twice := sorted({value for value in scans.values() if value is not None
                           and list(scans.values()).count(value) > 1}):
         problems.append(f"{where}: scans: one check runs one kind of scan: {', '.join(twice)} is named for more than one")
-    for key in ("source_files", "suppressions", "protected"):
+    for key in ("source_files", "suppressions", "protected", "scan_ignores"):
         value = profile[key]
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             problems.append(f"{where}: {key}: must be a list of text values")
@@ -567,6 +569,9 @@ def protected_patterns(parts: list[Part], qa: list[str]) -> list[str]:
     for part in parts:
         # Anywhere in the repository: `conventions` puts a config above the part when the part's folder is one the developer may change.
         patterns += [f"**/{pattern}" for pattern in part.profile["protected"]]
+        # A scan's ignore and allow files: protected for every role, `conventions` too, so only the maintainer changes
+        # them, outside a task, with the accepted ADR that allows each entry (ADR 0104).
+        patterns += [f"**/{pattern}" for pattern in part.profile["scan_ignores"]]
     return sorted(set(patterns), key=patterns.index)
 
 
@@ -767,9 +772,18 @@ def check_profile(trees: Trees, parts: list[Part]) -> list[Result]:
 
 
 def scan_gaps(parts: list[Part]) -> list[dict]:
-    """The kinds of scan each part's profile does not run (ADR 0104): a known gap, never a pass."""
-    return [{"part": part.path, "profile": part.profile["name"], "kinds": missing}
+    """The kinds of scan each part's profile does not run, then the gate's own secret scan while it is not there
+    (ADR 0104): a known gap, never a pass. The secret scan's record has no part and no profile: it is the repository's."""
+    gaps = [{"part": part.path, "profile": part.profile["name"], "kinds": missing}
             for part in parts if (missing := [kind for kind in SCAN_KINDS if part.profile["scans"][kind] is None])]
+    if SECRET_SCAN is None:
+        gaps.append({"part": None, "profile": None, "kinds": ["secrets"]})
+    return gaps
+
+
+def gap_where(gap: dict) -> str:
+    """The part a gap is in, for the gate's last line; none for the repository's secret scan."""
+    return "" if gap["part"] is None else f" [{gap['part']}]"
 
 
 def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Part], qa: list[str],
@@ -1299,9 +1313,13 @@ def main() -> int:
     for record in versions:
         print(f"VERSIONS [{record['part']}]: {'; '.join(record['versions'])}")
     for gap in gaps:
-        print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for these, "
-              "so they were not checked")
-    gap = "".join(f", not scanned [{g['part']}]: {', '.join(g['kinds'])}" for g in gaps)
+        if gap["part"] is None:
+            print(f"NOT SCANNED: {', '.join(gap['kinds'])}: the gate has no secret scan yet, so the repository was not "
+                  "checked for secrets")
+        else:
+            print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for "
+                  "these, so they were not checked")
+    gap = "".join(f", not scanned{gap_where(g)}: {', '.join(g['kinds'])}" for g in gaps)
     print(f"gate: {'passed' if passed else 'failed'}{gap} ({base[:12]}..{head[:12]})")
     if args.log is not None:
         record = {"base": base, "head": head, "passed": passed,

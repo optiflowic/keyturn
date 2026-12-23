@@ -117,4 +117,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0100](0100-an-agreement-with-conditions-is-sent-again.md) | An agreement with conditions is written into the decision and sent to the client again | accepted |
 | [0101](0101-accepted-fails-and-requests-in-history.md) | A fail the maintainer accepts for one case, and the maintainer's requests for a role, are recorded in "History" and given only to the roles that need them | accepted |
 | [0102](0102-maintainer-may-have-the-design-changed-instead-of-the-workflow.md) | The maintainer may have the design changed instead of the gate's workflow, as a decision of its own | accepted |
-| [0104](0104-security-scans-in-the-profiles-and-the-gate.md) | A profile names a check for each kind of security scan, and the gate reports each kind it lacks | proposed |
+| [0104](0104-security-scans-in-the-profiles-and-the-gate.md) | A profile names a check for each kind of security scan, the secret scan is the gate's own, and the gate reports each kind not scanned | proposed |

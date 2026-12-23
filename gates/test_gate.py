@@ -29,7 +29,8 @@ PROFILE = {
     "source_files": ["*.py"],
     "suppressions": [r"#\s*noqa"],
     "protected": [".lintrc"],
-    "scans": {"sast": None, "dependencies": None, "secrets": None},
+    "scans": {"sast": None, "dependencies": None},
+    "scan_ignores": [".scanignore"],
 }
 
 DESIGN = """# Design
@@ -143,55 +144,66 @@ class GateTest(unittest.TestCase):
         log = Path(self.tmp.name) / "gate.json"
         result = self.gate("--log", str(log))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("NOT SCANNED [app]: sast, dependencies, secrets: the profile fake has no scan for these, so they "
+        self.assertIn("NOT SCANNED [app]: sast, dependencies: the profile fake has no scan for these, so they "
                       "were not checked", result.stdout)
+        self.assertIn("NOT SCANNED: secrets: the gate has no secret scan yet, so the repository was not checked for "
+                      "secrets", result.stdout)
         self.assertNotIn("PASS sast", result.stdout)
         self.assertTrue(result.stdout.splitlines()[-1].startswith(
-            "gate: passed, not scanned [app]: sast, dependencies, secrets ("), result.stdout)
+            "gate: passed, not scanned [app]: sast, dependencies, not scanned: secrets ("), result.stdout)
         record = json.loads(log.read_text(encoding="utf-8"))
         self.assertTrue(record["passed"])
-        self.assertEqual(record["not_scanned"], [{"part": "app", "profile": "fake", "kinds": ["sast", "dependencies", "secrets"]}])
+        self.assertEqual(record["not_scanned"], [{"part": "app", "profile": "fake", "kinds": ["sast", "dependencies"]},
+                                                 {"part": None, "profile": None, "kinds": ["secrets"]}])
 
     def test_a_scan_runs_as_its_check_and_fails_the_gate(self):
-        scan = {"name": "secret-scan", "run": [sys.executable, "-c",
-                                               "import pathlib, sys; sys.exit(1 if pathlib.Path('LEAK').exists() else 0)"]}
-        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [scan],
-                                scans={"sast": None, "dependencies": None, "secrets": "secret-scan"}))
-        self.put("app/LEAK", "")
-        self.commit("leak")
+        scan = {"name": "sast-scan", "run": [sys.executable, "-c",
+                                             "import pathlib, sys; sys.exit(1 if pathlib.Path('UNSAFE').exists() else 0)"]}
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [scan], scans={"sast": "sast-scan", "dependencies": None}))
+        self.put("app/UNSAFE", "")
+        self.commit("unsafe")
         result = self.gate()
-        self.assert_fails(result, "FAIL secret-scan [app]: exit 1")
-        self.assertIn("NOT SCANNED [app]: sast, dependencies: the profile fake", result.stdout)
+        self.assert_fails(result, "FAIL sast-scan [app]: exit 1")
+        self.assertIn("NOT SCANNED [app]: dependencies: the profile fake", result.stdout)
 
     def test_a_scan_that_times_out_or_is_not_found_fails(self):
         for run, start in (([sys.executable, "-c", "import time; time.sleep(30)"], "FAIL slow-scan [app]: exit 124"),
                            (["no-such-scanner-keyturn"], "FAIL slow-scan [app]: exit 127")):
             with self.subTest(run=run):
                 self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
-                                        scans={"sast": "slow-scan", "dependencies": None, "secrets": None}))
+                                        scans={"sast": "slow-scan", "dependencies": None}))
                 self.assert_fails(self.gate("--timeout-minutes", "0.02"), start)
 
     def test_a_scan_that_exits_0_passes_whatever_it_prints(self):
         # The gate judges a scan by its exit code only; failing on findings and empty scans is the check's duty (ADR 0104).
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "quiet", "run": [sys.executable, "-c", "pass"]}],
-                                scans={"sast": "quiet", "dependencies": None, "secrets": None}))
+                                scans={"sast": "quiet", "dependencies": None}))
         self.commit("nothing")
         self.assertIn("PASS quiet [app]: ok", self.gate().stdout)
 
-    def test_a_profile_with_every_scan_prints_no_gap(self):
-        checks = PROFILE["checks"] + [{"name": name, "run": [sys.executable, "-c", "pass"]} for name in ("s1", "s2", "s3")]
-        self.write_profile(dict(PROFILE, checks=checks, scans={"sast": "s1", "dependencies": "s2", "secrets": "s3"}))
+    def test_a_profile_with_every_scan_prints_only_the_secret_scan_s_gap(self):
+        checks = PROFILE["checks"] + [{"name": name, "run": [sys.executable, "-c", "pass"]} for name in ("s1", "s2")]
+        self.write_profile(dict(PROFILE, checks=checks, scans={"sast": "s1", "dependencies": "s2"}))
         self.commit("nothing")
         log = Path(self.tmp.name) / "gate.json"
         result = self.gate("--log", str(log))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("NOT SCANNED", result.stdout)
-        self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["not_scanned"], [])
+        self.assertNotIn("NOT SCANNED [", result.stdout)
+        self.assertIn("NOT SCANNED: secrets:", result.stdout)
+        self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["not_scanned"],
+                         [{"part": None, "profile": None, "kinds": ["secrets"]}])
+
+    def test_secrets_is_not_a_kind_a_profile_names(self):
+        # The secret scan is the gate's own, one for every stack (ADR 0104).
+        self.write_profile(dict(PROFILE, scans={"sast": None, "dependencies": None, "secrets": None}))
+        result = self.gate()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("profile fake: scans: must be an object with sast, dependencies", result.stderr)
 
     def test_a_scan_that_cannot_run_fails_closed(self):
         scan = {"name": "dependency-scan", "run": [sys.executable, "-c", "import sys; print('no data'); sys.exit(3)"]}
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [scan],
-                                scans={"sast": None, "dependencies": "dependency-scan", "secrets": None}))
+                                scans={"sast": None, "dependencies": "dependency-scan"}))
         self.commit("nothing")
         self.assert_fails(self.gate(), "FAIL dependency-scan [app]: exit 3: no data")
 
@@ -220,6 +232,17 @@ class GateTest(unittest.TestCase):
         self.put("app/.lintrc", "relaxed")
         self.commit("add a linter config")
         self.assert_fails(self.gate(), "FAIL protected-paths: app/.lintrc (matches **/.lintrc)")
+
+    def test_a_scan_s_ignore_file_is_protected(self):
+        self.put("app/.scanignore", "finding-1\n")
+        self.commit("let a finding through")
+        self.assert_fails(self.gate(), "FAIL protected-paths: app/.scanignore (matches **/.scanignore)")
+
+    def test_a_scan_ignores_field_of_the_wrong_type_stops_the_gate(self):
+        self.write_profile(dict(PROFILE, scan_ignores=".scanignore"))
+        result = self.gate()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("profile fake: scan_ignores:", result.stderr)
 
     def test_moving_a_protected_file_out_fails(self):
         self.git("mv", "app/qa/test_qa.txt", "app/src/test_qa.txt")
@@ -836,6 +859,16 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("changes app/src/main.py, which a conventions commit may not", result.stderr)
 
+    def test_a_conventions_commit_may_not_change_a_scan_s_ignore_file(self):
+        # Unlike a linter config, a scan's ignore file is changed only by the maintainer, outside a task (ADR 0104).
+        self.pin()
+        roles = self.start_before_the_documents()
+        self.put("app/.scanignore", "finding-1\n")
+        named = [*self.others(roles), "--others", f"conventions:{self.commit('conventions: ignore a finding')}"]
+        result = self.gate(*named)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("changes app/.scanignore, which a conventions commit may not", result.stderr)
+
     def test_qa_s_folders_are_read_at_the_newest_document_commit(self):
         roles = self.start_before_the_documents()
         self.put("app/qa/test_qa.txt", "weakened")
@@ -1150,25 +1183,25 @@ class GateTest(unittest.TestCase):
         self.assertIn("profile fake: checks: must be a non-empty list", result.stderr)
 
     def test_a_scans_field_without_every_kind_stops_the_gate(self):
-        self.write_profile(dict(PROFILE, scans={"sast": None, "dependencies": None}))
+        self.write_profile(dict(PROFILE, scans={"sast": None}))
         result = self.gate()
         self.assertEqual(result.returncode, 2)
-        self.assertIn("profile fake: scans: must be an object with sast, dependencies, secrets", result.stderr)
+        self.assertIn("profile fake: scans: must be an object with sast, dependencies, each null", result.stderr)
 
     def test_a_scan_that_names_no_check_stops_the_gate(self):
-        self.write_profile(dict(PROFILE, scans={"sast": "semgrep", "dependencies": None, "secrets": None}))
+        self.write_profile(dict(PROFILE, scans={"sast": "no-such-check", "dependencies": None}))
         result = self.gate()
         self.assertEqual(result.returncode, 2)
         self.assertIn("profile fake: scans: must be an object", result.stderr)
 
     def test_one_check_cannot_stand_for_two_kinds_of_scan(self):
-        self.write_profile(dict(PROFILE, scans={"sast": "build", "dependencies": "build", "secrets": None}))
+        self.write_profile(dict(PROFILE, scans={"sast": "build", "dependencies": "build"}))
         result = self.gate()
         self.assertEqual(result.returncode, 2)
         self.assertIn("profile fake: scans: one check runs one kind of scan: build is named for more than one", result.stderr)
 
     def test_a_scans_field_of_the_wrong_type_stops_the_gate(self):
-        for scans in (None, [], {"sast": 1, "dependencies": None, "secrets": None}):
+        for scans in (None, [], {"sast": 1, "dependencies": None}):
             with self.subTest(scans=scans):
                 self.write_profile(dict(PROFILE, scans=scans))
                 result = self.gate()
@@ -1176,7 +1209,7 @@ class GateTest(unittest.TestCase):
                 self.assertIn("profile fake: scans: must be an object", result.stderr)
 
     def test_broken_checks_are_reported_without_a_second_scans_error(self):
-        self.write_profile(dict(PROFILE, checks=[], scans={"sast": "build", "dependencies": None, "secrets": None}))
+        self.write_profile(dict(PROFILE, checks=[], scans={"sast": "build", "dependencies": None}))
         result = self.gate()
         self.assertEqual(result.returncode, 2)
         self.assertIn("profile fake: checks: must be a non-empty list", result.stderr)
@@ -1265,7 +1298,7 @@ class TaskRangeTest(unittest.TestCase):
         self.step("qa")
         result = self.task_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"gate: passed, not scanned [app]: sast, dependencies, secrets ({self.base[:12]}..", result.stdout)
+        self.assertIn(f"gate: passed, not scanned [app]: sast, dependencies, not scanned: secrets ({self.base[:12]}..", result.stdout)
 
     def test_the_head_state_commit_that_no_line_lists_is_deliver_s(self):
         self.put("app/src/main.py", "print('task')\n")
