@@ -354,3 +354,40 @@ class PostFindingsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommentableLinesTest(unittest.TestCase):
+    """The lines of the diff a line comment may go on (#118)."""
+
+    def test_an_added_line_that_looks_like_a_header_and_a_name_with_a_space(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import post_findings
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True,
+                                      text=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            git("config", "diff.noprefix", "true")
+            (root / "a.txt").write_text("one\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "a.txt").write_text("one\n++ x\ntwo\n", encoding="utf-8")
+            (root / "with space.txt").write_text("hello\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "head")
+            head = git("rev-parse", "HEAD")
+            old = os.environ.copy()
+            os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            try:
+                lines = post_findings.commentable_lines(root, base, head)
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            self.assertEqual(lines, {"a.txt": {1, 2, 3}, "with space.txt": {1}})

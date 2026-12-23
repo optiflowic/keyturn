@@ -122,13 +122,20 @@ def findings(text: str) -> dict[str, Finding]:
 def commentable_lines(root: Path, base: str, head: str) -> dict[str, set[int]]:
     """The lines of each file at head that the pull request's diff shows (added and context lines), by path."""
     diff = git(root, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--find-renames", "-U3",
-               base, head)
+               "--src-prefix=a/", "--dst-prefix=b/", base, head)
     lines: dict[str, set[int]] = {}
     path = None
+    in_header = False  # a hunk's added line "++ x" starts with "+++ " too: read file names only in a file's header
     for line in diff.splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
+        if line.startswith("diff --git "):
+            in_header, path = True, None
             continue
+        if in_header and line.startswith("+++ "):
+            name = line[4:].removesuffix("\t")  # git ends a name with a space in it with a tab
+            path = name[2:] if name.startswith("b/") else None
+            continue
+        if line.startswith("@@"):
+            in_header = False
         match = HUNK_RE.match(line)
         if match and path is not None:
             start, count = int(match.group(1)), int(match.group(2) or "1")
