@@ -1,6 +1,6 @@
 # 0102. The maintainer may have the design changed instead of the gate's workflow, as a decision of its own
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-24
 - Supersedes: in [0092](0092-design-compared-with-the-gate-s-workflow.md), that the design never bends to fit the workflow (it does when the maintainer decides so)
 
@@ -22,9 +22,9 @@ Two questions came with it: whether this is the redo before `implement` ([ADR 00
 
 Option 1.
 
-- **The decision.** `resume` records `(design changed instead of the gate's workflow, by the maintainer's decision: <what, and why>)` on its "History" line, only when the task stopped in `design` waiting for the maintainer for the workflow's change, and only on the maintainer's word, in one line, as they gave it.
-- **`deliver`** runs `design` again with that line, word for word, until a `design` commit follows it, and gives it to no other role. What waits for the client then stops the task as in any `design` step; after that, the design is compared with the workflow again, and a difference that is left stops the task again with what is left.
-- **`design`** changes the design as the decision says, and only as far as it says: it is the only case in which a choice changes because of the workflow. Each changed choice is a decision with its ADR (a new one that supersedes an accepted ADR), whose "Context" names the maintainer's decision. The decision never overrides the approved requirements, the threat model's mitigations, or keyturn's rules: when following it would break one of them, `design` changes nothing and says which; `deliver` then stops again for the workflow, and tells the person why.
+- **The decision.** `resume` records `(design changed instead of the gate's workflow, by the maintainer's decision: <what, and why>)` on its "History" line, only when the task stopped in `design` waiting for the maintainer for the workflow's change (also when the stop came from the check before `conventions`), and only on the maintainer's word, in one line, as they gave it.
+- **`deliver`** gives that line, word for word, to the next run of `design`, and to no other role; a newer line replaces an earlier one. A `design` commit after it uses it up. What waits for the client then stops the task as in any `design` step; after that, the design is compared with the workflow again, and a difference that is left stops the task again with what is left.
+- **`design`** changes the design as the decision says, and only as far as it says: it is the only case in which a choice changes because of the workflow. Each changed choice is a decision with its ADR (a new one that supersedes an accepted ADR), whose "Context" names the maintainer's decision. The decision never overrides the approved requirements, the threat model's mitigations, or keyturn's rules: when following it would break one of them, `design` changes no choice, writes which in "The gate's workflow" in `design.md`, and commits it, so that the decision is not given again; `deliver` then stops again for the workflow, and tells the person why.
 - **The client's earlier agreement.** A changed decision under "Must agree" goes back to waiting, and the design summary is sent again, also when the client agreed to the earlier one: the agreement was to that decision, not to the new one ("Changing the design" in `design`, [ADR 0076](0076-design-summary-status-says-what-the-client-saw.md)). A changed decision the client need not agree to reaches them in the summary sent for information again ([ADR 0077](0077-summary-sent-for-information-confirmed-before-conventions.md)).
 
 ## Reasons
