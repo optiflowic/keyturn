@@ -18,7 +18,7 @@ reviews:
     # `@coderabbitai review` after all fixes are pushed, to save the review allowance.
     auto_incremental_review: false
     # Skip automatic reviews of pull requests labeled `no-review` (ADR 0027): only README.md and .github/ changes
-    # that change no rule, or a pull request the maintainer says needs no review.
+    # that change no rule and left no finding unfixed, or a pull request the maintainer says needs no review.
     labels:
       - "!no-review"
 

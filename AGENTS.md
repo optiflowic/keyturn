@@ -16,8 +16,8 @@ This is the only committed instructions file. If your tool reads a different fil
 - If the design or the maintainer's local plan lists an unresolved question about the work you are about to start, ask the human before starting.
 - Record decisions as ADRs in `docs/adr/`. Check existing ADRs before making a decision.
 - Keep work rules, decisions, and plans in the repository or in `.keyturn/`, never in a tool's memory (such as Claude Code's auto-memory): another tool, or a later session, does not read it.
-- Do not name a shell variable `path` in a shell script: in zsh, `path` is tied to `PATH`, so assigning it replaces the command search path.
-- If an edit stops because Claude Code's auto mode gets no verdict on it (for example, "the server-side auto mode classifier gave no verdict"), do not retry it, and do not make it another way (a shell command or another tool). Stop, and ask the person to approve that edit. The plugin's usage hook is not the cause: when it allows a call it prints nothing (on a setup error it exits 2 and blocks the call with a message; on an unexpected error it exits 1 with a message) (#121).
+- Never use `path` as a variable name in shell code zsh may run (`local path` and loop variables too): in zsh it is tied to `PATH`.
+- If an edit stops because Claude Code's auto mode gets no verdict on it (for example, "the server-side auto mode classifier gave no verdict"), do not retry it, and do not make it another way (a shell command or another tool). Stop, and ask the person to approve that edit. The plugin's usage hook is not the cause: it blocks only with a message of its own (#121).
 
 ## Where things live
 
