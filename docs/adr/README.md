@@ -117,4 +117,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0100](0100-an-agreement-with-conditions-is-sent-again.md) | An agreement with conditions is written into the decision and sent to the client again | accepted |
 | [0101](0101-accepted-fails-and-requests-in-history.md) | A fail the maintainer accepts for one case, and the maintainer's requests for a role, are recorded in "History" and given only to the roles that need them | accepted |
 | [0102](0102-maintainer-may-have-the-design-changed-instead-of-the-workflow.md) | The maintainer may have the design changed instead of the gate's workflow, as a decision of its own | accepted |
-| [0106](0106-delivery-size-counts-what-the-delivery-builds.md) | The size of a delivery counts the criteria it builds: on a change to accepted requirements, those added or changed since the last accepted delivery | accepted |
+| [0106](0106-delivery-size-counts-what-the-delivery-builds.md) | The size of a delivery counts the criteria it builds: on a change to accepted requirements, those added or changed since the last delivery merged | accepted |
