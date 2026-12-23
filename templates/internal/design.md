@@ -227,13 +227,13 @@ Leave the section with "None." when no test needs a service.
 How this design compares with the project's .github/workflows/keyturn-gate.yml, which runs the gate in CI and which only the maintainer can change (ADR 0092 in keyturn). deliver reads the first two lines.
 - Compared with: the file as the default branch on origin has it, by its blob (`git rev-parse <default branch>:.github/workflows/keyturn-gate.yml`). Without the file, "nothing: the default branch has no such workflow".
 - Change needed: "none" only when every row agrees.
-- Maintainer's decision not followed: only when the maintainer decided that the design changes instead of the workflow and design did not follow it (ADR 0102 in keyturn): which requirement, mitigation, or rule it would break. Delete the line otherwise.
+- Maintainer's decision: only after the maintainer decided that the design changes instead of the workflow (ADR 0102 in keyturn): the time of its resume line, and whether design followed it, or why not. Delete the line otherwise.
 - "The change": only when one is needed: a diff ready to apply, and which decision needs each part of it. Never a change to what makes the workflow a check. Delete the heading otherwise.
 -->
 
 - Compared with: <blob `full hash` on the default branch, on YYYY-MM-DD | nothing: why>
 - Change needed: <none | yes | not known>
-- Maintainer's decision not followed: <which requirement, mitigation, or rule it would break>
+- Maintainer's decision of <YYYY-MM-DDTHH:MMZ>: <followed | not followed: why>
 
 | What | This design | The workflow |
 |---|---|---|
