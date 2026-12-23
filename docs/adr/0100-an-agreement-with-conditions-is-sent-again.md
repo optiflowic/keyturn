@@ -17,7 +17,7 @@ A first version of this fix had the architect record the conditions and mark the
 
 ## Decision
 
-Option 1. Any answer under "Agreement" but a plain `agreed` (or that word in the summary's language) is not agreement. `design` writes each condition into the decision and its ADR (in English-only mode, the English the client confirmed with `localize`), applies it to the design and the threat model, sets "Agreement" back to `waiting`, and sends the summary again; it never judges whether a condition only adds something. `resume` goes on when no entry waits and one has such an answer, so that `design` does this; in English-only mode, an answer not in English counts only once the client has confirmed its English, and until then the task keeps waiting.
+Option 1. Any answer under "Agreement" but a plain `agreed` (or that word in the summary's language) is not agreement. `design` writes each condition into the decision and its ADR (in English-only mode, the English the client confirmed with `localize`), applies it to the design and the threat model, sets "Agreement" back to `waiting`, and sends the summary again; it never judges whether a condition only adds something. `resume` goes on when no entry waits or is empty and one has such an answer, so that `design` does this; in English-only mode, an answer not in English counts only once the client has confirmed its English, and until then the task keeps waiting.
 
 ## Reasons
 
