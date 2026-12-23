@@ -1,6 +1,6 @@
 # Fixing your tests after the gate failed on them
 
-Part of the `qa` skill. Read it only when its `SKILL.md` says ("Fixing your tests after the gate failed on them"). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them. "As below" is "Rerunning after a fix" in `SKILL.md`.
+Part of the `qa` skill. Read it only when its `SKILL.md` says ("Fixing your tests after the gate failed on them"). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them. "As below" is "Rerunning after a fix" (`references/rerunning-after-a-fix.md`).
 
 When whoever runs QA gives you the gate's `FAIL` lines on your tests, this is a rerun, as below, that starts by fixing them. With `deliver`, that happens in two cases: the gate after `implement` failed only in QA's folders, and `deliver` gives you its lines marked `(QA's folders only)` in the round's `qa` step (ADR 0065); or the maintainer decided that you fix your tests, and you get the lines with what the maintainer decided you fix (ADR 0064, both in keyturn's `docs/adr/`). In the first case, the developer may also have changed the deliverable since your last report: the rerun below tests it again.
 

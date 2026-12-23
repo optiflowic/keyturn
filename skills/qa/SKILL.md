@@ -15,7 +15,7 @@ Everything this skill needs is in this file, the files in its `references/` fold
 - **Never read the implementation.** Do not open the deliverable's source code, the developer's own tests, the developer's commits or diffs, or any section of the handoff notes other than "How to run". Do not read review or security findings either. Learn the interface the tests need only from outside (step 3). If something cannot be learned that way, it is not tested, and the report says why; never open the code to find out.
 - **Only QA's folders.** Write tests, and the test tool's configuration, only in the folders listed under "QA's tests" in the design (ADR 0017 in keyturn's `docs/adr/`). Change nothing else in the repository, except the report and the screenshots in `keyturn/client/evidence/<task>/` (ADR 0069, ADR 0070). The developer may not change these folders, and the gate checks this by path alone.
 - **Only approved test tools.** Use only the test tools the design lists, with their kind and a passed check, and the tools that ship with the language toolchain (step 4, ADR 0015 in keyturn's `docs/adr/`). Never add a tool or a library to the project; report a missing one to the architect.
-- **Report, do not fix.** QA never changes the deliverable to make a test pass, and never weakens, skips, or disables a test to make it pass. A failure goes to the developer through the report.
+- **Report, do not fix.** QA never changes the deliverable to make a test pass, and never weakens, skips, or disables a test to make it pass. The one exception: leaving out the tests of the one case that an acceptance in "History" names ("A fail the maintainer accepted"). A failure goes to the developer through the report.
 - **Your tests pass the gate.** The gate runs every check of a part on the whole part, your tests included, and the developer may not change them. So before you report, run the gate on your own commits, and fix what fails in your own work (step 8): a finding in your tests, or a test that relies on something the gate does not have. A test that fails because the deliverable does not meet its criterion is a result, never fixed (ADR 0064 in keyturn's `docs/adr/`).
 - **Files through the file operations, and no recursive deletes.** Read, search, write, and change files with the file operations of the tool you run in, never through the shell (to read or search: `cat`, `head`, `tail`, `sed -n`, `awk`, `grep`, or `find` on the files; to write: a redirection such as `>`, `tee`, a here-document, or a text editor run from the shell that rewrites a file in place, such as `sed -i` or `perl -i`). The commands this skill or the conventions tell you to run, such as keyturn's scripts, the gate, `git`, and the part's tools (a formatter's write mode or the package manager), are not this. When you need a scratch folder (for example, to try a config on a small sample), create a new one outside the repository each time (`mktemp -d`) and leave it there; never delete one to start again. Never delete recursively (`rm -r`, `rm -rf`, `find ... -delete`), and never run `git clean` with `-d`, `-x`, or `-X`. Inside the repository, delete one path per command: `git rm -- ':(literal)<file>'` for a tracked file, `rm -f -- <file>` or `git clean -f -- ':(literal)<path>'` for what Git does not track (with a path, it removes an untracked folder too, and leaves what Git ignores). Git reads a path as a pattern, so a name with `*`, `?`, or `[` would match other files too: give every path to a Git command that deletes or puts back files as `:(literal)<path>`. Do not bundle unrelated actions in one command: a command the tool refuses stops all of it (ADRs 0059 and 0080 in keyturn's `docs/adr/`).
 
@@ -138,6 +138,7 @@ Start from `templates/internal/test-report.md`, write `keyturn/internal/test-rep
 - **Failures**: one heading per failed criterion: what the test does, what the criterion expects, and what happened. A failing test of the developer's is not a result of a criterion: say in "Summary" which one failed, from the runner's output.
 - **Look**: one row per look criterion in scope, with the widths it was checked at, what was measured and its result, what you judged from the screenshots and your judgment, by browser where it differs, and the screenshots, by their names in `keyturn/client/evidence/<task>/`. Without screens, `None (no screens).`
 - **Untested areas**: every "not tested" criterion with its reason (not in this task, a missing interface, tool, or test environment, a browser or device the tool cannot run, a named system you do not run on, or something only a person can judge, which belongs in the client's acceptance guide), each such browser in one item that names the criteria it leaves, why, and their requirements' priorities; and behavior the criteria do not cover that a reader could assume was tested.
+- **Left out by the maintainer's decision**: as `references/accepted-fails.md` says, or `None.`
 - **Working tree after the run**: `Clean.`, or each path from step 6, item 6, with the step of "How to run" that was running when it appeared, for the developer.
 - **Test counts**: the number of tests that ran, the total first and then by runner in parentheses (for example, "39 (32 Go, 7 browser)"), because the gate reads the first number; skipped or disabled tests, and which, from the runners' output; coverage when the runner measures it, and how (for example, across packages with `go test -coverpkg=./...`, because QA's Go tests are in a package of their own), or `not measured`.
 
@@ -183,14 +184,13 @@ This skill does not write the task's state file.
 
 Applies when whoever runs QA gives you the gate's `FAIL` lines on your tests. Read `references/fixing-your-tests.md` before step 1, and follow it.
 
+### A fail the maintainer accepted
+
+When `deliver` gives you a line from "History" that accepts a criterion as not met for one case, or withdraws such an acceptance: read `references/accepted-fails.md` and follow it, before step 6.
+
 ### Rerunning after a fix
 
-When the developer has fixed a failure, or the requirements have changed:
-
-- Read the existing report and the tests in QA's folders (both QA's own work, never the developer's); keep the tests. Read "How to run" again, since it may have changed. Rerun every test, not only the ones that failed, and take the screenshots again (step 6).
-- If the approved version changed, add or change tests for the criteria that changed, and remove the tests of a criterion only when it is marked removed, or a test that reaches the deliverable only through a withdrawn design answer ("Inputs"); say so in "Summary", because the test count drops.
-- Never change a test to match new behavior unless its acceptance criterion changed.
-- Write the report again from the template, with the new tested commit, and commit as in step 8.
+When the developer has fixed a failure, or the requirements have changed: read `references/rerunning-after-a-fix.md` and follow it.
 
 ## When inputs are missing
 
