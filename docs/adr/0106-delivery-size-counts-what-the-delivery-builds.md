@@ -19,11 +19,11 @@ What constrains the answer: the count must be mechanical, from committed files, 
 
 ## Decision
 
-Option 1. The issue proposed option 2; the first review found that its commit does not survive the squash merge. `deliver` counts the criteria of the version in `Requirements version` that are not removed and are new or changed since `keyturn/client/requirements.md` at `<base>`. A criterion is an `### AC-<n>` heading with its lines up to the next heading, compared with trailing spaces left out, so a retitle counts, and renumbered IDs count as new. A changed requirement with unchanged criteria adds nothing. With no file at `<base>` (a first delivery), every criterion that is not removed counts, as before. The stop names both counts: `requirements version <v> has <n> acceptance criteria to deliver (<m> in all), more than about ten for one delivery`. The delivery documents and the report to the maintainer use the same count, at the same `<base>`.
+Option 1. The issue proposed option 2; the first review found that its commit does not survive the squash merge. `deliver` counts the criteria of the version in `Requirements version` that are not removed and are new or changed since `keyturn/client/requirements.md` at `<base>`. A criterion is an `### AC-<n>` heading with its lines up to the next heading, compared with trailing spaces left out, so a retitle counts, and renumbered IDs count as new. A changed requirement with unchanged criteria adds nothing. With no file at `<base>` (a first delivery), every criterion that is not removed counts, as before. The stop names both counts: `requirements version <v> has <n> acceptance criteria to deliver (<m> in all), more than about ten for one delivery`. The count is written in the `spec` row's "Notes" on every run, and the delivery documents and the report to the maintainer read it from there.
 
 ## Reasons
 
-- It counts what the client will read about in this delivery's test report as new; the accepted criteria were judged in their own delivery.
+- It counts what this delivery builds and QA checks for the first time; the accepted criteria were judged in their own delivery.
 - The default branch holds only accepted deliveries (the merge waits for the acceptance, ADR 0046), and `<base>` is always readable: the task branch starts from it.
 - A text comparison per ID is mechanical; a changed word counts, so nothing is left out by judgment.
 
@@ -31,4 +31,7 @@ Option 1. The issue proposed option 2; the first review found that its commit do
 
 - `deliver`'s `design` step, its delivery documents and its last report, `resume`'s decision for one delivery, and `docs/design/documents.md` change.
 - A criterion whose text changed only in wording still counts, so a large rewrite of accepted criteria still stops for the maintainer.
-- QA still tests every criterion that is not removed; only the size check changes.
+- QA still tests every criterion that is not removed, and the client's test report still has every one ([ADR 0070](0070-client-test-report-and-acceptance-without-required-checks.md)), with nothing that marks the new ones. So the limit no longer keeps the test report of a change to large requirements to one delivery's reading: with 25 accepted criteria and 2 changed, the check passes and the client reads 27. Shortening the report for the accepted criteria (for example, one table of those checked again) would be a decision of its own.
+- The count trusts the default branch to hold only accepted deliveries. A commit that reached it around the scripts (on a plan without branch protection, [ADR 0048](0048-default-branch-guarded-in-three-layers.md) detects it but does not prevent it) would make the count leave out criteria the client never accepted.
+- A task whose `<base>` is older than another merged task counts that task's criteria too: more, never fewer.
+- The count is made once, in the `design` step, and written in the `spec` row's "Notes"; the delivery documents and the last report read it from there.
