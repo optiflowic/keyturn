@@ -105,7 +105,10 @@ ROLE_PATHS = {
 EVIDENCE = "keyturn/client/evidence/{task}/*.png"
 
 PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions", "caches", "pinned", "install_scripts",
-                  "source_files", "suppressions", "protected"}
+                  "source_files", "suppressions", "protected", "scans"}
+# The kinds of security scan every profile answers for (ADR 0104): each names the check that runs it, or null when the
+# profile has none, which the gate reports as a gap, never as a pass.
+SCAN_KINDS = ("sast", "dependencies", "secrets")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ADR_REF_RE = re.compile(r"\bADR-(\d{4})\b")
@@ -389,6 +392,16 @@ def profile_problems(name: str, profile: object) -> list[str]:
             and is_command(scripts["installed"]) and isinstance(scripts["lock"], str) and is_plain_name(scripts["lock"])):
         problems.append(f"{where}: install_scripts: must be null, or {{\"lock\", \"read\", \"installed\"}}: a file name in the "
                         "part's folder, and two commands")
+    scans = profile["scans"]
+    names = [check["name"] for check in checks] if isinstance(checks, list) and all(
+        isinstance(check, dict) and "name" in check for check in checks) else []
+    if not isinstance(scans, dict) or set(scans) != set(SCAN_KINDS) or not all(
+            value is None or (isinstance(value, str) and value in names) for value in scans.values()):
+        problems.append(f"{where}: scans: must be an object with {', '.join(SCAN_KINDS)}, each null or the name of one of "
+                        "the profile's checks")
+    elif len([value for value in scans.values() if value is not None]) != len(
+            {value for value in scans.values() if value is not None}):
+        problems.append(f"{where}: scans: one check runs one kind of scan")
     for key in ("source_files", "suppressions", "protected"):
         value = profile[key]
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
@@ -746,6 +759,12 @@ def check_profile(trees: Trees, parts: list[Part]) -> list[Result]:
             details = [] if code == 0 else [f"exit {code}: {output or 'no output'}"]
             results.append(Result(check["name"], part.path, code == 0, details))
     return results
+
+
+def scan_gaps(parts: list[Part]) -> list[dict]:
+    """The kinds of scan each part's profile does not run (ADR 0104): a known gap, never a pass."""
+    return [{"part": part.path, "profile": part.profile["name"], "kinds": missing}
+            for part in parts if (missing := [kind for kind in SCAN_KINDS if part.profile["scans"][kind] is None])]
 
 
 def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Part], qa: list[str],
@@ -1185,7 +1204,7 @@ def vouched_version(root: Path, sha: str, state: str, commits: list[str], resolv
 
 
 def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
-         others_values: list[str], task: str | None = None) -> tuple[str, str, list[Result], list[dict]]:
+         others_values: list[str], task: str | None = None) -> tuple[str, str, list[Result], list[dict], list[dict]]:
     root = repo_root()
     base, head = commit_of(root, base_rev), commit_of(root, head_rev)
     if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", base, head], env=ENV).returncode != 0:
@@ -1213,6 +1232,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             profile_results = check_profile(trees, parts)
             results += profile_results
             versions = read_versions(trees, parts)
+            gaps = scan_gaps(parts)
             try:
                 mark_qa_only(root, head, Path(temp), trees, parts, qa, profile_results)
             except Exception:  # any problem here only leaves the lines unmarked
@@ -1222,7 +1242,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
                     result.qa_only = False
         finally:
             trees.remove()
-    return base, head, results, versions
+    return base, head, results, versions, gaps
 
 
 def main() -> int:
@@ -1258,7 +1278,7 @@ def main() -> int:
         if args.task is not None:
             base_rev, others = task_range(repo_root(), args.task, args.default_branch, args.head, args.documents_vouched)
         task = args.task if args.task is not None else args.evidence_task
-        base, head, results, versions = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)
+        base, head, results, versions, gaps = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)
     except SetupError as error:
         for problem in error.problems:
             print(f"setup error: {problem}", file=sys.stderr)
@@ -1271,12 +1291,15 @@ def main() -> int:
         print(result.line())
     for record in versions:
         print(f"VERSIONS [{record['part']}]: {'; '.join(record['versions'])}")
+    for gap in gaps:
+        print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no such scan, "
+              "so this was not checked")
     print(f"gate: {'passed' if passed else 'failed'} ({base[:12]}..{head[:12]})")
     if args.log is not None:
         record = {"base": base, "head": head, "passed": passed,
                   "checks": [{"check": r.check, "part": r.part, "passed": r.passed, "qa_only": r.qa_only, "details": r.details}
                              for r in results],
-                  "versions": versions}
+                  "versions": versions, "not_scanned": gaps}
         try:
             args.log.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         except OSError as error:
