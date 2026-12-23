@@ -1,6 +1,6 @@
 # 0092. The design is compared with the gate's workflow, and the task stops in the design step until the workflow follows it
 
-- Status: accepted
+- Status: accepted; that the design never bends to fit the workflow superseded by [0102](0102-maintainer-may-have-the-design-changed-instead-of-the-workflow.md) (it does when the maintainer decides so)
 - Date: 2026-12-20
 - Supersedes: in [0090](0090-design-says-how-tests-get-their-services.md), the line `Provided by the workflow:`, the stop before `conventions`, and that `deliver` takes the maintainer's word for it
 
