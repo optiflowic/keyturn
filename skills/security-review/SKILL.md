@@ -74,7 +74,7 @@ Check that `approvals.md` records the client's approval of `requirements.md`, bo
 
 ### 3. Look for what scanners miss
 
-Read `references/what-scanners-miss.md` and follow it: think like each kind of attacker at every entry point, check the change's entry points, dependencies, protected paths, and suppressions, try what can be confirmed on a local copy, and install packages without their install scripts.
+Read `references/what-scanners-miss.md` and follow it: think like each kind of attacker at every entry point (getting in, more rights, other people's data, learning whether an account exists, tokens and sessions, business logic, harmful input), check the change's entry points, dependencies, protected paths, and suppressions, try what can be confirmed on a local copy, and install packages without their install scripts.
 
 ### 4. Write the findings
 
