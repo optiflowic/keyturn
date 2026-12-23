@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-24
-- Supersedes, once accepted: the list of profile fields in [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md) (adds `scans`), and the result lines and the log's fields in [0065](0065-gate-marks-failures-only-in-qa-s-folders.md) (adds `NOT SCANNED` and `not_scanned`)
+- Supersedes, once accepted: the list of profile fields in [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md) (adds `scans`), and the result lines and the log's fields in [0065](0065-gate-marks-failures-only-in-qa-s-folders.md) and [0037](0037-gate-records-tool-versions.md) (adds `NOT SCANNED` and `not_scanned`); each of their status lines names the part then
 
 ## Context
 
@@ -29,10 +29,10 @@ Option 2. Every profile has `scans`, an object with `sast`, `dependencies`, and 
 
 For the rest, each scan's check follows these rules, which the pull request that adds it (#268, #269, #270) checks and records in the profile's README:
 
-- **The scanner**: the check runs a tool the profile lists in `tools`, installed outside the project, at a version the profile fixes, with how the download is verified (a checksum or a signature the tool publishes). It is never added to the project's dependencies. In CI, the workflow installs the same version.
-- **Rules and data**: the rules are the tool's own, at that version, plus any the profile ships in its folder. A dependency scan reads a public vulnerability database at the time it runs, and prints the date or version of the data it used, so that the gate's log records it.
+- **The scanner**: the check runs a tool the profile lists in `tools`, installed outside the project and never added to its dependencies. As for every tool a profile names, the profile fixes no version: the version is the newest stable release, checked as ADR 0054 says, and the gate records the version it ran through the profile's `versions` command ([ADR 0037](0037-gate-records-tool-versions.md)). The tool's `install` text says how its download is verified (a checksum or a signature the tool publishes). The gate does not install it yet: "Guardrails" 2's "installed by the gate" is met by the person or the CI workflow following that text, until a later change has the gate install it; #268, #269, and #270 each say how theirs is installed in CI.
+- **Rules and data**: the rules are the tool's own, at that version, plus any the profile ships in its folder. A dependency scan reads a public vulnerability database at the time it runs; the profile's `versions` command prints the date or version of that data, so that the gate's log records it with the tools' versions (a passing check's own output is not kept).
 - **The network**: a scan may send package names and versions, never code. A scan that cannot reach or read its data exits non-zero, and fails the gate.
-- **What fails the gate**: every finding the check reports at the head, whether or not the base had it, since the deliverable ships with it. A finding is let through only by a suppression an accepted ADR allows ([ADR 0028](0028-gate-interface.md), [ADR 0038](0038-suppressions-allowed-in-a-folder.md)), or, for a dependency, by the design's record of the vulnerability and why it does not apply; the profile says which. The gate does not judge findings.
+- **What fails the gate**: every finding the check reports at the head, whether or not the base had it, since the deliverable ships with it. A finding the base already had is not the developer's to fix: `deliver` stops for the maintainer, as for any failure the developer did not cause. A finding is let through only by a suppression an accepted ADR allows ([ADR 0028](0028-gate-interface.md), [ADR 0038](0038-suppressions-allowed-in-a-folder.md)), or, for a dependency, by the design's record of the vulnerability and why it does not apply; the profile says which. The gate does not judge findings.
 - **Protected paths**: the scan's config, rules, and ignore files are in the profile's `protected`, and its suppression comments in `suppressions`, so the developer cannot change or add them.
 
 ## Reasons
@@ -44,7 +44,7 @@ For the rest, each scan's check follows these rules, which the pull request that
 
 ## Consequences
 
-- `gates/gate.py` requires `scans` in every profile, checks that each value names one of its checks and that no check stands for two kinds, and prints and logs each kind not scanned. `go` and `react-spa` have `null` for all three until #268, #269, and #270.
+- `gates/gate.py` requires `scans` in every profile, checks that each value names one of its checks and that no check stands for two kinds (it cannot check that the named check runs a scanner: the profile's README says what each one runs), and prints and logs each kind not scanned. `go` and `react-spa` have `null` for all three until #268, #269, and #270.
 - `deliver` and the delivery report can take the kinds not scanned from the gate's log, instead of from each profile's README; changing them to do so is follow-up work.
 - Each scan's pull request still decides what its tool needs: the version and its check, the data source, the rules, and the ways around the tool (#268, #269, #270).
 - Because the data changes, a gate that passed can fail later on the same commit. A task whose gate fails only on new data is reworked like any other failure; watching a delivered project for new vulnerabilities stays with the operations role (phase 12).

@@ -395,13 +395,15 @@ def profile_problems(name: str, profile: object) -> list[str]:
     scans = profile["scans"]
     names = [check["name"] for check in checks] if isinstance(checks, list) and all(
         isinstance(check, dict) and "name" in check for check in checks) else []
-    if not isinstance(scans, dict) or set(scans) != set(SCAN_KINDS) or not all(
+    if any(problem.startswith(f"{where}: checks:") for problem in problems):
+        pass  # the names cannot be checked against broken checks, which are already reported
+    elif not isinstance(scans, dict) or set(scans) != set(SCAN_KINDS) or not all(
             value is None or (isinstance(value, str) and value in names) for value in scans.values()):
         problems.append(f"{where}: scans: must be an object with {', '.join(SCAN_KINDS)}, each null or the name of one of "
                         "the profile's checks")
-    elif len([value for value in scans.values() if value is not None]) != len(
-            {value for value in scans.values() if value is not None}):
-        problems.append(f"{where}: scans: one check runs one kind of scan")
+    elif twice := sorted({value for value in scans.values() if value is not None
+                          and list(scans.values()).count(value) > 1}):
+        problems.append(f"{where}: scans: one check runs one kind of scan: {', '.join(twice)} is named for more than one")
     for key in ("source_files", "suppressions", "protected"):
         value = profile[key]
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
@@ -1292,8 +1294,8 @@ def main() -> int:
     for record in versions:
         print(f"VERSIONS [{record['part']}]: {'; '.join(record['versions'])}")
     for gap in gaps:
-        print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no such scan, "
-              "so this was not checked")
+        print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for these, "
+              "so they were not checked")
     print(f"gate: {'passed' if passed else 'failed'} ({base[:12]}..{head[:12]})")
     if args.log is not None:
         record = {"base": base, "head": head, "passed": passed,
