@@ -115,3 +115,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0097](0097-file-rule-over-the-tool-s-shell-guidance.md) | The roles' file rule wins over the tool's shell guidance, and a back-translation with other text in it is redone | accepted |
 | [0099](0099-references-hold-what-one-step-reads.md) | A skill's `references/` may hold what only one step reads, also on every run | accepted |
 | [0100](0100-an-agreement-with-conditions-is-sent-again.md) | An agreement with conditions is written into the decision and sent to the client again | accepted |
+| [0101](0101-accepted-fails-and-requests-in-history.md) | A fail the maintainer accepts for one case, and the maintainer's requests for a role, are recorded in "History" and given only to the roles that need them | accepted |
