@@ -132,6 +132,8 @@ def commentable_lines(root: Path, base: str, head: str) -> dict[str, set[int]]:
             continue
         if in_header and line.startswith("+++ "):
             name = line[4:].removesuffix("\t")  # git ends a name with a space in it with a tab
+            # A name git still quotes (with `"`, `\\`, or a control character) starts with `"b/`: its findings go
+            # in the review's text instead of on a line.
             path = name[2:] if name.startswith("b/") else None
             continue
         if line.startswith("@@"):

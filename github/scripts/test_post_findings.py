@@ -9,6 +9,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("post_findings.py")
@@ -351,16 +352,12 @@ class PostFindingsTest(unittest.TestCase):
         self.assertEqual(self.run_script("delivery-1", "review", other).returncode, 2)
         self.assertEqual(self.posts(), [])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CommentableLinesTest(unittest.TestCase):
     """The lines of the diff a line comment may go on (#118)."""
 
     def test_an_added_line_that_looks_like_a_header_and_a_name_with_a_space(self):
         sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
         import post_findings
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -383,11 +380,10 @@ class CommentableLinesTest(unittest.TestCase):
             git("add", "-A")
             git("commit", "-q", "-m", "head")
             head = git("rev-parse", "HEAD")
-            old = os.environ.copy()
-            os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-            try:
+            with mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"):
                 lines = post_findings.commentable_lines(root, base, head)
-            finally:
-                os.environ.clear()
-                os.environ.update(old)
             self.assertEqual(lines, {"a.txt": {1, 2, 3}, "with space.txt": {1}})
+
+
+if __name__ == "__main__":
+    unittest.main()
