@@ -381,7 +381,7 @@ class CommentableLinesTest(unittest.TestCase):
             git("commit", "-q", "-m", "head")
             head = git("rev-parse", "HEAD")
             # The Git wrapper runs with task_branch.ENV, read once at import, not with os.environ.
-            with mock.patch.dict(task_branch.ENV, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"):
+            with mock.patch.dict(post_findings.task_branch.ENV, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"):
                 lines = post_findings.commentable_lines(root, base, head)
             self.assertEqual(lines, {"a.txt": {1, 2, 3}, "with space.txt": {1}})
 
