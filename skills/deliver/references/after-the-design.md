@@ -29,6 +29,12 @@ The design says in "The gate's workflow" whether the project's `.github/workflow
      4. Check that the agents' token has Variables: Read-only, start `keyturn watch` by hand, check that it passes, and close the issue a run before the entry opened.
      5. Resume the task. No decision is recorded: `design` compares the workflow again, and item 1 checks the entry, so their word alone does not carry the task on.
 
+     Or the maintainer may rather change the design (ADR 0102): they resume the task with that decision, and the workflow stays as it is. Tell the person this way too, with the rows that differ.
+
+### When the design changes instead of the workflow
+
+When the newest resume line of "History" that has `(design changed instead of the gate's workflow, by the maintainer's decision: <what, and why>)` is followed by no commit that "Commits" lists as `design`'s in `git rev-list <the commit that line resumed from>..HEAD` (`design` has not run with it yet), run `design` again (its row `in progress`), and give it that line, word for word. Never add to it, and never give it to another role. Then check what `design` reports, as the `design` step's entry says: what waits for the client stops the task there (a changed decision the client must agree to is sent again, also when they agreed to the earlier one), and after that, item 2 above compares again. When `design` reports that it did not follow the decision (it would break an approved requirement, a mitigation, or a rule), and the workflow still differs, stop as for `Change needed: yes`, and tell the person why `design` did not follow it.
+
 ### Before `conventions`
 
 Run `git fetch origin`, and do item 2 again: the workflow may have changed since the comparison. When it has to be compared again, set the `design` row back to `in progress` (keeping its commit and notes) and `Current step: design` in a state commit first (`chore(state): compare the design of <task> with the workflow again`), and then finish that step as above. Nothing else of the design changes, so the client is asked nothing again.
