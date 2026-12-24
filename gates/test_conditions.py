@@ -435,9 +435,14 @@ class ShownLinesTest(unittest.TestCase):
         import conditions
         approval = conditions.load_approval()
         for text in ("a\n<!--\nb\n-->\nc\n", "a\n```\nb\n```\nc\n", "a\n~~~~\nb\n~~~~\nc\n", "a\n<!-- b\nc\n",
-                     "a\n```\nb\n", "a <!-- b --> c\n    ```\nd\n"):
+                     "a\n```\nb\n", "a <!-- b --> c\n    ```\nd\n", "```\n<!--\n```\nb\n-->\nc\n",
+                     "````\nb\n```\nc\n````\nd\n", "```\nb\n``` x\nc\n```\nd\n", "a <!-- b\nc --> d\n"):
             self.assertEqual(conditions.without_fences_and_comments(text), approval.shown_lines(text), text)
         self.assertEqual(approval.shown_lines("a\n<!-- b\nc\n"), ["a", "<!-- b", "c"])
+        self.assertEqual(approval.shown_lines("```\n<!--\n```\nb\n-->\nc\n"), ["b", "-->", "c"])
+        self.assertEqual(approval.shown_lines("````\nb\n```\nc\n````\nd\n"), ["d"])
+        self.assertEqual(approval.shown_lines("```\nb\n``` x\nc\n```\nd\n"), ["d"])
+        self.assertEqual(approval.shown_lines("a <!-- b\nc --> d\n"), ["a ", " d"])
 
 
 class CardTest(unittest.TestCase):

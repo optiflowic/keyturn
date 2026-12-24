@@ -99,22 +99,31 @@ class Result:
 
 
 def without_fences_and_comments(text: str) -> list[str]:
-    """The report's lines outside code fences, with HTML comments removed, so a template example never counts."""
-    # Only a closed comment is removed, so that an unclosed `<!--` in a finding never hides a later finding; approval.py's
-    # shown_lines is the same rule.
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    lines, fence = [], None
-    for line in text.splitlines():
-        match = FENCE_RE.match(line)
-        if fence is None and match:
-            fence = match.group(1)[0]
-            continue
+    """The report's lines outside code fences, with HTML comments removed, so a template example never counts.
+
+    The same rule as approval.py's shown_lines (a test compares them): a fence closes only with as many of its marks
+    or more and nothing after them, `<!--` inside a fence is text, and a comment never closed hides nothing."""
+    lines = text.splitlines()
+    shown, fence, in_comment = [], None, False
+    for index, line in enumerate(lines):
         if fence is not None:
-            if match and match.group(1)[0] == fence:
+            closing = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*$", line)
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
             continue
-        lines.append(line)
-    return lines
+        if in_comment:
+            if "-->" not in line:
+                continue
+            line, in_comment = line.split("-->", 1)[1], False
+        elif FENCE_RE.match(line):
+            fence = FENCE_RE.match(line).group(1)
+            continue
+        line = re.sub(r"<!--.*?-->", "", line)
+        if "<!--" in line and any("-->" in later for later in lines[index + 1:]):
+            line, in_comment = line.split("<!--", 1)[0], True
+        if line.strip() or not in_comment:
+            shown.append(line)
+    return shown
 
 
 def findings(text: str) -> list[tuple[str, dict[str, str]]] | None:

@@ -268,22 +268,31 @@ FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 def shown_lines(text: str) -> list[str]:
     """The lines a reader of the file sees: outside code fences, with HTML comments removed, so that a row in a
-    comment or a code block is never read as a record (#118). Only a closed comment is removed: an unclosed `<!--`
-    hides nothing, so that text in a finding or a client's words can never hide what comes after it. The same rule as
-    the gate's reports (`without_fences_and_comments` in gates/conditions.py, which a test there compares with this one)."""
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    lines, fence = [], None
-    for line in text.splitlines():
-        match = FENCE_RE.match(line)
-        if fence is None and match:
-            fence = match.group(1)[0]
-            continue
+    comment or a code block is never read as a record (#118). A fence closes only with as many of its marks or more and
+    nothing after them; `<!--` inside a fence is text; a comment that is never closed hides nothing, so that text in a
+    finding or a client's words never hides what comes after it. The same rule as the gate's reports
+    (`without_fences_and_comments` in gates/conditions.py, which a test there compares with this one)."""
+    lines = text.splitlines()
+    shown, fence, in_comment = [], None, False
+    for index, line in enumerate(lines):
         if fence is not None:
-            if match and match.group(1)[0] == fence:
+            closing = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*$", line)
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
             continue
-        lines.append(line)
-    return lines
+        if in_comment:
+            if "-->" not in line:
+                continue
+            line, in_comment = line.split("-->", 1)[1], False
+        elif FENCE_RE.match(line):
+            fence = FENCE_RE.match(line).group(1)
+            continue
+        line = re.sub(r"<!--.*?-->", "", line)
+        if "<!--" in line and any("-->" in later for later in lines[index + 1:]):
+            line, in_comment = line.split("<!--", 1)[0], True
+        if line.strip() or not in_comment:
+            shown.append(line)
+    return shown
 
 
 def approval_rows(text: str) -> list[list[str]]:
