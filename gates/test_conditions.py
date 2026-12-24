@@ -422,6 +422,16 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
 
 
+class ShownLinesTest(unittest.TestCase):
+    def test_the_gate_and_approval_py_hide_the_same_lines(self):
+        import conditions
+        approval = conditions.load_approval()
+        for text in ("a\n<!--\nb\n-->\nc\n", "a\n```\nb\n```\nc\n", "a\n~~~~\nb\n~~~~\nc\n", "a\n<!-- b\nc\n",
+                     "a\n```\nb\n", "a <!-- b --> c\n    ```\nd\n"):
+            self.assertEqual(conditions.without_fences_and_comments(text), approval.shown_lines(text), text)
+        self.assertEqual(approval.shown_lines("a\n<!-- b\nc\n"), ["a"])
+
+
 class CardTest(unittest.TestCase):
     def test_a_card_is_answered_only_with_a_date_and_no_placeholder(self):
         import conditions

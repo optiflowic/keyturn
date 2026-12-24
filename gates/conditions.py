@@ -100,7 +100,8 @@ class Result:
 
 def without_fences_and_comments(text: str) -> list[str]:
     """The report's lines outside code fences, with HTML comments removed, so a template example never counts."""
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    # An unclosed comment hides the rest, as when the report is shown; approval.py's shown_lines is the same rule.
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)
     lines, fence = [], None
     for line in text.splitlines():
         match = FENCE_RE.match(line)
