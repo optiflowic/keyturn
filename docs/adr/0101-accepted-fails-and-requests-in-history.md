@@ -1,6 +1,6 @@
 # 0101. A fail the maintainer accepts for one case, and the maintainer's requests for a role, are recorded in "History" and given only to the roles that need them
 
-- Status: accepted
+- Status: accepted; the "A limit on independence" consequence replaced by [0105](0105-roles-start-in-their-own-subagents-never-a-fork.md)
 - Date: 2026-12-23
 
 ## Context

@@ -21,10 +21,10 @@ Based on requirements version <n>. Acceptance guide: <link to acceptance-guide.m
 
 ## What you need to do
 
-<!-- Only what the client must do now. Usually: read this report, look at the screenshots, and answer in the acceptance guide. Nothing here needs to be run. -->
+<!-- Only what the client must do now. Usually: read this report, look at the screenshots, and tell us in your answer whether you accept the delivery, as the acceptance guide says. Nothing here needs to be run. -->
 
 > [!IMPORTANT]
-> - <for example: read how each criterion was checked and look at the screenshots (about 20 minutes). You do not need to run anything. If something is not as you expect, say so when you answer the acceptance guide>
+> - <for example: read how each criterion was checked and look at the screenshots (about 20 minutes). You do not need to run anything. If something is not as you expect, say so in your answer>
 
 ## How we tested
 
@@ -34,7 +34,7 @@ In a few lines, in plain words:
 - what was tested: the version (the tested commit's short hash) and the date, from QA's report;
 - how: the deliverable was started and used as a person uses it (for screens, in real web browsers, at the widths QA's report gives: for each browser the requirements name, from "Browsers" in QA's report, what it was checked in, or that it was left and why; when they name none, what ran), plus tests through the deliverable's other interfaces where QA's report has them;
 - when what ran is not the named browser itself, a sentence that says so in words the client understands, never an engine's name alone: for example, "<browser>: we checked it in <engine, version>, a browser with the same engine (the part that shows the pages) as <browser>. We did not check it in <browser> itself." A system the requirements name that it did not run on is left: say which system it ran on, and that it did not run on the named one. When they name no browser, the same sentence about the browser whose engine ran;
-- the automated checks: the tests ran again, with the code style checks, on the final version (from the gate's log), and the result.
+- the automated checks: the tests that run without a web browser ran again, with the code style checks, on the final version (from the gate's log), and the result.
 -->
 
 <how we tested>

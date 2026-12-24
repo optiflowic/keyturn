@@ -27,7 +27,7 @@ Based on requirements version <n>.
 <!--
 About three lines: the overall shape of the design, and how many decisions need the client's agreement.
 Then one line on how where it runs (the requirements' "Where it runs": where, who operates it, constraints) led to that shape (keyturn's ADR 0083).
-Then one line on who we assumed maintains the app after delivery (your own team, another company, or nobody, from the requirements, or "you did not say"),
+Then one line on who we assumed maintains the deliverable after delivery (your own team, another company, or nobody, from the requirements, or "you did not say"),
 how much that counted in the choices, and that the client can tell us otherwise before the work starts, if someone else will maintain it or their team already works with other tools (keyturn's ADR 0073).
 When the client has told us, say what they said and on which date: a rerun keeps it.
 -->
@@ -59,9 +59,9 @@ When the client asked for the recommendation in a card's answer, say in "What we
 - "Serves" lists the requirements the decision exists for. Every decision serves at least one requirement.
 - Give the realistic options only, in a sentence each, with why each was not chosen.
 - "For whoever maintains it" is only for a decision whose decision record has a "Maintainability after delivery" section (keyturn's ADR 0075); delete it otherwise.
-  First line: how much this counted against how well each option fits (as much, more, or less), and why (who maintains the app, as "Summary" says).
+  First line: how much this counted against how well each option fits (as much as fit, more, or less), and why (who maintains the deliverable, as "Summary" says).
   Then one line for what we chose and one for each option compared there (not one ruled out because it does not fit), in plain words: how widely it is used,
-  whether the current documentation of what the app is built with still recommends it, and how easy it is to find people who know it;
+  whether the current documentation of what the deliverable is built with still recommends it, and how easy it is to find people who know it;
   how good its documentation is and how often its updates break things only when that decided the choice. Last line: the date we checked, or that we could not check, and why.
 - "What it means for you" is the part the client agrees to. Say it concretely: money, time, what is or is not included, what they have to do.
   When the decision chose an option that is less known than another one we considered (its decision record says "Less known choice: yes"), including code we write ourselves

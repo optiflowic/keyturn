@@ -36,6 +36,21 @@ CARD_WAITING = ("# 判断: 数を表示するか\n\n- 状態: 回答待ち\n\n##
                 "- 回答: <option, and any comment>\n- 日付: <YYYY-MM-DD>\n")
 
 
+class ShownLinesTest(unittest.TestCase):
+    def test_the_gate_and_approval_py_hide_the_same_lines(self):
+        import conditions
+        approval = conditions.load_approval()
+        for text in ("a\n<!--\nb\n-->\nc\n", "a\n```\nb\n```\nc\n", "a\n~~~~\nb\n~~~~\nc\n", "a\n<!-- b\nc\n",
+                     "a\n```\nb\n", "a <!-- b --> c\n    ```\nd\n", "```\n<!--\n```\nb\n-->\nc\n",
+                     "````\nb\n```\nc\n````\nd\n", "```\nb\n``` x\nc\n```\nd\n", "a <!-- b\nc --> d\n"):
+            self.assertEqual(conditions.without_fences_and_comments(text), approval.shown_lines(text), text)
+        self.assertEqual(approval.shown_lines("a\n<!-- b\nc\n"), ["a", "<!-- b", "c"])
+        self.assertEqual(approval.shown_lines("```\n<!--\n```\nb\n-->\nc\n"), ["b", "-->", "c"])
+        self.assertEqual(approval.shown_lines("````\nb\n```\nc\n````\nd\n"), ["d"])
+        self.assertEqual(approval.shown_lines("```\nb\n``` x\nc\n```\nd\n"), ["d"])
+        self.assertEqual(approval.shown_lines("a <!-- b\nc --> d\n"), ["a ", " d"])
+
+
 class ConditionsTest(unittest.TestCase):
     """A task run to its end: the reports, the documents, and the client's acceptance (ADR 0046)."""
 
@@ -89,9 +104,9 @@ class ConditionsTest(unittest.TestCase):
         return commit
 
     def acceptance(self, documents: str, answer: str = "accepted", words: str = "受け入れます。",
-                   guide: str = GUIDE, tests: str = TESTS) -> None:
+                   guide: str = GUIDE, tests: str = TESTS, translations: str = "none | none | none") -> None:
         waiting = (f"| acceptance-guide.md, test-report.md, delivery-report.md | t1 | {documents} | Japanese (original) | "
-                   f"{sha(guide)} | {sha(tests)} | {sha(REPORT)} | none | none | none | 2026-11-22 | waiting | none | |\n")
+                   f"{sha(guide)} | {sha(tests)} | {sha(REPORT)} | {translations} | 2026-11-22 | waiting | none | |\n")
         header = ("# 承認\n\n## 受け入れ\n\n| 文書 | タスク | 文書のコミット | 言語 | a | b | c | d | e | f | 送った日 | 回答 | "
                   "あなたの言葉 | 回答日 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
         self.put(APPROVALS, header + waiting)
@@ -224,6 +239,25 @@ class ConditionsTest(unittest.TestCase):
         self.reports()
         self.acceptance(self.documents(), words="none")
         self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/client/approvals.md: the newest acceptance row of t1 says accepted without")
+
+    def test_a_translation_cell_that_is_neither_none_nor_a_sha_fails(self):
+        # The same form approval.py accept-status checks; the translations' hashes are local, so not checked here.
+        self.reports()
+        self.acceptance(self.documents(), translations=f"<SHA-256> | {sha('b')} | none")
+        self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/client/approvals.md: t1: the translation cell of "
+                                             "acceptance-guide.md is neither none nor a SHA-256")
+
+    def test_an_empty_translation_cell_fails(self):
+        self.reports()
+        self.acceptance(self.documents(), translations=f"{sha('a')} |  | none")
+        self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/client/approvals.md: t1: the translation cell of "
+                                             "test-report.md is neither none nor a SHA-256")
+
+    def test_translation_cells_with_a_sha_pass(self):
+        self.reports()
+        self.acceptance(self.documents(), translations=f"{sha('a')} | {sha('b')} | {sha('c')}")
+        result = self.conditions()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_an_acceptance_of_another_text_fails(self):
         self.reports()
@@ -407,6 +441,14 @@ class ReportTest(unittest.TestCase):
             result = self.check(text, name)
             self.assertEqual(result.returncode, 1, (expected, result.stdout))
             self.assertIn(expected, result.stdout)
+
+    def test_an_unclosed_comment_in_a_finding_hides_no_later_finding(self):
+        import conditions
+        text = report("Review", self.BASE, self.HEAD, ("low", "open"), ("high", "open"))
+        text = text.replace("### F-2", "A row after a lone `<!--` is hidden.\n\n### F-2", 1)
+        problems, _, read = conditions.read_report(text, "review", "review.md")
+        self.assertEqual(problems, [])
+        self.assertIn(("F-2", "high", "open"), read)
 
     def test_a_medium_finding_accepted_on_a_card_is_ok_in_the_review(self):
         result = self.check(report("Review", self.BASE, self.HEAD, ("medium", "accepted: decision card 2")), "review.md")
