@@ -36,6 +36,21 @@ CARD_WAITING = ("# 判断: 数を表示するか\n\n- 状態: 回答待ち\n\n##
                 "- 回答: <option, and any comment>\n- 日付: <YYYY-MM-DD>\n")
 
 
+class ShownLinesTest(unittest.TestCase):
+    def test_the_gate_and_approval_py_hide_the_same_lines(self):
+        import conditions
+        approval = conditions.load_approval()
+        for text in ("a\n<!--\nb\n-->\nc\n", "a\n```\nb\n```\nc\n", "a\n~~~~\nb\n~~~~\nc\n", "a\n<!-- b\nc\n",
+                     "a\n```\nb\n", "a <!-- b --> c\n    ```\nd\n", "```\n<!--\n```\nb\n-->\nc\n",
+                     "````\nb\n```\nc\n````\nd\n", "```\nb\n``` x\nc\n```\nd\n", "a <!-- b\nc --> d\n"):
+            self.assertEqual(conditions.without_fences_and_comments(text), approval.shown_lines(text), text)
+        self.assertEqual(approval.shown_lines("a\n<!-- b\nc\n"), ["a", "<!-- b", "c"])
+        self.assertEqual(approval.shown_lines("```\n<!--\n```\nb\n-->\nc\n"), ["b", "-->", "c"])
+        self.assertEqual(approval.shown_lines("````\nb\n```\nc\n````\nd\n"), ["d"])
+        self.assertEqual(approval.shown_lines("```\nb\n``` x\nc\n```\nd\n"), ["d"])
+        self.assertEqual(approval.shown_lines("a <!-- b\nc --> d\n"), ["a ", " d"])
+
+
 class ConditionsTest(unittest.TestCase):
     """A task run to its end: the reports, the documents, and the client's acceptance (ADR 0046)."""
 
@@ -391,14 +406,6 @@ class ReportTest(unittest.TestCase):
         result = self.check(report("Security review", self.BASE, self.HEAD, ("high", "open"), ("low", "fixed")))
         self.assertEqual((result.returncode, result.stdout), (0, "ok\n"), result.stderr)
 
-    def test_an_unclosed_comment_in_a_finding_hides_no_later_finding(self):
-        import conditions
-        text = report("Review", self.BASE, self.HEAD, ("low", "open"), ("high", "open"))
-        text = text.replace("### F-2", "A row after a lone `<!--` is hidden.\n\n### F-2", 1)
-        problems, _, read = conditions.read_report(text, "review", "review.md")
-        self.assertEqual(problems, [])
-        self.assertIn(("F-2", "high", "open"), read)
-
     def test_full_hashes_without_backticks_are_ok(self):
         text = report("Review", self.BASE, self.HEAD).replace(f"`{self.BASE[:7]}`..`{self.HEAD[:7]}`", f"{self.BASE}..{self.HEAD}")
         self.assertEqual(self.check(text, "review.md").returncode, 0)
@@ -435,6 +442,14 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, (expected, result.stdout))
             self.assertIn(expected, result.stdout)
 
+    def test_an_unclosed_comment_in_a_finding_hides_no_later_finding(self):
+        import conditions
+        text = report("Review", self.BASE, self.HEAD, ("low", "open"), ("high", "open"))
+        text = text.replace("### F-2", "A row after a lone `<!--` is hidden.\n\n### F-2", 1)
+        problems, _, read = conditions.read_report(text, "review", "review.md")
+        self.assertEqual(problems, [])
+        self.assertIn(("F-2", "high", "open"), read)
+
     def test_a_medium_finding_accepted_on_a_card_is_ok_in_the_review(self):
         result = self.check(report("Review", self.BASE, self.HEAD, ("medium", "accepted: decision card 2")), "review.md")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -447,21 +462,6 @@ class ReportTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(CONDITIONS), "--report", "/nonexistent/review.md"],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
-
-
-class ShownLinesTest(unittest.TestCase):
-    def test_the_gate_and_approval_py_hide_the_same_lines(self):
-        import conditions
-        approval = conditions.load_approval()
-        for text in ("a\n<!--\nb\n-->\nc\n", "a\n```\nb\n```\nc\n", "a\n~~~~\nb\n~~~~\nc\n", "a\n<!-- b\nc\n",
-                     "a\n```\nb\n", "a <!-- b --> c\n    ```\nd\n", "```\n<!--\n```\nb\n-->\nc\n",
-                     "````\nb\n```\nc\n````\nd\n", "```\nb\n``` x\nc\n```\nd\n", "a <!-- b\nc --> d\n"):
-            self.assertEqual(conditions.without_fences_and_comments(text), approval.shown_lines(text), text)
-        self.assertEqual(approval.shown_lines("a\n<!-- b\nc\n"), ["a", "<!-- b", "c"])
-        self.assertEqual(approval.shown_lines("```\n<!--\n```\nb\n-->\nc\n"), ["b", "-->", "c"])
-        self.assertEqual(approval.shown_lines("````\nb\n```\nc\n````\nd\n"), ["d"])
-        self.assertEqual(approval.shown_lines("```\nb\n``` x\nc\n```\nd\n"), ["d"])
-        self.assertEqual(approval.shown_lines("a <!-- b\nc --> d\n"), ["a ", " d"])
 
 
 class CardTest(unittest.TestCase):
