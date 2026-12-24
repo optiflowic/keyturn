@@ -29,8 +29,9 @@ keyturn/internal/security-review.md, told apart by the file's name), before its 
 checks read, without the repository. It prints `ok`, or each problem on a line of its own. An open finding is not a
 problem of form.
 
-It never runs the project's code, so it needs no stack tools. The translations the client read are local to the PM and
-are not checked here; `approval.py accept-status` checks them before the PM records the answer.
+It never runs the project's code, so it needs no stack tools. The translations the client read are local to the PM, so
+only the form of their cells is checked here (none or a SHA-256, as approval.py checks it); `approval.py accept-status`
+checks their hashes before the PM records the answer.
 
 Exit codes: 0 every condition checked holds (or the report's form is right); 1 at least one does not; 2 the check could
 not run (setup error).
@@ -99,20 +100,31 @@ class Result:
 
 
 def without_fences_and_comments(text: str) -> list[str]:
-    """The report's lines outside code fences, with HTML comments removed, so a template example never counts."""
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    lines, fence = [], None
-    for line in text.splitlines():
-        match = FENCE_RE.match(line)
-        if fence is None and match:
-            fence = match.group(1)[0]
-            continue
+    """The report's lines outside code fences, with HTML comments removed, so a template example never counts.
+
+    The same rule as approval.py's shown_lines (a test compares them): a fence closes only with as many of its marks
+    or more and nothing after them, `<!--` inside a fence is text, and a comment never closed hides nothing."""
+    lines = text.splitlines()
+    shown, fence, in_comment = [], None, False
+    for index, line in enumerate(lines):
         if fence is not None:
-            if match and match.group(1)[0] == fence:
+            closing = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*$", line)
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
             continue
-        lines.append(line)
-    return lines
+        if in_comment:
+            if "-->" not in line:
+                continue
+            line, in_comment = line.split("-->", 1)[1], False
+        elif FENCE_RE.match(line):
+            fence = FENCE_RE.match(line).group(1)
+            continue
+        line = re.sub(r"<!--.*?-->", "", line)
+        if "<!--" in line and any("-->" in later for later in lines[index + 1:]):
+            line, in_comment = line.split("<!--", 1)[0], True
+        if line.strip() or not in_comment:
+            shown.append(line)
+    return shown
 
 
 def findings(text: str) -> list[tuple[str, dict[str, str]]] | None:
@@ -348,6 +360,10 @@ def check_acceptance(root: Path, head: str, task: str, commits: list[str]) -> Re
         elif sha256(data) != cell:
             problems.append(f"{APPROVALS}: the SHA-256 of {Path(path).name} in the newest acceptance row of {task} "
                             "is not the one at the head; the client accepted another text")
+    for path, cell in zip(DOCUMENTS, row[approval.TRANSLATION_SHAS]):
+        cell_problem = approval.acceptance_translation_problem(task, path, cell)
+        if cell_problem:
+            problems.append(cell_problem)
     return Result("acceptance", problems)
 
 

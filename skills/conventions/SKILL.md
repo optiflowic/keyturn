@@ -19,7 +19,7 @@ Make the project's coding conventions checkable. Everything a tool can check bec
 ## Inputs
 
 - `keyturn/internal/design.md`: the stack, the parts and their locations, the libraries and their kinds, the areas the work may change, QA's test folders ("QA's tests"), and the files the deliverable writes when it runs.
-- The stack profile the design names, in keyturn's `profiles/<profile>/`, if it exists: its `README.md` names its tools, where their rules go, and the config files it protects. Write every config and rule file only under a name it protects: a `conventions` commit that changes any other file stops the gate, except a `.gitignore` (step 4) and the files the profile installs its tools with (step 4). A stack without a profile: see "When inputs are missing".
+- The stack profile the design names, in keyturn's `profiles/<profile>/`, if it exists: its `README.md` names its tools, where their rules go, and the config files it protects. Write every config and rule file only under a name it protects: a `conventions` commit that changes any other file stops the gate, except its own outputs (`keyturn/internal/conventions.md`, an ADR under `keyturn/internal/adr/`, and `keyturn/config.json`), a `.gitignore` (step 4), and the files the profile installs its tools with (step 4). A stack without a profile: see "When inputs are missing".
 - `keyturn/internal/threat-model.md`, if it exists: mitigations that a lint or static-analysis rule verifies.
 - `keyturn/internal/adr/`: accepted decisions to follow.
 - `keyturn/internal/conventions.md` and the tool configs it lists, if they exist (for a change).

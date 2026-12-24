@@ -4,10 +4,10 @@ Part of the `deliver` skill. Read it only when its `SKILL.md` says ("Interrupted
 
 A role's step that stopped before its commit leaves its outputs uncommitted, and the role's skill then stops instead of overwriting them. Discard them and run the step again only when all of these hold:
 
-- you started that step in this run of `deliver`, after the state file's last commit, and it ended without committing (for example, its context ended);
+- you started that step (for `conventions`, writing `parts` before it too) in this run of `deliver`, after the state file's last commit, and it ended without committing (for example, its context ended);
 - the state file at `HEAD` names that step as the current step;
 - every commit after the state file's last commit is that step's;
-- every uncommitted path is one that step's skill writes (for example, `keyturn/internal/review.md` for `review`, or, for the `deliver` step, the test report, the acceptance guide, the delivery report, and the gate's log).
+- every uncommitted path is one that step's skill writes (for example, `keyturn/internal/review.md` for `review`, or, for the `deliver` step, the test report, the acceptance guide, the delivery report, and the gate's log), or `keyturn/config.json` when the step is `conventions` (the `parts` edit `deliver` itself makes before it);
 
 If any of these does not hold, stop and report every path to the maintainer: changes that come from before a resume, or from anyone else, are not yours to discard. (`resume` stops on uncommitted changes before it records a resume, so what a person chose to keep then is theirs.)
 
