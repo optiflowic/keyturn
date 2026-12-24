@@ -61,7 +61,7 @@ When the client asked for the recommendation in a card's answer, say in "What we
 - "For whoever maintains it" is only for a decision whose decision record has a "Maintainability after delivery" section (keyturn's ADR 0075); delete it otherwise.
   First line: how much this counted against how well each option fits (as much as fit, more, or less), and why (who maintains the deliverable, as "Summary" says).
   Then one line for what we chose and one for each option compared there (not one ruled out because it does not fit), in plain words: how widely it is used,
-  whether the current documentation of what the app is built with still recommends it, and how easy it is to find people who know it;
+  whether the current documentation of what the deliverable is built with still recommends it, and how easy it is to find people who know it;
   how good its documentation is and how often its updates break things only when that decided the choice. Last line: the date we checked, or that we could not check, and why.
 - "What it means for you" is the part the client agrees to. Say it concretely: money, time, what is or is not included, what they have to do.
   When the decision chose an option that is less known than another one we considered (its decision record says "Less known choice: yes"), including code we write ourselves
