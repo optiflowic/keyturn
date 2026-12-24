@@ -297,6 +297,12 @@ class StatusTest(RepoTest):
         os.remove(self.repo.root / self.kept)
         self.assertFails(self.repo.run("status", "--lang", "ja"), "missing; the approved text cannot be shown again")
 
+    def test_a_row_in_a_comment_or_a_code_block_is_not_read(self):
+        approved = row(1, sha(REQUIREMENTS_V1), sha(self.translation), "approved")
+        for wrapped in (f"<!--\n{approved}-->\n", f"~~~\n{approved}~~~\n"):
+            self.repo.write("keyturn/client/approvals.md", approvals_with(wrapped))
+            self.assertFails(self.repo.run("status", "--lang", "ja"), "no row for requirements.md")
+
     def test_translation_needs_lang(self):
         self.repo.write("keyturn/client/approvals.md", approvals_with(row(1, sha(REQUIREMENTS_V1), sha(self.translation))))
         self.assertFails(self.repo.run("status"), "give its language with --lang")
@@ -447,6 +453,20 @@ class AcceptanceTest(RepoTest):
         self.record(acceptance_row(self.commit, sha(GUIDE), sha(TESTS), sha(REPORT), answer="accepted"),
                     f"| acceptance-guide.md, test-report.md, delivery-report.md | delivery-1 | {self.commit} | not accepted |\n")
         self.assertFails(self.repo.run("accept-status", "delivery-1"), "the newest acceptance row has 4 cells, not 14")
+
+    def test_a_translation_cell_that_is_neither_none_nor_a_sha_is_refused(self):
+        self.record(acceptance_row(self.commit, sha(GUIDE), sha(TESTS), sha(REPORT), ("<SHA-256>", "none", "none"),
+                                   answer="accepted"))
+        self.assertFails(self.repo.run("accept-status", "delivery-1"),
+                         "the translation cell of acceptance-guide.md is neither none nor a SHA-256")
+
+    def test_a_row_in_a_comment_or_a_code_block_is_not_an_acceptance(self):
+        accepted = acceptance_row(self.commit, sha(GUIDE), sha(TESTS), sha(REPORT), answer="accepted")
+        for wrapped in (f"<!--\n{accepted}-->\n", f"```\n{accepted}```\n"):
+            self.record(acceptance_row(self.commit, sha(GUIDE), sha(TESTS), sha(REPORT)), wrapped)
+            result = self.repo.run("accept-status", "delivery-1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("answer: waiting", result.stdout)
 
     def test_a_task_name_is_checked(self):
         result = self.repo.run("accept-status", "../x")

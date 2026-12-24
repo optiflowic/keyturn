@@ -263,13 +263,34 @@ def cmd_send(root: Path, version: int, lang: str | None) -> None:
     print(f"kept: {rel_kept}")
 
 
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def shown_lines(text: str) -> list[str]:
+    """The lines a reader of the file sees: outside code fences, with HTML comments removed, so that a row in a
+    comment or a code block is never read as a record (#118). The same rule as the gate's reports."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    lines, fence = [], None
+    for line in text.splitlines():
+        match = FENCE_RE.match(line)
+        if fence is None and match:
+            fence = match.group(1)[0]
+            continue
+        if fence is not None:
+            if match and match.group(1)[0] == fence:
+                fence = None
+            continue
+        lines.append(line)
+    return lines
+
+
 def approval_rows(text: str) -> list[list[str]]:
     """The requirements.md rows of the approvals table, in file order (newest last).
 
     Columns are found by position, not by heading, because the headings are in the client's language.
     """
     rows = []
-    for line in text.splitlines():
+    for line in shown_lines(text):
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if line.lstrip().startswith("|") and len(cells) >= 5 and cells[0] == "requirements.md" and cells[1].isdigit():
             rows.append(cells)
@@ -374,7 +395,7 @@ def cmd_accept_send(root: Path, task: str, lang: str | None) -> None:
 def acceptance_rows(text: str, task: str) -> list[list[str]]:
     """The acceptance rows of a task, in file order (newest last), found by their fixed first cell (ADR 0046)."""
     rows = []
-    for line in text.splitlines():
+    for line in shown_lines(text):
         stripped = line.strip()
         if not stripped.startswith("|"):
             continue
@@ -410,7 +431,11 @@ def acceptance_problems(root: Path, task: str, row: list[str], lang: str | None)
             problems.append(f"{APPROVALS}: {task}: the SHA-256 of {Path(rel_path).name} is not a SHA-256")
         elif sha256(read_bytes(root, rel_path)) != sha_cell:
             problems.append(f"{task}: stale ({rel_path} changed since it was sent)")
+        if translation_cell == "none":
+            continue
         if not SHA_RE.fullmatch(translation_cell):
+            # Never read as "no translation": the client may have read one whose hash is written wrong (#118).
+            problems.append(f"{APPROVALS}: {task}: the translation cell of {Path(rel_path).name} is neither none nor a SHA-256")
             continue
         if not lang:
             problems.append(f"{task}: the client read a translation of {Path(rel_path).name}; give its language with --lang")
