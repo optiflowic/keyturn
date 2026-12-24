@@ -29,7 +29,7 @@ This status, and "What you need to do", describe this version as it was sent to 
 
 > [!IMPORTANT]
 > - <for example: read R-1 to R-6 and AC-1 to AC-9, check the priority of each requirement, and approve them, or tell us what to change>
-> - <with screens, in the first version: answer decision card n about the look. If you choose another option than our recommendation, we send a new version with it, and this one is not approved as it is>
+> - <with screens, while the look is not decided yet (the first version, or a later one that adds the look): answer decision card n about the look. If you choose another option than our recommendation, we send a new version with it, and this one is not approved as it is>
 > - <when a card asks where it runs, or which browsers and devices must work: answer it, in the same way>
 
 ## Background
