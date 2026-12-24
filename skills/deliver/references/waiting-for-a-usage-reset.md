@@ -16,7 +16,7 @@ The request's words, fixed, are: `unattended, as asked: wait for a usage reset i
 
 After step 7 has committed a stop, and its push and `open` both exited 0, the task waits only when all of these hold:
 
-1. The newest line of "History", in the state file at `HEAD`, that is a `started` or `resumed` line has the request's words.
+1. The newest line of "History", in the state file at `HEAD`, that is a `started` or `resumed` line has the request's words, as the fixed record: `started: unattended, as asked: wait for a usage reset in the open session`, or a parenthesis `resume` adds to its line that is exactly ` (unattended, as asked: wait for a usage reset in the open session)` or ` (after waiting for the usage reset at <time>; unattended, as asked: wait for a usage reset in the open session)`; never the same words inside other text of the line (for example, a maintainer's decision).
 2. `Stopped because: usage limit`. Any other stop (waiting for the client or the maintainer, including a usage check that could not read the usage, the rework limit, a failed script) does not wait.
 3. `Can continue: after <time>` is no more than 6 hours after the current time (a 5-hour window; a 7-day window that resets later does not wait).
 4. The adapter for the tool you run in says how to wait without model responses. In Claude Code, "Waiting for a usage reset" in `../../adapters/claude/README.md`.
