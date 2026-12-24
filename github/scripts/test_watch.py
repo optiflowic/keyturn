@@ -261,7 +261,7 @@ class WatchTest(unittest.TestCase):
 
     def test_a_draft_s_gate_run_is_passed_over(self):
         # A draft's run names its jobs "... (draft, not checked)" (ADR 0051): newer or older, it does not count.
-        merge, head = self.task_merge()
+        _, head = self.task_merge()
         draft = self.gate_run(head, ("failure", "failure"), id=9)
         draft["jobs"] = [{"name": f"{name} (draft, not checked)", "conclusion": "failure"} for name in watch.CHECKS]
         self.github.checks[head] = [self.gate_run(head, id=5), draft]
@@ -269,11 +269,12 @@ class WatchTest(unittest.TestCase):
         self.github.checks[head] = [self.gate_run(head, ("success", "failure"), id=5), draft]
         self.assert_found(self.watch(), "did not pass (failure)")
         self.github.checks[head] = [draft]
-        self.assert_found(self.watch(), "has no run from its pull request on #1's head")
-        self.assert_found(self.watch(), "that is not a draft's")
+        found = self.watch()
+        self.assert_found(found, "has no run from its pull request on #1's head")
+        self.assert_found(found, "that is not a draft's")
 
     def test_a_gate_run_with_no_jobs_is_not_passed_over(self):
-        merge, head = self.task_merge()
+        _, head = self.task_merge()
         empty = self.gate_run(head, id=9, conclusion="failure")
         empty["conclusion"], empty["jobs"] = "startup_failure", []
         self.github.checks[head] = [self.gate_run(head, id=5), empty]
@@ -592,6 +593,7 @@ class WorkflowTest(unittest.TestCase):
         for block, check in zip(blocks, watch.CHECKS):
             with self.subTest(check=check):
                 self.assertIsNone(re.search(r"^    if:", block, re.M))
+                self.assertNotIn("always()", block)  # a later step that runs anyway could pass a draft's job
                 self.assertIn(f"    name: ${{{{ github.event.pull_request.draft && '{check} (draft, not checked)' "
                               f"|| '{check}' }}}}\n", block)
                 steps = block.split("    steps:\n", 1)[1]
@@ -604,6 +606,31 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn('echo "not a task branch (task/<task>): $HEAD_REF" >&2; exit 1', second)
                 self.assertIn('if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then', second)
                 self.assertNotIn("uses:", second)
+
+
+class PagesTest(unittest.TestCase):
+    """The issues and comments are read past the first page (#118)."""
+
+    def github(self, answer: str) -> watch.GitHub:
+        class Answering(watch.GitHub):
+            def __init__(self):
+                self.repository, self.asked = "o/r", []
+
+            def call(self, endpoint, *args):
+                self.asked.append((endpoint, args))
+                return answer
+        return Answering()
+
+    def test_every_page_is_read(self):
+        github = self.github(json.dumps([[{"id": 1}], [{"id": 2}, {"id": 3}]]))
+        self.assertEqual([c["id"] for c in github.comments(7)], [1, 2, 3])
+        self.assertEqual(github.asked, [("repos/{repo}/issues/7/comments?per_page=100", ("--paginate", "--slurp"))])
+        self.assertEqual(len(github.open_issues()), 3)
+
+    def test_an_answer_that_is_not_pages_is_a_setup_error(self):
+        for answer in ("not json", json.dumps({"id": 1}), json.dumps([{"id": 1}])):
+            with self.subTest(answer=answer), self.assertRaises(watch.SetupError):
+                self.github(answer).comments(7)
 
 
 if __name__ == "__main__":
