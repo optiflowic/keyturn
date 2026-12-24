@@ -429,7 +429,7 @@ class ShownLinesTest(unittest.TestCase):
         for text in ("a\n<!--\nb\n-->\nc\n", "a\n```\nb\n```\nc\n", "a\n~~~~\nb\n~~~~\nc\n", "a\n<!-- b\nc\n",
                      "a\n```\nb\n", "a <!-- b --> c\n    ```\nd\n"):
             self.assertEqual(conditions.without_fences_and_comments(text), approval.shown_lines(text), text)
-        self.assertEqual(approval.shown_lines("a\n<!-- b\nc\n"), ["a"])
+        self.assertEqual(approval.shown_lines("a\n<!-- b\nc\n"), ["a", "<!-- b", "c"])
 
 
 class CardTest(unittest.TestCase):

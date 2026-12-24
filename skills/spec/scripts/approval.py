@@ -268,10 +268,10 @@ FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 def shown_lines(text: str) -> list[str]:
     """The lines a reader of the file sees: outside code fences, with HTML comments removed, so that a row in a
-    comment or a code block is never read as a record (#118). An unclosed comment hides the rest of the file, as it
-    does when the file is shown. The same rule as the gate's reports (`without_fences_and_comments` in
-    gates/conditions.py, which a test there compares with this one)."""
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)
+    comment or a code block is never read as a record (#118). Only a closed comment is removed: an unclosed `<!--`
+    hides nothing, so that text in a finding or a client's words can never hide what comes after it. The same rule as
+    the gate's reports (`without_fences_and_comments` in gates/conditions.py, which a test there compares with this one)."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
     lines, fence = [], None
     for line in text.splitlines():
         match = FENCE_RE.match(line)
