@@ -359,6 +359,21 @@ class ConsistencyTest(unittest.TestCase):
         problems = check(text.replace("- [design summary](../../client/design-summary.md): ", "- [summary](../../client/design-summary.md): "))
         self.assertIn('Open questions: should list "design summary", which the task waits for', problems)
 
+    def test_waiting_for_the_client_to_confirm_an_english_text(self):
+        # As deliver's spec step writes it (#287): the back-translation of ADR 0013 waits for the client.
+        text = (WAITING.replace("when the client answers: decision card 2",
+                                "when the client confirms: the English of 2026-11-08-change-request")
+                .replace("- [decision card 2](../../client/decision-card-2.md): which sign-in to use. ",
+                         "- the English of 2026-11-08-change-request: waiting for the client's confirmation. "))
+        self.assertEqual(check(text), [])
+        problems = check(text.replace("- the English of 2026-11-08-change-request: ", "- the change request: "))
+        self.assertIn('Open questions: should list "the English of 2026-11-08-change-request", which the task waits for',
+                      problems)
+        problems = check(text.replace("- the English of 2026-11-08-change-request: ", "- the English of the change (2026-11-08): "))
+        self.assertTrue(any("should start with" in problem for problem in problems), problems)
+        self.assertIn("only once the client's answer is recorded",
+                      task_state.continue_verdict("when the client confirms: the English of 2026-11-08-change-request", "2026-11-08T12:00Z"))
+
     def test_waiting_for_the_acceptance_in_merge(self):
         # As item 2 of deliver's merge step writes it (#192).
         self.assertEqual(check(ACCEPTING), [])

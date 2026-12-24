@@ -1,6 +1,6 @@
 # 0065. The gate marks failures only in QA's folders, and `deliver` gives them to QA in the same round, without counting a round
 
-- Status: accepted; that the developer never gets a marked failure superseded by [0091](0091-ci-gate-passes-before-the-acceptance.md) (the maintainer may send one back after a failure in CI)
+- Status: accepted; that the developer never gets a marked failure superseded by [0091](0091-ci-gate-passes-before-the-acceptance.md) (the maintainer may send one back after a failure in CI); the result lines and the log's fields superseded by [0104](0104-security-scans-in-the-profiles-and-the-gate.md) (adds `NOT SCANNED` and `not_scanned`)
 - Date: 2026-11-25
 - Supersedes: in [0028](0028-gate-interface.md), the result line and the log's fields (a failing check may carry a mark, and each check in the log has `qa_only`); in [0030](0030-deliver-rework-loop.md), that every failure of the gate after `implement` sends the work back to the developer (a failure only in QA's folders goes on with `qa`); in [0064](0064-qa-runs-the-gate-on-its-tests-and-fixes-them.md), the consequence that such a failure still goes back to the developer when nobody decides otherwise
 

@@ -1,8 +1,8 @@
 # 0104. A profile names a check for each kind of security scan, the secret scan is the gate's own, and the gate reports each kind not scanned
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-24
-- Supersedes, once accepted: the list of profile fields in [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md) (adds `scans` and `scan_ignores`), and the result lines and the log's fields in [0065](0065-gate-marks-failures-only-in-qa-s-folders.md) and [0037](0037-gate-records-tool-versions.md) (adds `NOT SCANNED` and `not_scanned`); each of their status lines names the part then
+- Supersedes: the list of profile fields in [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md) (adds `scans` and `scan_ignores`), and the result lines and the log's fields in [0065](0065-gate-marks-failures-only-in-qa-s-folders.md) and [0037](0037-gate-records-tool-versions.md) (adds `NOT SCANNED` and `not_scanned`)
 
 ## Context
 

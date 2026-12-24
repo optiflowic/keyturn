@@ -29,7 +29,7 @@ tool that is another one there than for the caller is a setup error (ADR 0089).
 Then one VERSIONS line per part: the versions of the tools its checks ran, as its profile reads them (recorded, never judged).
 Then one NOT SCANNED line per part whose profile has no check for a kind of security scan (sast, dependencies), and
 one for the secret scan, which is the gate's own for every stack and not there yet, also in the log under "not_scanned",
-and on the last line: a known gap, never a pass, which does not change the exit code (ADR 0104, proposed).
+and on the last line: a known gap, never a pass, which does not change the exit code (ADR 0104).
 
 A failing check that fails only because of QA's folders (from the design's "QA's tests") is marked on its line, as
 `FAIL <check> [<part>] (QA's folders only): ...`, and with "qa_only" in the log (ADR 0065): a profile check that passes when

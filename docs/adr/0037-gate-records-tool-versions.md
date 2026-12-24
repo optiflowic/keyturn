@@ -1,6 +1,6 @@
 # 0037. The gate records the versions of the tools it ran; pinning them waits until after the MVP
 
-- Status: accepted; leaving every tool's version free until after the MVP superseded by [0040](0040-profile-tools-at-conventions-versions.md) for the tools a profile installs in the project (kept at the versions `conventions` installed)
+- Status: accepted; leaving every tool's version free until after the MVP superseded by [0040](0040-profile-tools-at-conventions-versions.md) for the tools a profile installs in the project (kept at the versions `conventions` installed); the result lines and the log's fields superseded by [0104](0104-security-scans-in-the-profiles-and-the-gate.md) (adds `NOT SCANNED` and `not_scanned`)
 - Date: 2026-11-22
 
 ## Context
