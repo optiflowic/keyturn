@@ -271,6 +271,13 @@ class StatusTest(RepoTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("no translation", result.stdout)
 
+    def test_an_empty_translation_cell_or_a_placeholder_is_refused(self):
+        # A word for none in the client's language still reads as no translation; a cell never filled in does not.
+        for cell in ("", "<SHA-256 | none>"):
+            with self.subTest(cell=cell):
+                self.repo.write("keyturn/client/approvals.md", approvals_with(row(1, sha(REQUIREMENTS_V1), cell)))
+                self.assertFails(self.repo.run("status"), "version 1: the translation cell is")
+
     def test_translated_headings_and_values(self):
         # In a client's language only the headings and words change; the file name, version, and hashes do not.
         text = "| 文書 | 版 | 言語 | 原文 SHA-256 | 翻訳 SHA-256 | 送付日 | 回答 | 回答日 |\n|---|---|---|---|---|---|---|---|\n"

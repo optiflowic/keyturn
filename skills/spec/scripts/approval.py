@@ -295,6 +295,26 @@ def shown_lines(text: str) -> list[str]:
     return shown
 
 
+def requirements_translation_problem(version: int, cell: str) -> str | None:
+    """A requirements row's translation cell is a SHA-256 or a word for none in the client's language (`なし`), so any
+    other value reads as "no translation"; but an empty cell, or one with `<` (a placeholder of the template left in),
+    was never filled in, and is a problem (#306, by the maintainer's decision)."""
+    if SHA_RE.fullmatch(cell):
+        return None
+    if not cell or "<" in cell:
+        return (f"{APPROVALS}: version {version}: the translation cell is {cell or '(empty)'!r}; write the translation's "
+                "SHA-256, or none when the client read requirements.md itself")
+    return None
+
+
+def acceptance_translation_problem(task: str, rel_path: str, cell: str) -> str | None:
+    """An acceptance row's translation cell is none or a SHA-256. Anything else is never read as "no translation": the
+    client may have read one whose hash is written wrong (#118). The merge conditions in CI check the same form."""
+    if cell == "none" or SHA_RE.fullmatch(cell):
+        return None
+    return f"{APPROVALS}: {task}: the translation cell of {Path(rel_path).name} is neither none nor a SHA-256"
+
+
 def approval_rows(text: str) -> list[list[str]]:
     """The requirements.md rows of the approvals table, in file order (newest last).
 
@@ -316,6 +336,10 @@ def cmd_status(root: Path, lang: str | None) -> None:
     answer = rows[-1][6] if len(rows[-1]) > 6 and rows[-1][6] else "(empty)"
     if not SHA_RE.fullmatch(row_source):
         raise ApprovalError([f"{APPROVALS}: version {version}: the source SHA-256 is not a SHA-256"])
+
+    cell_problem = requirements_translation_problem(version, row_translation)
+    if cell_problem:
+        raise ApprovalError([cell_problem])
 
     problems = []
     if sha256(read_bytes(root, REQUIREMENTS)) == row_source:
@@ -442,11 +466,11 @@ def acceptance_problems(root: Path, task: str, row: list[str], lang: str | None)
             problems.append(f"{APPROVALS}: {task}: the SHA-256 of {Path(rel_path).name} is not a SHA-256")
         elif sha256(read_bytes(root, rel_path)) != sha_cell:
             problems.append(f"{task}: stale ({rel_path} changed since it was sent)")
-        if translation_cell == "none":
+        cell_problem = acceptance_translation_problem(task, rel_path, translation_cell)
+        if cell_problem:
+            problems.append(cell_problem)
             continue
-        if not SHA_RE.fullmatch(translation_cell):
-            # Never read as "no translation": the client may have read one whose hash is written wrong (#118).
-            problems.append(f"{APPROVALS}: {task}: the translation cell of {Path(rel_path).name} is neither none nor a SHA-256")
+        if translation_cell == "none":
             continue
         if not lang:
             problems.append(f"{task}: the client read a translation of {Path(rel_path).name}; give its language with --lang")

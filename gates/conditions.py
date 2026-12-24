@@ -29,8 +29,9 @@ keyturn/internal/security-review.md, told apart by the file's name), before its 
 checks read, without the repository. It prints `ok`, or each problem on a line of its own. An open finding is not a
 problem of form.
 
-It never runs the project's code, so it needs no stack tools. The translations the client read are local to the PM and
-are not checked here; `approval.py accept-status` checks them before the PM records the answer.
+It never runs the project's code, so it needs no stack tools. The translations the client read are local to the PM, so
+only the form of their cells is checked here (none or a SHA-256, as approval.py checks it); `approval.py accept-status`
+checks their hashes before the PM records the answer.
 
 Exit codes: 0 every condition checked holds (or the report's form is right); 1 at least one does not; 2 the check could
 not run (setup error).
@@ -359,6 +360,10 @@ def check_acceptance(root: Path, head: str, task: str, commits: list[str]) -> Re
         elif sha256(data) != cell:
             problems.append(f"{APPROVALS}: the SHA-256 of {Path(path).name} in the newest acceptance row of {task} "
                             "is not the one at the head; the client accepted another text")
+    for path, cell in zip(DOCUMENTS, row[approval.TRANSLATION_SHAS]):
+        cell_problem = approval.acceptance_translation_problem(task, path, cell)
+        if cell_problem:
+            problems.append(cell_problem)
     return Result("acceptance", problems)
 
 

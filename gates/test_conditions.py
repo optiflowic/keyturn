@@ -89,9 +89,9 @@ class ConditionsTest(unittest.TestCase):
         return commit
 
     def acceptance(self, documents: str, answer: str = "accepted", words: str = "受け入れます。",
-                   guide: str = GUIDE, tests: str = TESTS) -> None:
+                   guide: str = GUIDE, tests: str = TESTS, translations: str = "none | none | none") -> None:
         waiting = (f"| acceptance-guide.md, test-report.md, delivery-report.md | t1 | {documents} | Japanese (original) | "
-                   f"{sha(guide)} | {sha(tests)} | {sha(REPORT)} | none | none | none | 2026-11-22 | waiting | none | |\n")
+                   f"{sha(guide)} | {sha(tests)} | {sha(REPORT)} | {translations} | 2026-11-22 | waiting | none | |\n")
         header = ("# 承認\n\n## 受け入れ\n\n| 文書 | タスク | 文書のコミット | 言語 | a | b | c | d | e | f | 送った日 | 回答 | "
                   "あなたの言葉 | 回答日 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
         self.put(APPROVALS, header + waiting)
@@ -224,6 +224,25 @@ class ConditionsTest(unittest.TestCase):
         self.reports()
         self.acceptance(self.documents(), words="none")
         self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/client/approvals.md: the newest acceptance row of t1 says accepted without")
+
+    def test_a_translation_cell_that_is_neither_none_nor_a_sha_fails(self):
+        # The same form approval.py accept-status checks; the translations' hashes are local, so not checked here.
+        self.reports()
+        self.acceptance(self.documents(), translations=f"<SHA-256> | {sha('b')} | none")
+        self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/client/approvals.md: t1: the translation cell of "
+                                             "acceptance-guide.md is neither none nor a SHA-256")
+
+    def test_an_empty_translation_cell_fails(self):
+        self.reports()
+        self.acceptance(self.documents(), translations=f"{sha('a')} |  | none")
+        self.assert_fails(self.conditions(), "FAIL acceptance: keyturn/client/approvals.md: t1: the translation cell of "
+                                             "test-report.md is neither none nor a SHA-256")
+
+    def test_translation_cells_with_a_sha_pass(self):
+        self.reports()
+        self.acceptance(self.documents(), translations=f"{sha('a')} | {sha('b')} | {sha('c')}")
+        result = self.conditions()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_an_acceptance_of_another_text_fails(self):
         self.reports()
