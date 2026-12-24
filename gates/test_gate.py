@@ -869,6 +869,25 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("changes app/.scanignore, which a conventions commit may not", result.stderr)
 
+    def test_a_conventions_commit_may_not_change_a_scan_s_ignore_file_that_is_also_a_protected_config(self):
+        # A profile that also lists the ignore file in `protected` puts it in the conventions commit's paths; the
+        # scan's ignore file still wins (ADR 0104).
+        self.write_profile(dict(PROFILE, protected=[".lintrc", ".scanignore"]))
+        roles = self.start_before_the_documents()
+        self.put("app/.scanignore", "finding-1\n")
+        named = [*self.others(roles), "--others", f"conventions:{self.commit('conventions: ignore a finding')}"]
+        result = self.gate(*named)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("changes app/.scanignore, which a conventions commit may not", result.stderr)
+
+    def test_a_qa_commit_may_not_add_a_scan_s_ignore_file_in_qa_s_folders(self):
+        # QA's folders are QA's, except for a scan's ignore file in them (ADR 0104).
+        self.put("app/qa/.scanignore", "finding-1\n")
+        qa = self.commit("QA ignores a finding")
+        result = self.gate("--others", f"qa:{qa}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("changes app/qa/.scanignore, which a qa commit may not", result.stderr)
+
     def test_qa_s_folders_are_read_at_the_newest_document_commit(self):
         roles = self.start_before_the_documents()
         self.put("app/qa/test_qa.txt", "weakened")

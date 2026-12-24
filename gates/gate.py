@@ -1027,8 +1027,11 @@ def documents_commit(root: Path, base: str, head: str, others: dict[str, str]) -
 
 
 def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: list[str], configs: list[str],
-                 evidence: list[str]) -> None:
-    """Stop unless each commit named as another role's is in the range and changes only what that role may write (ADR 0029)."""
+                 evidence: list[str], scan_ignores: list[str] = ()) -> None:
+    """Stop unless each commit named as another role's is in the range and changes only what that role may write (ADR 0029).
+
+    A scan's ignore and allow files are no role's, whatever a role's paths cover (QA's folders, or a config that is
+    also in `protected` or `pinned`): only the maintainer changes them, outside a task (ADR 0104)."""
     commits = dict(range_commits(root, base, head))
     problems = [f"{commit[:12]} ({role}): not in the range" for commit, role in others.items() if commit not in commits]
     if others:  # without a list, a merge is checked like any commit (ADR 0028)
@@ -1039,7 +1042,8 @@ def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: l
             continue
         parent = commits[commit][0]
         allowed = ROLE_PATHS[role] + {"qa": qa + evidence, "conventions": configs}.get(role, [])
-        outside = [path for path in name_status(root, parent, commit) if not any(matches(path, p) for p in allowed)]
+        outside = [path for path in name_status(root, parent, commit)
+                   if any(matches(path, p) for p in scan_ignores) or not any(matches(path, p) for p in allowed)]
         problems += [f"{commit[:12]} ({role}): changes {path}, which {'an' if role[0] in 'aeiou' else 'a'} {role} commit may not" for path in outside]
         if role == "security-review":
             diff = git(root, "diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--unified=0", parent, commit,
@@ -1240,7 +1244,8 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             configs = [f"**/{pattern}" for part in parts for pattern in part.profile["protected"]]
             configs += [in_part(part, name) for part in parts if part.profile["pinned"] for name in part.profile["pinned"]["files"]]
             evidence = [EVIDENCE.format(task=task)] if task is not None else []
-            check_others(root, base, head, others, qa, configs, evidence)
+            scan_ignores = [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]]
+            check_others(root, base, head, others, qa, configs, evidence, scan_ignores)
             check_tools(parts)
             make_caches(parts)
             check_versions(parts, Path(temp), timeout)
