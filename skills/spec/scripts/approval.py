@@ -263,13 +263,65 @@ def cmd_send(root: Path, version: int, lang: str | None) -> None:
     print(f"kept: {rel_kept}")
 
 
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def shown_lines(text: str) -> list[str]:
+    """The lines a reader of the file sees: outside code fences, with HTML comments removed, so that a row in a
+    comment or a code block is never read as a record (#118). A fence closes only with as many of its marks or more and
+    nothing after them; `<!--` inside a fence is text; a comment that is never closed hides nothing, so that text in a
+    finding or a client's words never hides what comes after it. The same rule as the gate's reports
+    (`without_fences_and_comments` in gates/conditions.py, which a test there compares with this one)."""
+    lines = text.splitlines()
+    shown, fence, in_comment = [], None, False
+    for index, line in enumerate(lines):
+        if fence is not None:
+            closing = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*$", line)
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
+                fence = None
+            continue
+        if in_comment:
+            if "-->" not in line:
+                continue
+            line, in_comment = line.split("-->", 1)[1], False
+        elif FENCE_RE.match(line):
+            fence = FENCE_RE.match(line).group(1)
+            continue
+        line = re.sub(r"<!--.*?-->", "", line)
+        if "<!--" in line and any("-->" in later for later in lines[index + 1:]):
+            line, in_comment = line.split("<!--", 1)[0], True
+        if line.strip() or not in_comment:
+            shown.append(line)
+    return shown
+
+
+def requirements_translation_problem(version: int, cell: str) -> str | None:
+    """A requirements row's translation cell is a SHA-256 or a word for none in the client's language (`なし`), so any
+    other value reads as "no translation"; but an empty cell, or one with `<` (a placeholder of the template left in),
+    was never filled in, and is a problem (#306, by the maintainer's decision)."""
+    if SHA_RE.fullmatch(cell):
+        return None
+    if not cell or "<" in cell:
+        return (f"{APPROVALS}: version {version}: the translation cell is {cell or '(empty)'!r}; write the translation's "
+                "SHA-256, or none when the client read requirements.md itself")
+    return None
+
+
+def acceptance_translation_problem(task: str, rel_path: str, cell: str) -> str | None:
+    """An acceptance row's translation cell is none or a SHA-256. Anything else is never read as "no translation": the
+    client may have read one whose hash is written wrong (#118). The merge conditions in CI check the same form."""
+    if cell == "none" or SHA_RE.fullmatch(cell):
+        return None
+    return f"{APPROVALS}: {task}: the translation cell of {Path(rel_path).name} is neither none nor a SHA-256"
+
+
 def approval_rows(text: str) -> list[list[str]]:
     """The requirements.md rows of the approvals table, in file order (newest last).
 
     Columns are found by position, not by heading, because the headings are in the client's language.
     """
     rows = []
-    for line in text.splitlines():
+    for line in shown_lines(text):
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if line.lstrip().startswith("|") and len(cells) >= 5 and cells[0] == "requirements.md" and cells[1].isdigit():
             rows.append(cells)
@@ -284,6 +336,10 @@ def cmd_status(root: Path, lang: str | None) -> None:
     answer = rows[-1][6] if len(rows[-1]) > 6 and rows[-1][6] else "(empty)"
     if not SHA_RE.fullmatch(row_source):
         raise ApprovalError([f"{APPROVALS}: version {version}: the source SHA-256 is not a SHA-256"])
+
+    cell_problem = requirements_translation_problem(version, row_translation)
+    if cell_problem:
+        raise ApprovalError([cell_problem])
 
     problems = []
     if sha256(read_bytes(root, REQUIREMENTS)) == row_source:
@@ -374,7 +430,7 @@ def cmd_accept_send(root: Path, task: str, lang: str | None) -> None:
 def acceptance_rows(text: str, task: str) -> list[list[str]]:
     """The acceptance rows of a task, in file order (newest last), found by their fixed first cell (ADR 0046)."""
     rows = []
-    for line in text.splitlines():
+    for line in shown_lines(text):
         stripped = line.strip()
         if not stripped.startswith("|"):
             continue
@@ -410,7 +466,11 @@ def acceptance_problems(root: Path, task: str, row: list[str], lang: str | None)
             problems.append(f"{APPROVALS}: {task}: the SHA-256 of {Path(rel_path).name} is not a SHA-256")
         elif sha256(read_bytes(root, rel_path)) != sha_cell:
             problems.append(f"{task}: stale ({rel_path} changed since it was sent)")
-        if not SHA_RE.fullmatch(translation_cell):
+        cell_problem = acceptance_translation_problem(task, rel_path, translation_cell)
+        if cell_problem:
+            problems.append(cell_problem)
+            continue
+        if translation_cell == "none":
             continue
         if not lang:
             problems.append(f"{task}: the client read a translation of {Path(rel_path).name}; give its language with --lang")
