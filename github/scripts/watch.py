@@ -133,6 +133,17 @@ class GitHub:
         except ValueError:
             raise SetupError(f"gh api {endpoint}: the answer is not JSON") from None
 
+    def get_all(self, endpoint: str) -> list:
+        """Every page of a list (gh api --paginate --slurp gives a list of pages), so that nothing past the first 100 is
+        missed: a marker in a later comment still stops a repeated report."""
+        try:
+            pages = json.loads(self.call(endpoint, "--paginate", "--slurp"))
+        except ValueError:
+            raise SetupError(f"gh api {endpoint}: the answer is not JSON") from None
+        if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+            raise SetupError(f"gh api {endpoint}: the answer is not a list of pages")
+        return [item for page in pages for item in page]
+
     def default_branch(self) -> str:
         return str(self.get("repos/{repo}").get("default_branch") or "")
 
@@ -183,14 +194,14 @@ class GitHub:
                         f"&per_page=100").get("workflow_runs", [])
 
     def open_issues(self) -> list[dict]:
-        return self.get(f"repos/{{repo}}/issues?state=open&creator={BOT}&per_page=100")
+        return self.get_all(f"repos/{{repo}}/issues?state=open&creator={BOT}&per_page=100")
 
     def create_issue(self, title: str, body: str) -> str:
         return str(json.loads(self.call("repos/{repo}/issues", "-X", "POST", "-f", f"title={title}",
                                         "-f", f"body={body}")).get("html_url", ""))
 
     def comments(self, number: int) -> list[dict]:
-        return self.get(f"repos/{{repo}}/issues/{number}/comments?per_page=100")
+        return self.get_all(f"repos/{{repo}}/issues/{number}/comments?per_page=100")
 
     def comment(self, number: int, body: str) -> None:
         self.call(f"repos/{{repo}}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")
