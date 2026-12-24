@@ -136,7 +136,7 @@ Start from `templates/internal/handoff.md`, write `keyturn/internal/handoff.md`,
 
 - **From**: developer. **To**: QA, security, reviewer (or whoever you hand off to when you run on your own).
 - **Based on**: the requirements version from step 2 and a link to `design.md` (or what "When inputs are missing" says to write).
-- **Branch and commit**: the branch, and the commit of the code from step 5 (or the branch head, when no code changed). The handoff is committed on top of it and changes no code, so QA and security test the head of the branch.
+- **Branch and commit**: the branch, and the commit of the code from step 5 (or the branch head, when no code changed), as the full hash `git rev-parse <commit>` prints (not `--short`), never from memory, as is any other commit the notes name. The handoff is committed on top of it and changes no code, so QA and security test the head of the branch.
 - **Summary**: about three lines: what was done, and whether anything is left.
 - **What was done**: the changes, grouped by part of the design, with the requirements each serves. In rework, name each finding fixed (for example, "review F-1"), with what changed.
 - **Requirements covered**: one row per requirement in this task.

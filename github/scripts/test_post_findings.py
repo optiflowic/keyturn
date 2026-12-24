@@ -9,6 +9,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("post_findings.py")
@@ -350,6 +351,39 @@ class PostFindingsTest(unittest.TestCase):
         self.git("switch", "-q", "task/delivery-1")
         self.assertEqual(self.run_script("delivery-1", "review", other).returncode, 2)
         self.assertEqual(self.posts(), [])
+
+class CommentableLinesTest(unittest.TestCase):
+    """The lines of the diff a line comment may go on (#118)."""
+
+    def test_an_added_line_that_looks_like_a_header_and_a_name_with_a_space(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import post_findings
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True,
+                                      text=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            git("config", "diff.noprefix", "true")
+            (root / "a.txt").write_text("one\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "a.txt").write_text("one\n++ x\ntwo\n", encoding="utf-8")
+            (root / "with space.txt").write_text("hello\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "head")
+            head = git("rev-parse", "HEAD")
+            # The Git wrapper runs with task_branch.ENV, read once at import, not with os.environ.
+            with mock.patch.dict(post_findings.task_branch.ENV, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"):
+                lines = post_findings.commentable_lines(root, base, head)
+            self.assertEqual(lines, {"a.txt": {1, 2, 3}, "with space.txt": {1}})
 
 
 if __name__ == "__main__":
