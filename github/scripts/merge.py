@@ -45,8 +45,10 @@ With --gate, only these of them count: the pull request, its head, the default b
 fails until the acceptance is recorded). When that job failed, with or without --gate, the message has the lines the gate
 printed in CI for its failing checks, read from the job's log.
 It waits for the checks up to N minutes (default 9), since a push starts them and the merge step comes right after one
-(ADR 0044). Then it squash-merges the pull request naming that head, so that GitHub refuses the merge if the head moved
-meanwhile. A merge GitHub refused is never tried again. After merging, it checks that the merge commit's only parent is
+(ADR 0044). A run of keyturn watch that ended cancelled, skipped, or timed out checked nothing, and is refused with a
+message of its own: the maintainer starts it again. Right before merging, it reads the default branch's tip on origin
+again, and refuses if it moved since the checks. Then it squash-merges the pull request naming that head, so that GitHub
+refuses the merge if the head moved meanwhile. A merge GitHub refused is never tried again. After merging, it checks that the merge commit's only parent is
 the tip it checked and that its tree is the head's, with the tip's workflows, since the default branch can move between the check and the merge.
 
 Exit codes: 0 merged (also when the merge call failed but GitHub shows the pull request merged), or, with --gate, the gate
@@ -188,6 +190,16 @@ def last_push(root: Path, default: str, tip: str) -> datetime | None:
     return pushed
 
 
+# A run that ended this way checked nothing: it found nothing wrong, but did not pass either.
+NO_RESULT = ("cancelled", "skipped", "timed_out", "stale")
+
+
+def no_result(item: dict) -> str | None:
+    """The conclusion of a finished run that ended without checking, or None."""
+    conclusion = item.get("conclusion")
+    return conclusion if item.get("status") == "completed" and conclusion in NO_RESULT else None
+
+
 def watch_state(root: Path, default: str, tip: str) -> tuple[str, str]:
     """('passed' | 'pending' | 'failed', why) for keyturn watch on the tip, counting only runs after the last push."""
     pushed = last_push(root, default, tip)
@@ -199,6 +211,11 @@ def watch_state(root: Path, default: str, tip: str) -> tuple[str, str]:
     if not runs:
         return "pending", (f"no run of {WATCH} on {default}'s tip {tip[:12]}{since}; a commit that skipped the workflow "
                            f"gets one at its next scheduled run, or when the maintainer starts it by hand")
+    if ended := no_result(runs[0]):
+        return "failed", (f"{WATCH} on {default}'s tip {tip[:12]} ended {ended} without a result "
+                          f"({runs[0].get('html_url', '')}): it checked nothing, so nothing is known to be wrong, but "
+                          f"nothing passed; the maintainer starts it again by hand (Actions, {WATCH}, Run workflow), "
+                          f"and the merge runs again after it passes")
     state, why = run_state(root, runs[0], (WATCH,))
     if state == "pending":
         return "pending", f"{WATCH} on {default}'s tip {tip[:12]} {why}"
@@ -358,6 +375,11 @@ def cmd_findings(root: Path, task: str, number: int) -> None:
 def head_watch_state(root: Path, head: str) -> tuple[str, str]:
     """The newest run of keyturn watch for the task's head, which the push of the task branch started (ADR 0050)."""
     runs = workflow_runs(root, WATCH_WORKFLOW, head)
+    if runs and (ended := no_result(runs[0])):
+        return "failed", (f"{WATCH} on the task's head {head[:12]} ended {ended} without a result "
+                          f"({runs[0].get('html_url', '')}): it checked nothing, so nothing is known to be wrong, but "
+                          f"nothing passed; the maintainer re-runs it (Actions, {WATCH}, the run, Re-run jobs), and the "
+                          f"merge runs again after it passes")
     state, why = run_state(root, runs[0] if runs else None, (WATCH,))
     if state == "failed":
         return "failed", (f"{WATCH} on the task's head {head[:12]} {why}: a push rewrote what keyturn trusts (a force "
@@ -534,6 +556,12 @@ def cmd_merge(root: Path, task: str, wait_seconds: float) -> None:
                       f"needed with branch protection too (ADR 0048)")
     wait_for_checks(root, head, default, tip, moved, wait_seconds)
     run_conditions(root, task, default, head)
+    # The checks above took minutes; a default branch that moved meanwhile would be found only after merging (exit 4).
+    # The merge call names only the head, so a move after this read is still found then.
+    if (now := fetch_default(root, default)) != tip:
+        raise Refused(f"{default} on origin moved from {tip[:12]} to {now[:12]} while the checks ran: nothing is merged "
+                      f"on a tip that was not checked; the maintainer looks at what reached {default}, and merge.py "
+                      f"runs again after")
     # The sha makes GitHub refuse the merge if the head moved after the checks above.
     try:
         answer = task_branch.gh_api(root, f"repos/{{repo}}/pulls/{pr['number']}/merge", "-X", "PUT",
