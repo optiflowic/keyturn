@@ -372,6 +372,14 @@ class ReportTest(unittest.TestCase):
         result = self.check(report("Security review", self.BASE, self.HEAD, ("high", "open"), ("low", "fixed")))
         self.assertEqual((result.returncode, result.stdout), (0, "ok\n"), result.stderr)
 
+    def test_an_unclosed_comment_in_a_finding_hides_no_later_finding(self):
+        import conditions
+        text = report("Review", self.BASE, self.HEAD, ("low", "open"), ("high", "open"))
+        text = text.replace("### F-2", "A row after a lone `<!--` is hidden.\n\n### F-2", 1)
+        problems, _, read = conditions.read_report(text, "review", "review.md")
+        self.assertEqual(problems, [])
+        self.assertIn(("F-2", "high", "open"), read)
+
     def test_full_hashes_without_backticks_are_ok(self):
         text = report("Review", self.BASE, self.HEAD).replace(f"`{self.BASE[:7]}`..`{self.HEAD[:7]}`", f"{self.BASE}..{self.HEAD}")
         self.assertEqual(self.check(text, "review.md").returncode, 0)
