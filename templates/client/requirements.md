@@ -88,7 +88,7 @@ Add this as a requirement.
 <!--
 Required. How the screens should look, so that they are judged by criteria the client agreed to, not only by whether they work.
 - A deliverable without screens: write "Look baseline: none (no screens)", one sentence saying it has no screens, and nothing else in this section.
-- A deliverable with screens: the PM asks the client once, on one decision card with a recommendation, sent with the first version:
+- A deliverable with screens: the PM asks the client once, on one decision card with a recommendation, sent with the first version whose look is not decided yet (the first version, or a later one that adds screens or this section, as the `spec` skill's "Look" says):
   how far the look is worked out, and whether a UI library is used, and which one. Until the card is answered, the fields
   give the recommended answer, as a proposal. "Leave it to you" is a valid answer: the recommendation is taken.
 - Look baseline: "standard" (a tidy minimum) or "worked out" (worked out further).
