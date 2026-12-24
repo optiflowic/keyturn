@@ -245,7 +245,7 @@ This skill does not write the task's state file.
 
 ### 9. Record the answers
 
-Applies when the client answers, or when `deliver` says that a summary sent for information reached them. Read `references/recording-the-answers.md` and follow it.
+Applies when the client answers, or when `deliver` says that a summary sent for information reached them, or gives you a reply to one (its item 7). Read `references/recording-the-answers.md` and follow it.
 
 ### Changing the design
 
