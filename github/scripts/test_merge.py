@@ -98,6 +98,11 @@ FAKE_CONDITIONS = textwrap.dedent("""\
     #!/bin/sh
     echo "$@" >> "$FAKE_CONDITIONS_LOG"
     if [ -n "$FAKE_CONDITIONS_FAIL" ]; then echo "FAIL acceptance: no acceptance row for delivery-1"; exit 1; fi
+    if [ -n "$FAKE_MOVE_ORIGIN" ]; then
+        # Someone pushes to the default branch while the checks run.
+        moved=$(git --git-dir "$FAKE_MOVE_ORIGIN" commit-tree "main^{tree}" -p main -m "fix: pushed meanwhile") || exit 2
+        git --git-dir "$FAKE_MOVE_ORIGIN" update-ref refs/heads/main "$moved" || exit 2
+    fi
     echo "conditions: hold"
 """)
 
@@ -594,6 +599,30 @@ class MergeTest(unittest.TestCase):
         self.assert_refused(self.merge(), "the job keyturn watch did not pass")
         self.set_watch("success", sha=self.head)  # on the task's head, not on the tip
         self.assert_pending(self.merge(), "no run of keyturn watch")
+
+    def test_a_watch_that_ended_without_a_result_is_refused_with_its_own_message(self):
+        for conclusion in ("cancelled", "timed_out", "skipped", "stale", "startup_failure", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                self.set_watch(conclusion)
+                self.assert_refused(self.merge(), f"keyturn watch on main's tip {self.tip[:12]} ended {conclusion} "
+                                                  "without a result")
+                self.set_watch("success")
+                self.set_head_watch(conclusion)
+                self.assert_refused(self.merge(), f"keyturn watch on the task's head {self.head[:12]} ended "
+                                                  f"{conclusion} without a result")
+                self.set_head_watch("success")
+        self.assertEqual(self.merged(), [])
+
+    def test_a_watch_run_not_finished_waits_whatever_its_conclusion_says(self):
+        self.set_watch("cancelled")
+        self.watch_runs[0]["status"] = "in_progress"
+        self.write_checks()
+        self.assert_pending(self.merge(), "has not finished")
+
+    def test_a_default_branch_that_moved_while_the_checks_ran_is_refused(self):
+        self.env["FAKE_MOVE_ORIGIN"] = str(self.origin)
+        self.assert_refused(self.merge(), f"main on origin moved from {self.tip[:12]} to ")
+        self.assertEqual(self.merged(), [])
 
     def test_a_failed_watch_on_the_task_s_head_is_refused(self):
         # A force push to the task branch: the push's own run of keyturn watch fails on the head (ADR 0050).

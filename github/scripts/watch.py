@@ -14,7 +14,8 @@ issue mentions; a run without it fails, since what it found would reach nobody).
 
 Each run checks, and fails on any of these:
   - every commit on the default branch's first-parent history after SHA, up to the tip: each passes only when it is
-    listed in KEYTURN_VOUCHED (a commit that changes only workflows too, since they are the checks themselves, ADR 0093),
+    listed in KEYTURN_VOUCHED and has one parent (ADR 0107: another parent would bring in commits nobody checks; a
+    commit that changes only workflows needs the vouch too, since they are the checks themselves, ADR 0093),
     or is the merge commit of a merged pull request from a task/<task> branch of this repository to the default branch,
     with one parent, the tree of that pull request's head (with its parent's workflows), a head that contains its parent,
     or misses only commits that merge.py may merge on (ADR 0093), got before the gate's run was created, and changes
@@ -263,9 +264,15 @@ class Watch:
 
     def check_commit(self, sha: str) -> None:
         where = f"the commit {short(sha)} on {self.default}"
-        if sha in self.settings.vouched:
-            return
         parents = git(self.root, "rev-list", "--parents", "-n", "1", sha).split()[1:]
+        if sha in self.settings.vouched:
+            # The history is walked by first parents, so what another parent brings in would be checked by nobody
+            # (ADR 0107).
+            if len(parents) > 1:
+                self.find(where, f"is vouched for (KEYTURN_VOUCHED), but has {len(parents)} parents: the commits its "
+                                 f"other parents bring in are not checked; put your change on {self.default} as a commit "
+                                 f"with one parent (squash-merge your pull request) and vouch for that")
+            return
         try:
             pulls = self.github.pulls_of(sha)
         except SetupError as error:
