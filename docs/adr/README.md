@@ -107,7 +107,7 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md) | The gate runs every check in the same minimal environment on every machine, with caches of its own | accepted |
 | [0090](0090-design-says-how-tests-get-their-services.md) | The design says how the tests get the services they need, and no test relies on one that happens to run | accepted; the line `Provided by the workflow:`, the stop before `conventions`, and taking the maintainer's word superseded by [0092](0092-design-compared-with-the-gate-s-workflow.md) |
 | [0091](0091-ci-gate-passes-before-the-acceptance.md) | The gate passes in CI before the client is asked to accept, and a failure there has three ways on | accepted |
-| [0092](0092-design-compared-with-the-gate-s-workflow.md) | The design is compared with the gate's workflow, and the task stops in the design step until the workflow follows it | accepted |
+| [0092](0092-design-compared-with-the-gate-s-workflow.md) | The design is compared with the gate's workflow, and the task stops in the design step until the workflow follows it | accepted; that the design never bends to fit the workflow superseded by [0102](0102-maintainer-may-have-the-design-changed-instead-of-the-workflow.md) |
 | [0093](0093-workflow-changes-during-a-task-need-a-vouch.md) | A task may be merged on a default branch that got workflow changes during it, only when the maintainer vouched for each of them | accepted |
 | [0094](0094-design-decides-the-repository-s-shape.md) | The design decides the repository's shape from the project's scale, its team, and how it runs, and a design for several repositories stops the task | accepted |
 | [0095](0095-criteria-walked-through-the-design-before-it-is-sent.md) | Every acceptance criterion is walked through the design before it is sent, and one that does not fit is settled first | accepted |
@@ -115,4 +115,6 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0097](0097-file-rule-over-the-tool-s-shell-guidance.md) | The roles' file rule wins over the tool's shell guidance, and a back-translation with other text in it is redone | accepted |
 | [0098](0098-no-tool-memory-in-the-sessions-that-run-keyturn.md) | A task's requests and decisions live in the task branch, and the sessions that run keyturn have no tool memory | accepted |
 | [0099](0099-references-hold-what-one-step-reads.md) | A skill's `references/` may hold what only one step reads, also on every run | accepted |
+| [0100](0100-an-agreement-with-conditions-is-sent-again.md) | An agreement with conditions is written into the decision and sent to the client again | accepted |
 | [0101](0101-accepted-fails-and-requests-in-history.md) | A fail the maintainer accepts for one case, and the maintainer's requests for a role, are recorded in "History" and given only to the roles that need them | accepted |
+| [0102](0102-maintainer-may-have-the-design-changed-instead-of-the-workflow.md) | The maintainer may have the design changed instead of the gate's workflow, as a decision of its own | accepted |
