@@ -6,6 +6,7 @@
       "Bash(python3 <path to the keyturn plugin>/github/scripts/merge.py *)"
     ],
     "deny": [
+      "Agent(fork)",
       "Bash(git push *)",
       "Bash(git reset --hard *)",
       "Bash(git clean -d*)",

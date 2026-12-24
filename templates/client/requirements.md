@@ -29,7 +29,7 @@ This status, and "What you need to do", describe this version as it was sent to 
 
 > [!IMPORTANT]
 > - <for example: read R-1 to R-6 and AC-1 to AC-9, check the priority of each requirement, and approve them, or tell us what to change>
-> - <with screens, in the first version: answer decision card n about the look. If you choose another option than our recommendation, we send a new version with it, and this one is not approved as it is>
+> - <with screens, while the look is not decided yet (the first version, or a later one that adds the look): answer decision card n about the look. If you choose another option than our recommendation, we send a new version with it, and this one is not approved as it is>
 > - <when a card asks where it runs, or which browsers and devices must work: answer it, in the same way>
 
 ## Background
@@ -88,7 +88,7 @@ Add this as a requirement.
 <!--
 Required. How the screens should look, so that they are judged by criteria the client agreed to, not only by whether they work.
 - A deliverable without screens: write "Look baseline: none (no screens)", one sentence saying it has no screens, and nothing else in this section.
-- A deliverable with screens: the PM asks the client once, on one decision card with a recommendation, sent with the first version:
+- A deliverable with screens: the PM asks the client once, on one decision card with a recommendation, sent with the first version whose look is not decided yet (the first version, or a later one that adds screens or this section, as the `spec` skill's "Look" says):
   how far the look is worked out, and whether a UI library is used, and which one. Until the card is answered, the fields
   give the recommended answer, as a proposal. "Leave it to you" is a valid answer: the recommendation is taken.
 - Look baseline: "standard" (a tidy minimum) or "worked out" (worked out further).

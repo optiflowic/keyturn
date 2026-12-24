@@ -109,7 +109,7 @@ class PermissionSettings(unittest.TestCase):
         for kind in ("allow", "deny"):
             rules = self.settings["permissions"][kind]
             self.assertEqual(len(rules), len(set(rules)), kind)
-            self.assertTrue(all(rule.startswith(("Bash(", "Read(", "Edit(", "Write(")) and rule.endswith(")") for rule in rules))
+            self.assertTrue(all(rule.startswith(("Bash(", "Read(", "Edit(", "Write(", "Agent(")) and rule.endswith(")") for rule in rules))
 
     def test_only_the_github_scripts_are_allowed_by_their_full_path(self):
         # ADR 0052: auto mode judges every command no allow rule matches, and denied task_branch.py (#155). Each rule
@@ -146,6 +146,13 @@ class PermissionSettings(unittest.TestCase):
         deny = self.settings["permissions"]["deny"]
         for tool in ("Edit", "Write"):
             self.assertIn(f"{tool}(/{PLUGIN}/**)", deny)
+
+    def test_forks_are_denied(self):
+        # ADR 0105: a fork inherits the whole conversation, the maintainer's messages and a translation's original
+        # included (#286), so no role and no back-translation may start as one.
+        self.assertIn("Agent(fork)", self.settings["permissions"]["deny"])
+        # An allow rule for the Agent tool could let a fork start again.
+        self.assertFalse(any(rule.startswith("Agent(") for rule in self.settings["permissions"]["allow"]))
 
     def test_every_push_is_denied(self):
         self.assertIn("Bash(git push *)", self.settings["permissions"]["deny"])
@@ -213,7 +220,11 @@ class EnvironmentSettings(unittest.TestCase):
             "AWS_ACCESS_KEY_ID": "",
             "AWS_SECRET_ACCESS_KEY": "",
             "AWS_SESSION_TOKEN": "",
-        })
+        } | {"CLAUDE_CODE_FORK_SUBAGENT": "0"})
+
+    def test_fork_mode_is_off(self):
+        # ADR 0105: no subagent starts with the session's conversation (#286).
+        self.assertEqual(self.settings["env"]["CLAUDE_CODE_FORK_SUBAGENT"], "0")
 
     def test_auto_memory_is_off(self):
         # ADR 0098: a task's requests and decisions go in the task branch, and the roles work from their own
