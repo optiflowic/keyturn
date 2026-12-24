@@ -228,7 +228,8 @@ class WatchTest(unittest.TestCase):
         self.vouched = {own, merge}
         found = self.watch()
         self.assert_found(found, f"the commit {merge[:12]} on main: is vouched for (KEYTURN_VOUCHED), but has 2 parents")
-        self.assertFalse(any(unchecked[:12] in line for line in map(str, found)), found)
+        self.assertFalse(any(unchecked[:12] in line for line in map(str, found)),
+                         f"the side branch's commit is reported on its own: {found}")
 
     def test_a_commit_that_changes_only_workflows_needs_a_vouch(self):
         sha = self.commit("ci: weaken the gate", path=".github/workflows/keyturn-gate.yml", text="")

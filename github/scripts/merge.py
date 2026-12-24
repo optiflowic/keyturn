@@ -45,11 +45,13 @@ With --gate, only these of them count: the pull request, its head, the default b
 fails until the acceptance is recorded). When that job failed, with or without --gate, the message has the lines the gate
 printed in CI for its failing checks, read from the job's log.
 It waits for the checks up to N minutes (default 9), since a push starts them and the merge step comes right after one
-(ADR 0044). A run of keyturn watch that ended cancelled, skipped, or timed out checked nothing, and is refused with a
-message of its own: the maintainer starts it again. Right before merging, it reads the default branch's tip on origin
-again, and refuses if it moved since the checks. Then it squash-merges the pull request naming that head, so that GitHub
-refuses the merge if the head moved meanwhile. A merge GitHub refused is never tried again. After merging, it checks that the merge commit's only parent is
-the tip it checked and that its tree is the head's, with the tip's workflows, since the default branch can move between the check and the merge.
+(ADR 0044). A run of keyturn watch that ended without a result (cancelled, skipped, timed out, stale, a startup failure,
+or waiting for an approval) checked nothing, and is refused with a message of its own: the maintainer starts it again.
+Right before merging, it reads the default branch's tip on origin again, and refuses if it moved since the checks. Then
+it squash-merges the pull request naming that head, so that GitHub refuses the merge if the head moved meanwhile. A
+merge GitHub refused is never tried again. After merging, it checks that the merge commit's only parent is the tip it
+checked and that its tree is the head's, with the tip's workflows, since the default branch can move between the check
+and the merge.
 
 Exit codes: 0 merged (also when the merge call failed but GitHub shows the pull request merged), or, with --gate, the gate
 passed; 1 refused (the message says why; the pull request is not merged); 2 it could not run (a wrong branch, no origin, no gh);
@@ -191,7 +193,7 @@ def last_push(root: Path, default: str, tip: str) -> datetime | None:
 
 
 # A run that ended this way checked nothing: it found nothing wrong, but did not pass either.
-NO_RESULT = ("cancelled", "skipped", "timed_out", "stale")
+NO_RESULT = ("cancelled", "skipped", "timed_out", "stale", "startup_failure", "action_required")
 
 
 def no_result(item: dict) -> str | None:

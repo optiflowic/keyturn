@@ -14,8 +14,8 @@ issue mentions; a run without it fails, since what it found would reach nobody).
 
 Each run checks, and fails on any of these:
   - every commit on the default branch's first-parent history after SHA, up to the tip: each passes only when it is
-    listed in KEYTURN_VOUCHED with one parent (a commit that changes only workflows too, since they are the checks
-    themselves, ADR 0093; another parent would bring in commits nobody checks, ADR 0107),
+    listed in KEYTURN_VOUCHED and has one parent (ADR 0107: another parent would bring in commits nobody checks; a
+    commit that changes only workflows needs the vouch too, since they are the checks themselves, ADR 0093),
     or is the merge commit of a merged pull request from a task/<task> branch of this repository to the default branch,
     with one parent, the tree of that pull request's head (with its parent's workflows), a head that contains its parent,
     or misses only commits that merge.py may merge on (ADR 0093), got before the gate's run was created, and changes
