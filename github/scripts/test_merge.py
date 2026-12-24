@@ -626,21 +626,25 @@ class MergeTest(unittest.TestCase):
         self.set_activity("1" * 40, PUSHED)
         self.set_gate(self.gate_run(None))
         catch_up = textwrap.dedent(f"""\
-            import json, time
+            import json, os, time
+            def replace(path, text):  # a poll never reads a file half written
+                open(path + ".tmp", "w").write(text)
+                os.replace(path + ".tmp", path)
             time.sleep(1)
-            open({str(self.activity)!r}, "w").write(json.dumps([{{"after": {self.tip!r}, "timestamp": {PUSHED!r}}}]))
+            replace({str(self.activity)!r}, json.dumps([{{"after": {self.tip!r}, "timestamp": {PUSHED!r}}}]))
             runs = json.load(open({str(self.checks)!r}))
             for run in runs:
                 run.update(status="completed", conclusion="success")
                 for job in run["jobs"]:
                     job.update(status="completed", conclusion="success")
-            open({str(self.checks)!r}, "w").write(json.dumps(runs))
+            replace({str(self.checks)!r}, json.dumps(runs))
         """)
         writer = subprocess.Popen([sys.executable, "-c", catch_up])
         try:
             result = self.merge("--wait-minutes", "1")
         finally:
             writer.wait()
+        self.assertEqual(writer.returncode, 0)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.merged()), 1)
 
