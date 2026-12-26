@@ -27,13 +27,16 @@ with an empty home folder, and with caches in a folder of keyturn's own (~/.cach
 tool that is another one there than for the caller is a setup error (ADR 0089).
 
 Then one VERSIONS line per part: the versions of the tools its checks ran, as its profile reads them (recorded, never judged).
+Then one NOT SCANNED line per part whose profile has no check for a kind of security scan (sast, dependencies), and
+one for the secret scan, which is the gate's own for every stack and not there yet, also in the log under "not_scanned",
+and on the last line: a known gap, never a pass, which does not change the exit code (ADR 0104).
 
 A failing check that fails only because of QA's folders (from the design's "QA's tests") is marked on its line, as
 `FAIL <check> [<part>] (QA's folders only): ...`, and with "qa_only" in the log (ADR 0065): a profile check that passes when
 the head is checked again, in a new worktree with QA's files removed, in the same order as the first time (only in a part
 that has some of them, when the part's setup worked and the check did not time out), and a `suppressions` check whose
 every finding is in QA's folders. protected-paths, pinned-tools,
-install-scripts, and test-count are never marked. The exit code stays 1.
+install-scripts, test-count, and the checks a profile names as security scans are never marked. The exit code stays 1.
 
 Exit codes: 0 every check passed; 1 at least one check failed; 2 the gate could not run (setup error).
 Needs Python 3.9 or later and Git. Uses only the standard library.
@@ -105,7 +108,12 @@ ROLE_PATHS = {
 EVIDENCE = "keyturn/client/evidence/{task}/*.png"
 
 PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions", "caches", "pinned", "install_scripts",
-                  "source_files", "suppressions", "protected"}
+                  "source_files", "suppressions", "protected", "scans", "scan_ignores"}
+# The kinds of security scan every profile answers for (ADR 0104): each names the check that runs it, or null when the
+# profile has none, which the gate reports as a gap, never as a pass. The secret scan is not one of them: it is the
+# gate's own, one for every stack (#270), and until it is there the gate reports it as a gap too.
+SCAN_KINDS = ("sast", "dependencies")
+SECRET_SCAN = None  # the gate's secret scan, once #270 adds it
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ADR_REF_RE = re.compile(r"\bADR-(\d{4})\b")
@@ -389,7 +397,19 @@ def profile_problems(name: str, profile: object) -> list[str]:
             and is_command(scripts["installed"]) and isinstance(scripts["lock"], str) and is_plain_name(scripts["lock"])):
         problems.append(f"{where}: install_scripts: must be null, or {{\"lock\", \"read\", \"installed\"}}: a file name in the "
                         "part's folder, and two commands")
-    for key in ("source_files", "suppressions", "protected"):
+    scans = profile["scans"]
+    names = [check["name"] for check in checks] if isinstance(checks, list) and all(
+        isinstance(check, dict) and "name" in check for check in checks) else []
+    if any(problem.startswith(f"{where}: checks:") for problem in problems):
+        pass  # the names cannot be checked against broken checks, which are already reported
+    elif not isinstance(scans, dict) or set(scans) != set(SCAN_KINDS) or not all(
+            value is None or (isinstance(value, str) and value in names) for value in scans.values()):
+        problems.append(f"{where}: scans: must be an object with {', '.join(SCAN_KINDS)}, each null or the name of one of "
+                        "the profile's checks")
+    elif twice := sorted({value for value in scans.values() if value is not None
+                          and list(scans.values()).count(value) > 1}):
+        problems.append(f"{where}: scans: one check runs one kind of scan: {', '.join(twice)} is named for more than one")
+    for key in ("source_files", "suppressions", "protected", "scan_ignores"):
         value = profile[key]
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             problems.append(f"{where}: {key}: must be a list of text values")
@@ -549,6 +569,9 @@ def protected_patterns(parts: list[Part], qa: list[str]) -> list[str]:
     for part in parts:
         # Anywhere in the repository: `conventions` puts a config above the part when the part's folder is one the developer may change.
         patterns += [f"**/{pattern}" for pattern in part.profile["protected"]]
+        # A scan's ignore and allow files: protected for every role, `conventions` too, so only the maintainer changes
+        # them, outside a task, with the accepted ADR that allows each entry (ADR 0104).
+        patterns += [f"**/{pattern}" for pattern in part.profile["scan_ignores"]]
     return sorted(set(patterns), key=patterns.index)
 
 
@@ -748,6 +771,21 @@ def check_profile(trees: Trees, parts: list[Part]) -> list[Result]:
     return results
 
 
+def scan_gaps(parts: list[Part]) -> list[dict]:
+    """The kinds of scan each part's profile does not run, then the gate's own secret scan while it is not there
+    (ADR 0104): a known gap, never a pass. The secret scan's record has no part and no profile: it is the repository's."""
+    gaps = [{"part": part.path, "profile": part.profile["name"], "kinds": missing}
+            for part in parts if (missing := [kind for kind in SCAN_KINDS if part.profile["scans"][kind] is None])]
+    if SECRET_SCAN is None:
+        gaps.append({"part": None, "profile": None, "kinds": ["secrets"]})
+    return gaps
+
+
+def gap_where(gap: dict) -> str:
+    """The part a gap is in, for the gate's last line; none for the repository's secret scan."""
+    return "" if gap["part"] is None else f" [{gap['part']}]"
+
+
 def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Part], qa: list[str],
                  results: list[Result]) -> None:
     """Mark each failing profile check that passes when the head is checked again without QA's files (ADR 0065).
@@ -759,7 +797,9 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
     QA's files, whose setup worked, and whose first run did not time out can be marked: removing nothing tells nothing,
     a check that never ran has no result to compare, and a timeout may pass on a second run for other reasons."""
     by_path = {part.path: part for part in parts}
-    failing = [result for result in results if not result.passed and not trees.prepare("head", by_path[result.part])
+    scans = {(part.path, name) for part in parts for name in part.profile["scans"].values() if name is not None}
+    failing = [result for result in results if not result.passed and (result.part, result.check) not in scans
+               and not trees.prepare("head", by_path[result.part])
                and not result.details[0].startswith("exit 124:")]
     if not failing:
         return
@@ -987,8 +1027,11 @@ def documents_commit(root: Path, base: str, head: str, others: dict[str, str]) -
 
 
 def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: list[str], configs: list[str],
-                 evidence: list[str]) -> None:
-    """Stop unless each commit named as another role's is in the range and changes only what that role may write (ADR 0029)."""
+                 evidence: list[str], scan_ignores: list[str] = ()) -> None:
+    """Stop unless each commit named as another role's is in the range and changes only what that role may write (ADR 0029).
+
+    A scan's ignore and allow files are no role's, whatever a role's paths cover (QA's folders, or a config that is
+    also in `protected` or `pinned`): only the maintainer changes them, outside a task (ADR 0104)."""
     commits = dict(range_commits(root, base, head))
     problems = [f"{commit[:12]} ({role}): not in the range" for commit, role in others.items() if commit not in commits]
     if others:  # without a list, a merge is checked like any commit (ADR 0028)
@@ -999,7 +1042,8 @@ def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: l
             continue
         parent = commits[commit][0]
         allowed = ROLE_PATHS[role] + {"qa": qa + evidence, "conventions": configs}.get(role, [])
-        outside = [path for path in name_status(root, parent, commit) if not any(matches(path, p) for p in allowed)]
+        outside = [path for path in name_status(root, parent, commit)
+                   if any(matches(path, p) for p in scan_ignores) or not any(matches(path, p) for p in allowed)]
         problems += [f"{commit[:12]} ({role}): changes {path}, which {'an' if role[0] in 'aeiou' else 'a'} {role} commit may not" for path in outside]
         if role == "security-review":
             diff = git(root, "diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--unified=0", parent, commit,
@@ -1185,7 +1229,7 @@ def vouched_version(root: Path, sha: str, state: str, commits: list[str], resolv
 
 
 def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
-         others_values: list[str], task: str | None = None) -> tuple[str, str, list[Result], list[dict]]:
+         others_values: list[str], task: str | None = None) -> tuple[str, str, list[Result], list[dict], list[dict]]:
     root = repo_root()
     base, head = commit_of(root, base_rev), commit_of(root, head_rev)
     if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", base, head], env=ENV).returncode != 0:
@@ -1200,7 +1244,8 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             configs = [f"**/{pattern}" for part in parts for pattern in part.profile["protected"]]
             configs += [in_part(part, name) for part in parts if part.profile["pinned"] for name in part.profile["pinned"]["files"]]
             evidence = [EVIDENCE.format(task=task)] if task is not None else []
-            check_others(root, base, head, others, qa, configs, evidence)
+            scan_ignores = [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]]
+            check_others(root, base, head, others, qa, configs, evidence, scan_ignores)
             check_tools(parts)
             make_caches(parts)
             check_versions(parts, Path(temp), timeout)
@@ -1213,6 +1258,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             profile_results = check_profile(trees, parts)
             results += profile_results
             versions = read_versions(trees, parts)
+            gaps = scan_gaps(parts)
             try:
                 mark_qa_only(root, head, Path(temp), trees, parts, qa, profile_results)
             except Exception:  # any problem here only leaves the lines unmarked
@@ -1222,7 +1268,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
                     result.qa_only = False
         finally:
             trees.remove()
-    return base, head, results, versions
+    return base, head, results, versions, gaps
 
 
 def main() -> int:
@@ -1258,7 +1304,7 @@ def main() -> int:
         if args.task is not None:
             base_rev, others = task_range(repo_root(), args.task, args.default_branch, args.head, args.documents_vouched)
         task = args.task if args.task is not None else args.evidence_task
-        base, head, results, versions = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)
+        base, head, results, versions, gaps = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)
     except SetupError as error:
         for problem in error.problems:
             print(f"setup error: {problem}", file=sys.stderr)
@@ -1271,12 +1317,20 @@ def main() -> int:
         print(result.line())
     for record in versions:
         print(f"VERSIONS [{record['part']}]: {'; '.join(record['versions'])}")
-    print(f"gate: {'passed' if passed else 'failed'} ({base[:12]}..{head[:12]})")
+    for gap in gaps:
+        if gap["part"] is None:
+            print(f"NOT SCANNED: {', '.join(gap['kinds'])}: the gate has no secret scan yet, so the repository was not "
+                  "checked for secrets")
+        else:
+            print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for "
+                  "these, so they were not checked")
+    gap = "".join(f", not scanned{gap_where(g)}: {', '.join(g['kinds'])}" for g in gaps)
+    print(f"gate: {'passed' if passed else 'failed'}{gap} ({base[:12]}..{head[:12]})")
     if args.log is not None:
         record = {"base": base, "head": head, "passed": passed,
                   "checks": [{"check": r.check, "part": r.part, "passed": r.passed, "qa_only": r.qa_only, "details": r.details}
                              for r in results],
-                  "versions": versions}
+                  "versions": versions, "not_scanned": gaps}
         try:
             args.log.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         except OSError as error:
