@@ -1,0 +1,60 @@
+# 0109. keyturn's own CI runs every test on GitHub, and main requires one check that is never skipped
+
+- Status: accepted
+- Date: 2026-12-26
+
+## Context
+
+keyturn's repository had no workflow (#314). The tests AGENTS.md lists ran only where the agent that wrote a change ran them, on one Python, and their result reached the maintainer as text under "How It Was Verified". Python 3.9, the oldest the scripts support ([ADR 0006](0006-localize-helper-script.md), [ADR 0028](0028-gate-interface.md)), ran nowhere. On macOS's own Python 3.9, one gate test failed: that Python writes its bytecode cache into the empty home folder a check gets.
+
+The maintainer asked for:
+
+- every test on every pull request and every push to `main`, on Python 3.9 and the newest Python;
+- a type check, used only while developing (ADR 0110);
+- nothing run on drafts, and only a light check on a change to documentation only;
+- no required check skipped and counted as passed;
+- an older run cancelled by a new push;
+- read-only permissions, and every action pinned by its commit;
+- `main` requiring the result, set by the maintainer.
+
+A job skipped by an `if` reports success to branch protection. [ADR 0051](0051-draft-checks-fail-under-other-names.md) met the same problem for a task's pull request: a draft fails under other names.
+
+## Options considered
+
+1. **One workflow whose last job, `checks`, always runs and is the one check `main` requires.** The other jobs may be skipped: on a draft, or, for the full checks, on a change to documentation only. `checks` reads their results and passes only when what the change needs passed. On a draft it fails under another name.
+2. **Require each job's check** (`tests (Python 3.9)`, `type check`, and the others). A job skipped on a documentation change would then count as passed, and the skip conditions would decide what `main` gets.
+3. **Path filters on the workflow** (`paths-ignore`). A filtered workflow does not run, so its required check waits forever on a documentation change, and the maintainer has to merge around it.
+
+## Decision
+
+Option 1: `.github/workflows/ci.yml`.
+
+- **When it runs.** On every pull request into `main` (opened, pushed, reopened, marked ready, or turned back into a draft), and on every push to `main`.
+- **Read-only.** `permissions: contents: read`, and no stored credentials in the checkout. Every action is pinned by its commit, as `github/workflows/` does. A new push to a pull request cancels the runs on its older commits. Every commit on `main` is checked to its end.
+- **Scope.**
+  - The `scope` job reads the change. A change to documentation only touches nothing but Markdown at the root, under `docs/`, or under `.github/`. It gets the `documentation` job: the size limits, and the links of the changed Markdown (`scripts/check_links.py`).
+  - Anything else, and every push to `main`, gets the full checks:
+    - every suite AGENTS.md lists, on Python 3.9 and the newest Python (`3.x`);
+    - the type check (ADR 0110);
+    - `claude plugin validate --strict .`, with Claude Code from `scripts/ci/package-lock.json`, installed with no install script but its own, which links its locked binary;
+    - the links.
+- **The check `main` requires: `checks`.**
+  - It needs every other job and runs whatever they did (`always()`).
+  - It passes only when `scope` passed and, for its decision, every job that decision needs passed. Skipped, failed, or cancelled does not count.
+  - On a draft, nothing else runs, and `checks` fails at once under the name `checks (draft, not checked)`, so a draft never shows `checks`.
+- **Setting it.** The maintainer makes `checks` required for `main` (branch protection or a ruleset). The pull request gives the steps.
+- **The macOS test failure.** The gate test that failed lists only the files in the check's home folder, and leaves out macOS Python's own cache.
+
+## Reasons
+
+- One required check that always runs is the only form in which a skip can never count as a pass. Option 2 lets a condition decide what `main` requires. Option 3 blocks every documentation change.
+- Failing a draft under another name keeps ADR 0051's rule for keyturn's own repository: a draft is never read as passed, and runs no tests.
+- The full checks on every push to `main` catch what a merge of two passing pull requests breaks.
+
+## Consequences
+
+- A pull request shows `checks` and the jobs it read. The maintainer needs to require only `checks`.
+- A change to documentation only waits seconds, not the 3 minutes of the gate's tests.
+- The documentation scope is narrow on purpose. A Markdown file under `skills/`, `templates/`, `evals/`, `adapters/`, `profiles/`, or `github/` gets the full checks: a skill reads it, or it sits next to code.
+- Claude Code's version is pinned in `scripts/ci/package.json`, so the validation stays the same until someone updates it. Like keyturn's other dependencies, it is updated by a pull request.
+- AGENTS.md's checks still run before a pull request. CI checks them again, on two Pythons, where the maintainer can see the result.

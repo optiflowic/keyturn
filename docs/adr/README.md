@@ -123,3 +123,5 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0106](0106-delivery-size-counts-what-the-delivery-builds.md) | The size of a delivery counts the criteria it builds: on a change to accepted requirements, those added or changed since the last delivery merged | accepted |
 | [0107](0107-a-vouched-commit-has-one-parent.md) | A commit the maintainer vouches for passes `keyturn watch` only with one parent | accepted |
 | [0108](0108-reviews-and-back-translations-run-in-a-separate-process.md) | The reviews and the back-translations run in a separate process, started by a script that fixes how | accepted |
+| [0109](0109-keyturn-s-own-ci.md) | keyturn's own CI runs every test on GitHub, and `main` requires one check, `checks`, that is never skipped | accepted |
+| [0110](0110-basedpyright-checks-the-python-types.md) | basedpyright checks the Python code's types in development, against Python 3.9, with a baseline | accepted |

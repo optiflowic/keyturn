@@ -1,0 +1,8 @@
+{
+  "name": "keyturn-ci",
+  "private": true,
+  "description": "The tools of keyturn's own CI (ADR 0109): Claude Code, for `claude plugin validate --strict .`. Installed with `npm ci --ignore-scripts` from the lockfile next to this file.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.352"
+  }
+}
