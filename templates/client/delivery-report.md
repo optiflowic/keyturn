@@ -80,6 +80,7 @@ When it could not be checked whether the repository has branch protection, say t
 and that the same then holds.
 Name, in plain words, each part of the work done inside the AI tool's own session (for example, the programmer and the independent tester),
 and say that its independence is not guaranteed: the tool may have given it what the maintainer said to that session.
+The checks made in separate processes did not get those messages, but their instructions were still written by that session: say so too.
 Never leave this section empty: if everything listed in the stack profile ran, say what the profile itself cannot check.
 -->
 

@@ -6,7 +6,7 @@
 - **Subagents = who runs it**: a thin definition that runs a skill in its own context. This is the only part written per tool.
   - Claude Code: Markdown (agents/*.md)
   - Codex: TOML (.codex/agents/*.toml)
-- On tools without subagents, run the skill in a separate process (e.g., `claude -p`, `codex exec`) to keep contexts separate. So do the roles that judge on their own, and the back-translations, on a tool that may give a subagent the session's messages ([ADR 0108](../adr/0108-reviews-and-back-translations-run-in-a-separate-process.md)): the adapter starts the process, with how it starts fixed in a script.
+- On tools without subagents, run the skill in a separate process (e.g., `claude -p`, `codex exec`) to keep contexts separate. Some tools give a subagent the session's messages. On such a tool, the roles that judge on their own, and the back-translations, run in a separate process too ([ADR 0108](../adr/0108-reviews-and-back-translations-run-in-a-separate-process.md)). The adapter starts the process with a script that fixes how it starts.
 
 ## Agent instruction files
 
