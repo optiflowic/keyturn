@@ -7,5 +7,6 @@
     "AWS_SECRET_ACCESS_KEY": "",
     "AWS_SESSION_TOKEN": "",
     "CLAUDE_CODE_FORK_SUBAGENT": "0"
-  }
+  },
+  "autoMemoryEnabled": false
 }
