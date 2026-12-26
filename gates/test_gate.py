@@ -1073,8 +1073,15 @@ class GateTest(unittest.TestCase):
     def printed_env(self, **caller: str) -> dict[str, str]:
         """The environment a profile's check runs in, when the gate is called with `caller` added to its own."""
         out = Path(self.tmp.name) / "env.json"
-        code = (f"import json, os, pathlib; pathlib.Path({str(out)!r}).write_text(json.dumps(dict(os.environ, "
-                "HOME_FILES=' '.join(os.listdir(os.environ['HOME'])))))")
+        # What the check's home folder holds at its top. macOS's own Python writes its bytecode cache there
+        # (Library/Caches/com.apple.python): a Library folder that holds only that is the check's own.
+        code = (f"import json, os, pathlib; home = pathlib.Path(os.environ['HOME']); "
+                "cache = ('Library', 'Caches', 'com.apple.python'); "
+                "own = (home / 'Library').is_dir() and all("
+                "p.relative_to(home).parts[:3] == cache[:len(p.relative_to(home).parts[:3])] "
+                "for p in (home / 'Library').rglob('*')); "
+                f"pathlib.Path({str(out)!r}).write_text(json.dumps(dict(os.environ, HOME_FILES=' '.join(sorted("
+                "name for name in os.listdir(home) if not (name == 'Library' and own))))))")
         self.write_profile(dict(PROFILE, caches={"FAKE_CACHE": "fake"},
                                 checks=[{"name": "build", "run": [sys.executable, "-c", code]}]))
         self.env.update(caller)

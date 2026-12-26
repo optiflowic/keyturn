@@ -1,0 +1,47 @@
+{
+  "pythonVersion": "3.9",
+  "typeCheckingMode": "standard",
+  "include": [
+    "scripts",
+    "gates",
+    "github",
+    "adapters",
+    "skills"
+  ],
+  "exclude": [
+    "**/testdata",
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*"
+  ],
+  "reportMissingModuleSource": "none",
+  "executionEnvironments": [
+    {
+      "root": "adapters/claude/scripts"
+    },
+    {
+      "root": "gates"
+    },
+    {
+      "root": "github/scripts",
+      "extraPaths": [
+        "gates"
+      ]
+    },
+    {
+      "root": "scripts"
+    },
+    {
+      "root": "skills/localize/scripts"
+    },
+    {
+      "root": "skills/project-config/scripts"
+    },
+    {
+      "root": "skills/resume/scripts"
+    },
+    {
+      "root": "skills/spec/scripts"
+    }
+  ]
+}
