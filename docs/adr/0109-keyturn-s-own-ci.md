@@ -33,19 +33,19 @@ Option 1: `.github/workflows/ci.yml`.
 - **Read-only and pinned.** `permissions: contents: read`, and no stored credentials in the checkout. Every tool CI installs is pinned: each action by its commit, as `github/workflows/` does, the Python packages by their hashes, and the npm packages by their lockfile's integrity. Only the versions of Python (`3.x`) and Node (`24`) float, on purpose: the newest Python is what the tests must pass on, so a new release can fail `main` without a change of ours.
 - **Cancelled runs.** A new push to a pull request cancels the runs on its older commits. Each commit on `main` has a concurrency group of its own, so none is cancelled or left waiting behind another.
 - **Scope.**
-  - The `scope` job reads the change. A change to documentation only touches nothing but Markdown at the root, under `docs/`, or under `.github/`. It gets the `documentation` job: the size limits, and the links of the changed Markdown (`scripts/check_links.py`).
+  - The `scope` job reads the change. A change to documentation only touches nothing but Markdown at the root, under `docs/`, or under `.github/`. It gets the `documentation` job: the size limits.
   - Anything else, and every push to `main`, gets the full checks:
     - every suite AGENTS.md lists, on Python 3.9 and the newest Python (`3.x`);
     - the type check (ADR 0110);
-    - `claude plugin validate --strict .`, with Claude Code from `scripts/ci/package-lock.json`, installed with no install script but its own, which links its locked binary;
-    - the links.
+    - `plugin`: `claude plugin validate --strict .`, with Claude Code from `scripts/ci/package-lock.json`, installed with no install script but its own, which links its locked binary.
+  - Every run that is not a draft's gets `links`: the links of every Markdown file Git tracks outside `skills/`, `templates/`, and `evals/` (`scripts/check_links.py`), so that a renamed or deleted file is found in the links to it. Those three folders are left out because their links name files of the project keyturn works on.
 - **The check `main` requires: `checks`.**
   - It needs every other job and runs whatever they did (`always()`).
-  - It passes only when `scope` passed and, for its decision, every job that decision needs passed. Skipped, failed, or cancelled does not count.
+  - It passes only when `scope` and `links` passed and, for `scope`'s decision, every job that decision needs passed. Skipped, failed, or cancelled does not count.
   - `scope` lists both sides of a rename, so moving code to `docs/` is not a change to documentation only.
-  - On a draft, nothing else runs, and `checks` fails at once under the name `checks (draft, not checked)`, so a draft never shows `checks`.
+  - On a draft, nothing else runs (the other jobs show as skipped), and `checks` fails at once under the name `checks (draft, not checked)`, so a draft's own run never reports `checks`. A pull request turned back into a draft keeps the `checks` of its earlier run on the same commit; GitHub does not merge a draft, and marking it ready runs everything again.
 - **Setting it.** The maintainer makes `checks` required for `main` (branch protection or a ruleset), with GitHub Actions as its only source, so that a commit status named `checks` from another app does not count. The pull request gives the steps.
-- **What CI cannot check.** A pull request runs its own copy of `ci.yml`, so a change to the workflow can make `checks` pass without checking anything. The maintainer judges every change to `.github/workflows/` by reading it, as for `github/workflows/keyturn-gate.yml`.
+- **What CI cannot check.** A pull request runs its own copy of `ci.yml`, so a change to the workflow can make `checks` pass without checking anything. The same holds for what the checks read: `pyrightconfig.json`, `.basedpyright/baseline.json`, `scripts/ci/`, `scripts/check_baseline.py`, `scripts/check_links.py`, `scripts/test_ci_workflow.py`, and a new `# type: ignore` or `# pyright: ignore` comment. The maintainer judges every change to them by reading it, as for `github/workflows/keyturn-gate.yml`. The type check guards what it can itself (ADR 0110): a baseline that grew, or that the run rewrote, fails it.
 - **The macOS test failure.** The gate test that failed lists only the files in the check's home folder, and leaves out macOS Python's own cache.
 
 ## Reasons

@@ -19,10 +19,14 @@ def suites_in_workflow() -> list:
 
 
 def folders_with_tests() -> list:
-    """Every folder that holds a test file Git tracks."""
-    listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "*test_*.py"],
-                             capture_output=True, check=True).stdout.decode("utf-8")
-    return sorted({str(Path(name).parent) for name in listing.split("\0") if name})
+    """Every folder that holds a file `unittest discover` runs (its pattern, `test*.py`) that Git tracks."""
+    try:
+        listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.py"],
+                                 capture_output=True, check=True).stdout.decode("utf-8")
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise AssertionError(f"cannot list the files Git tracks: {error}") from None
+    names = [Path(name) for name in listing.split("\0") if name]
+    return sorted({str(name.parent) for name in names if name.name.startswith("test")})
 
 
 class CiWorkflowTest(unittest.TestCase):
@@ -32,7 +36,7 @@ class CiWorkflowTest(unittest.TestCase):
     def test_every_action_is_pinned_by_its_commit(self):
         for line in WORKFLOW.read_text(encoding="utf-8").splitlines():
             if "uses:" in line:
-                self.assertRegex(line, r"uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d", line)
+                self.assertRegex(line, r"^\s*(- )?uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d[\w.]*$", line)
 
 
 if __name__ == "__main__":

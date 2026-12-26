@@ -1,6 +1,6 @@
 # keyturn's own CI (ADR 0109): every test AGENTS.md lists, on the oldest and the newest Python, the type check
-# (ADR 0110), and the plugin's validation, on every pull request into main that is not a draft and on every push
-# to main. `main` requires the check named `checks`, which always runs and passes only when what it needs passed:
+# (ADR 0110), the plugin's validation, and the links, on every pull request into main that is not a draft and on
+# every push to main. `main` requires the check named `checks`, which always runs and passes only when what it needs passed:
 # a job skipped by a condition reports success, so no required check is ever one that can be skipped.
 
 name: CI
@@ -109,18 +109,40 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
       - name: Install the type checker, pinned by its hashes
-        run: python -m pip install --no-deps --require-hashes -r scripts/ci/requirements-typecheck.txt
+        run: |
+          python -m pip install --no-deps --only-binary :all: --require-hashes -r scripts/ci/requirements-typecheck.txt
       - name: Type-check the Python code against Python 3.9
         # pyrightconfig.json and the baseline of the findings older than ADR 0110, .basedpyright/baseline.json.
         run: basedpyright
+      - name: Check that the baseline is up to date
+        # basedpyright rewrites the baseline when findings in it are gone: that rewrite must be committed.
+        run: |
+          git diff --exit-code -- .basedpyright/baseline.json || {
+            echo "::error::.basedpyright/baseline.json is out of date: run basedpyright and commit the baseline it writes"
+            exit 1
+          }
+      - name: Check that the baseline did not grow
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base=$(mktemp)
+          if git cat-file -e "$BASE:.basedpyright/baseline.json" 2>/dev/null; then
+            git show "$BASE:.basedpyright/baseline.json" > "$base"
+          else
+            rm "$base"
+          fi
+          python3 scripts/check_baseline.py "$base" .basedpyright/baseline.json
 
   validate:
-    name: plugin and links
+    name: plugin
     needs: scope
     if: ${{ needs.scope.outputs.full == 'true' }}
     runs-on: ubuntu-24.04
@@ -128,7 +150,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -143,19 +164,6 @@ jobs:
           DISABLE_AUTOUPDATER: '1'
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
         run: scripts/ci/node_modules/.bin/claude plugin validate --strict .
-      - name: Check the links of the changed Markdown
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # Not skills/, templates/, or evals/: their links name files of the project keyturn works on.
-          # Deleted files are left out.
-          changed=$(mktemp)
-          git diff -z --no-renames --name-only --diff-filter=d "$BASE...$HEAD" -- '*.md' \
-            ':(exclude)skills/**' ':(exclude)templates/**' ':(exclude)evals/**' > "$changed"
-          xargs -0 -r python3 scripts/check_links.py < "$changed"
 
   light:
     name: documentation
@@ -166,29 +174,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Check the size limits
         run: python3 -m unittest scripts/test_doc_sizes.py
-      - name: Check the links of the changed Markdown
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+
+  links:
+    name: links
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the links of every Markdown file
+        # Every file, so that a renamed or deleted file is found in the links to it from the others. Not skills/,
+        # templates/, or evals/: their links name files of the project keyturn works on.
         run: |
           set -euo pipefail
-          # Not skills/, templates/, or evals/: their links name files of the project keyturn works on.
-          # Deleted files are left out.
-          changed=$(mktemp)
-          git diff -z --no-renames --name-only --diff-filter=d "$BASE...$HEAD" -- '*.md' \
-            ':(exclude)skills/**' ':(exclude)templates/**' ':(exclude)evals/**' > "$changed"
-          xargs -0 -r python3 scripts/check_links.py < "$changed"
+          files=$(mktemp)
+          git ls-files -z -- '*.md' ':(exclude)skills/**' ':(exclude)templates/**' ':(exclude)evals/**' > "$files"
+          xargs -0 -r python3 scripts/check_links.py < "$files"
 
   checks:
     # The check that main requires. It always runs, so it is never skipped and counted as passed. On a draft it
     # fails under another name, so a draft never shows it.
     name: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft) && 'checks (draft, not checked)' || 'checks' }}
-    needs: [scope, tests, typecheck, validate, light]
+    needs: [scope, tests, typecheck, validate, light, links]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -202,14 +214,16 @@ jobs:
           TYPECHECK: ${{ needs.typecheck.result }}
           VALIDATE: ${{ needs.validate.result }}
           LIGHT: ${{ needs.light.result }}
+          LINKS: ${{ needs.links.result }}
         run: |
           set -euo pipefail
           if [ "$DRAFT" = true ]; then
             echo "::error::A draft is not checked. Mark the pull request ready for review to run the checks."
             exit 1
           fi
-          echo "scope=$SCOPE full=$FULL tests=$TESTS typecheck=$TYPECHECK validate=$VALIDATE light=$LIGHT"
+          echo "scope=$SCOPE full=$FULL tests=$TESTS typecheck=$TYPECHECK validate=$VALIDATE light=$LIGHT links=$LINKS"
           [ "$SCOPE" = success ] || { echo "::error::scope did not pass ($SCOPE)"; exit 1; }
+          [ "$LINKS" = success ] || { echo "::error::the links did not pass ($LINKS)"; exit 1; }
           case "$FULL" in
             true)
               for result in "$TESTS" "$TYPECHECK" "$VALIDATE"; do

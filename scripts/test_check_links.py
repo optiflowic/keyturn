@@ -69,6 +69,22 @@ class CheckLinksTest(unittest.TestCase):
             "~~~\n[k](gone.md)\n")
         self.assertEqual((code, out), (0, []))
 
+    def test_links_with_brackets_badges_and_code_spans_at_a_line_s_start_are_checked(self):
+        code, out = self.check("```x``` inline\n[a](gone1.md)\n[![b](docs/there.md)](gone2.md) [a [b] c](gone3.md)\n")
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(": ", 1)[1] for line in out], ["gone1.md", "gone2.md", "gone3.md"])
+
+    def test_footnotes_and_comments_are_not_links(self):
+        code, out = self.check("Text.[^1]\n\n[^1]: See the notes.\n\n<!-- [x](gone.md)\n[y](gone.md) -->\n")
+        self.assertEqual((code, out), (0, []))
+
+    def test_a_loop_of_links_fails_with_a_message(self):
+        os.symlink(self.root / "loop-b.md", self.root / "loop-a.md")
+        os.symlink(self.root / "loop-a.md", self.root / "loop-b.md")
+        code, out = self.check("[l](loop-a.md)\n")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1, out)
+
     def test_a_link_from_a_subfolder_is_read_from_there(self):
         code, out = self.check("[up](../with%20space.md) [here](there.md) [no](../there.md)\n", where="docs/page.md")
         self.assertEqual(code, 1)

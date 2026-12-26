@@ -10,7 +10,8 @@ is one, else 0.
 What it reads:
 
 - inline links and images (`[text](target)`, `![alt](target)`, a target in angle brackets, a title after it,
-  and one level of parentheses in a target), and reference definitions (`[name]: target`);
+  one level of brackets in the text, such as a badge `[![alt](image)](target)`, whose links are both read, and one
+  level of parentheses in a target), and reference definitions (`[name]: target`);
 - a target that starts with `/` from the repository's root, any other from the file's folder, with its
   `?query` and `#anchor` left out, and symbolic links followed.
 
@@ -20,9 +21,10 @@ What it does not check:
 - whether an anchor exists;
 - a target with a placeholder in it (`<...>`, or `NNNN` as in the ADR template), which names a file a reader fills
   in;
-- links inside code spans and fenced code blocks (a fence may be indented, and an unclosed one runs to the end of
-  the file);
-- HTML links (`<a href>`).
+- links inside code spans, fenced code blocks, and HTML comments (a fence is read at any indentation, so an
+  indented code block that starts like one hides what follows it; an unclosed fence runs to the end of the file;
+  a code span is read within one line);
+- footnotes (`[^1]: ...`), and HTML links (`<a href>`).
 
 Standard library only, Python 3.9 or later.
 """
@@ -34,11 +36,15 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-OPENING_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+# A backtick fence has no backtick after it on its line; otherwise the line starts with a code span.
+OPENING_FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 TITLE = r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?"
-INLINE = re.compile(r"!?\[[^\]\n]*\]\(\s*(<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)" + TITLE + r"\s*\)")
-DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]*>|\S+)")
+# The text may hold one level of brackets, and with them an image, such as a badge.
+TEXT = r"((?:[^\[\]\n]|\[[^\[\]\n]*\](?:\([^()\n]*\))?)*)"
+INLINE = re.compile(r"!?\[" + TEXT + r"\]\(\s*(<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)" + TITLE + r"\s*\)")
+DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:\s*(<[^>\n]*>|\S+)")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 PLACEHOLDER = re.compile(r"<[^>]*>|NNNN")
 
@@ -46,7 +52,7 @@ PLACEHOLDER = re.compile(r"<[^>]*>|NNNN")
 def without_code(text: str) -> list:
     """The file's lines, with fenced code blocks left out and code spans blanked."""
     lines, fence = [], None
-    for line in text.splitlines():
+    for line in COMMENT.sub("", text).splitlines():
         if fence:
             if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
                 fence = None
@@ -59,6 +65,15 @@ def without_code(text: str) -> list:
     return lines
 
 
+def inline(text: str) -> list:
+    """The targets of the inline links in a line, and of those in their text."""
+    found = []
+    for match in INLINE.finditer(text):
+        found.extend(inline(match.group(1)))
+        found.append(match.group(2))
+    return found
+
+
 def targets(text: str) -> list:
     found = []
     for line in without_code(text):
@@ -66,7 +81,7 @@ def targets(text: str) -> list:
         if definition:
             found.append(definition.group(1))
             continue
-        found.extend(match.group(1) for match in INLINE.finditer(line))
+        found.extend(inline(line))
     return [target[1:-1] if target.startswith("<") and target.endswith(">") else target for target in found]
 
 
@@ -94,7 +109,7 @@ def main(argv: list | None = None, root: Path | None = None) -> int:
     for name in names:
         try:
             found = problems(Path(name), base)
-        except (OSError, UnicodeDecodeError) as error:
+        except (OSError, UnicodeDecodeError, RuntimeError) as error:  # RuntimeError: a loop of links, before 3.13
             print(f"{name}: cannot be read ({getattr(error, 'strerror', None) or error})")
             failed = True
             continue

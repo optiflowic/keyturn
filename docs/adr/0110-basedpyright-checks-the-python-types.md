@@ -15,7 +15,7 @@ Five checkers were tried on the repository's 28 Python files (before this change
 | pyright | 1.1.414 | yes | 125 | 2.3 s |
 | pyrefly | 1.5.3 | warns that its stubs start at 3.10 | 2 | 0.8 s |
 | ty | 1.5.0 | yes | 286 | 0.6 s |
-| basedpyright (a fork of pyright) | 1.40.3 | yes | 125, the same as pyright | 1.9 s |
+| basedpyright (a fork of pyright) | 1.40.3 (1.40.2 is pinned) | yes | 125, the same as pyright | 1.9 s |
 
 - **Pyright's 125 findings.** One is an import of `gates/conditions.py` from `github/scripts/`, which the configuration below resolves, leaving 124. Most of the others are inference that untyped code cannot satisfy:
   - attributes a test sets in `setUpClass`;
@@ -41,7 +41,12 @@ Option 1. `pyrightconfig.json`, at the root because a baseline covers only files
 - against Python 3.9, in `standard` mode;
 - each folder of scripts as its own root, so that a script's import of the one next to it resolves, and `gates/` too for `github/scripts/`.
 
-`.basedpyright/baseline.json` holds the findings that were there when this ADR was made. The tool comes from `scripts/ci/requirements-typecheck.txt`, pinned by hash. Nothing a skill runs imports or needs it.
+`.basedpyright/baseline.json` holds the findings that were there when this ADR was made. The tool comes from `scripts/ci/requirements-typecheck.txt`, pinned by hash and installed from wheels only (`--only-binary :all:`). Its release is at least 7 days old, as `docs/design/guardrails.md` asks of a dependency: 1.40.2, on the same pyright (1.1.414) as 1.40.3, which was 3 days old. Nothing a skill runs imports or needs it.
+
+The baseline may shrink, never grow. In CI, the `type check` job fails when:
+
+- the run rewrote the baseline, because findings in it are gone, and the rewrite was not committed;
+- the baseline holds, for any file and rule, more findings than the base commit's (`scripts/check_baseline.py`). `basedpyright --writebaseline` would add new findings; they are fixed instead.
 
 ## Reasons
 
@@ -52,5 +57,5 @@ Option 1. `pyrightconfig.json`, at the root because a baseline covers only files
 ## Consequences
 
 - Run it with `pip install --require-hashes -r scripts/ci/requirements-typecheck.txt`, then `basedpyright` from the root. AGENTS.md says so.
-- A change that fixes a finding of the baseline updates the baseline in the same change: `basedpyright --writebaseline`. #316 clears the baseline, fixing the real defects among its findings first.
+- A change that fixes a finding of the baseline commits the baseline `basedpyright` then rewrites, in the same change; CI fails otherwise. #316 clears the baseline, fixing the real defects among its findings first.
 - Annotations a script adds must still run on Python 3.9: `from __future__ import annotations`, as the scripts already have, and no syntax newer than 3.9 outside annotations. CI's Python 3.9 run catches what the type check does not.
