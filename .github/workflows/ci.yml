@@ -83,6 +83,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+          # A cached older release must not stand in for the newest one.
+          check-latest: ${{ matrix.python == '3.x' }}
       - name: Run every test suite AGENTS.md lists
         run: |
           set -uo pipefail
@@ -114,6 +116,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
+          check-latest: true
       - name: Install the type checker, pinned by its hashes
         run: |
           python -m pip install --no-deps --only-binary :all: --require-hashes -r scripts/ci/requirements-typecheck.txt

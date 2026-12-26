@@ -78,6 +78,20 @@ class CheckLinksTest(unittest.TestCase):
         code, out = self.check("Text.[^1]\n\n[^1]: See the notes.\n\n<!-- [x](gone.md)\n[y](gone.md) -->\n")
         self.assertEqual((code, out), (0, []))
 
+    def test_a_comment_opener_in_code_hides_nothing(self):
+        code, out = self.check("```html\n<!--\n```\n[broken](gone.md) `<!--` [two](gone2.md)\n<!-- a comment -->\n"
+                               "x <!-- [c](gone3.md) --> [after](gone4.md)\n")
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(": ", 1)[1] for line in out], ["gone.md", "gone2.md", "gone4.md"])
+
+    def test_a_file_outside_the_repository_is_not_read(self):
+        os.symlink(self.root.parent / "outside.md", self.root / "page-link.md")
+        for page in (self.root / "page-link.md", self.root.parent / "outside.md"):
+            with self.subTest(page=page.name):
+                code, out = self.run_on(page)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, [f"{page}: (the file is outside the repository: not read)"])
+
     def test_a_loop_of_links_fails_with_a_message(self):
         os.symlink(self.root / "loop-b.md", self.root / "loop-a.md")
         os.symlink(self.root / "loop-a.md", self.root / "loop-b.md")

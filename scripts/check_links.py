@@ -4,8 +4,8 @@
   check_links.py <file.md> ...
 
 Run it from the repository's root. Prints each broken link as `<file>: <target>`, each link that leads out of
-the repository as `<file>: <target> (outside the repository)`, and each file it cannot read, and exits 1 if there
-is one, else 0.
+the repository as `<file>: <target> (outside the repository)`, each file it cannot read, and each file that is, or
+links to, a file outside the repository (which it does not read), and exits 1 if there is one, else 0.
 
 What it reads:
 
@@ -38,7 +38,6 @@ from pathlib import Path
 
 # A backtick fence has no backtick after it on its line; otherwise the line starts with a code span.
 OPENING_FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
-COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 TITLE = r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?"
 # The text may hold one level of brackets, and with them an image, such as a badge.
@@ -50,18 +49,36 @@ PLACEHOLDER = re.compile(r"<[^>]*>|NNNN")
 
 
 def without_code(text: str) -> list:
-    """The file's lines, with fenced code blocks left out and code spans blanked."""
-    lines, fence = [], None
-    for line in COMMENT.sub("", text).splitlines():
+    """The file's lines, with fenced code blocks left out, and code spans and HTML comments blanked.
+
+    A comment opens only outside code, so `<!--` in a fenced example or a code span hides nothing.
+    """
+    lines, fence, comment = [], None, False
+    for line in text.splitlines():
         if fence:
             if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
                 fence = None
             continue
-        opening = OPENING_FENCE.match(line)
-        if opening:
-            fence = opening.group(1)
-            continue
-        lines.append(CODE_SPAN.sub(" ", line))
+        if not comment:
+            opening = OPENING_FENCE.match(line)
+            if opening:
+                fence = opening.group(1)
+                continue
+        kept, rest = [], CODE_SPAN.sub(" ", line)
+        while rest:
+            if comment:
+                end = rest.find("-->")
+                if end < 0:
+                    break
+                comment, rest = False, rest[end + 3:]
+                continue
+            start = rest.find("<!--")
+            if start < 0:
+                kept.append(rest)
+                break
+            kept.append(rest[:start])
+            comment, rest = True, rest[start + 4:]
+        lines.append(" ".join(kept))
     return lines
 
 
@@ -85,7 +102,13 @@ def targets(text: str) -> list:
     return [target[1:-1] if target.startswith("<") and target.endswith(">") else target for target in found]
 
 
+def inside(resolved: Path, root: Path) -> bool:
+    return resolved == root or root in resolved.parents
+
+
 def problems(path: Path, root: Path) -> list:
+    if not inside(path.resolve(), root):
+        return ["(the file is outside the repository: not read)"]
     result = []
     for target in targets(path.read_text(encoding="utf-8")):
         if SCHEME.match(target) or target.startswith("#"):
@@ -95,7 +118,7 @@ def problems(path: Path, root: Path) -> list:
             continue
         place = (root / name.lstrip("/")) if name.startswith("/") else (path.parent / name)
         resolved = place.resolve()
-        if resolved != root and root not in resolved.parents:
+        if not inside(resolved, root):
             result.append(f"{target} (outside the repository)")
         elif not resolved.exists():
             result.append(target)

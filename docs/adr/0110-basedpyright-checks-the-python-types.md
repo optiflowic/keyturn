@@ -48,6 +48,8 @@ The baseline may shrink, never grow. In CI, the `type check` job fails when:
 - the run rewrote the baseline, because findings in it are gone, and the rewrite was not committed;
 - the baseline holds, for any file and rule, more findings than the base commit's (`scripts/check_baseline.py`). `basedpyright --writebaseline` would add new findings; they are fixed instead.
 
+The second check counts findings per file and rule, so it misses one case: a change that fixes a finding and adds another of the same rule in the same file, then rewrites the baseline with `--writebaseline`. The count does not change, and the new finding is let through. The maintainer sees it in the diff of `.basedpyright/baseline.json`, which ADR 0109 names among the files a change to is read by hand, and #316 ends the case by clearing the baseline.
+
 ## Reasons
 
 - It targets Python 3.9, which the scripts promise, and the tools that do not (mypy 2.x, pyrefly) would check against a newer standard library than the one the scripts must run on.

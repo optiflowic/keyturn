@@ -1,9 +1,10 @@
 """Checks of keyturn's own CI workflow (ADR 0109) that a change to the repository could break unnoticed."""
 
+import os
 import re
 import subprocess
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -21,11 +22,13 @@ def suites_in_workflow() -> list:
 def folders_with_tests() -> list:
     """Every folder that holds a file `unittest discover` runs (its pattern, `test*.py`) that Git tracks."""
     try:
+        # Without the caller's GIT_* settings, which could point Git at another repository or index.
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.py"],
-                                 capture_output=True, check=True).stdout.decode("utf-8")
+                                 capture_output=True, check=True, env=env).stdout.decode("utf-8")
     except (OSError, subprocess.CalledProcessError) as error:
         raise AssertionError(f"cannot list the files Git tracks: {error}") from None
-    names = [Path(name) for name in listing.split("\0") if name]
+    names = [PurePosixPath(name) for name in listing.split("\0") if name]
     return sorted({str(name.parent) for name in names if name.name.startswith("test")})
 
 

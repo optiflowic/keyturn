@@ -61,5 +61,5 @@ Option 1: `.github/workflows/ci.yml`.
 - The documentation scope is narrow on purpose. A Markdown file under `skills/`, `templates/`, `evals/`, `adapters/`, `profiles/`, or `github/` gets the full checks: a skill reads it, or it sits next to code.
 - Claude Code's version is pinned in `scripts/ci/package.json`, so the validation stays the same until someone updates it. Like keyturn's other dependencies, it is updated by a pull request.
 - AGENTS.md's checks still run before a pull request. CI checks them again, on two Pythons, where the maintainer can see the result.
-- A pull request that gets no run leaves `checks` waiting, which blocks the merge, the safe way: one moved onto `main` after it was opened, or whose head commit says `[skip ci]`. A push, or closing and reopening it, starts a run.
+- A pull request that gets no run leaves `checks` waiting, which blocks the merge, the safe way: one moved onto `main` after it was opened, or whose head commit says `[skip ci]`. For the first, a push, or closing and reopening it, starts a run. For the second, only a new head commit without the skip instruction does: GitHub keeps skipping every event while that commit is the head.
 - `scripts/test_ci_workflow.py` fails when a folder with tests is missing from the `tests` job, or an action is not pinned by its commit.
