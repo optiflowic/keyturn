@@ -55,6 +55,11 @@ for event in scenario.get("events", []):
         open(out + ".grandchild", "w").write(str(child.pid))
         time.sleep(3)
         continue
+    if event == "detached":  # a wrapper in a group of its own that leaves a command behind and ends
+        wrapper = subprocess.Popen(["sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $! > \"$1\"; sleep 2", "sh",
+                                    out + ".grandchild"], start_new_session=True)
+        wrapper.wait()
+        continue
     print(json.dumps(event), flush=True)
 sys.exit(scenario.get("exit", 0))
 '''
@@ -67,9 +72,9 @@ def skill_message(skill):
         {"type": "text", "text": f"Base directory for this skill: {ROOT / 'skills' / skill}\n\n{body}\n\nARGUMENTS: x"}]}}
 
 
-def init(tools=FILE_TOOLS, model="claude-opus-5-5", mode="auto", session="s-1"):
+def init(tools=FILE_TOOLS, model="claude-opus-5-5", mode="auto", session="s-1", key="none"):
     return {"type": "system", "subtype": "init", "session_id": session, "tools": tools, "model": model,
-            "permissionMode": mode}
+            "permissionMode": mode, "apiKeySource": key}
 
 
 def rate(five_hour=0.2, seven_day=0.1):
@@ -118,6 +123,8 @@ class RunRoleTest(unittest.TestCase):
             "CLAUDE_CONFIG_DIR": str(self.temp / "config"), "KEYTURN_USAGE_FILE": str(self.usage_file),
             "GH_TOKEN": "secret-token", "GITHUB_TOKEN": "secret-token",
             "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/socket", "CLAUDE_CODE_SESSION_ID": "parent",
+            # The developer's own provider must not change the tests: each test that needs one sets it.
+            "CLAUDE_CODE_USE_BEDROCK": "0", "CLAUDE_CODE_USE_VERTEX": "0", "CLAUDE_CODE_USE_FOUNDRY": "0",
         }
         self.cwd = os.getcwd()
         os.chdir(self.repo)
@@ -302,16 +309,29 @@ class RunRoleTest(unittest.TestCase):
         odd = rate(five_hour=95.0, seven_day=10.0)  # a 0-100 value instead of a fraction is not read
         self.assertNotCounted(self.good(events=[init(), odd, result()]), "reported no usage")
 
+    def test_no_usage_needed_without_the_plan(self):
+        self.assertEqual(self.review(self.good(events=[init(key="ANTHROPIC_API_KEY"), result()]))[0], 0)
+        self.assertEqual(self.review(self.good(events=[init(), result()]), env={"CLAUDE_CODE_USE_BEDROCK": "1"})[0], 0)
+
     def test_no_usage_for_too_long(self):
         with mock.patch.object(run_role, "USAGE_MAX_SECONDS", 1):
             self.assertNotCounted(self.good(events=[init(), "sleep", rate(), result()]), "no usage for")
 
+    def assertGone(self):
+        grandchild = int(Path(str(self.out) + ".grandchild").read_text())
+        for _ in range(20):
+            if gone(grandchild):
+                break
+            time.sleep(0.1)
+        self.assertTrue(gone(grandchild), "the tool command claude started is still running")
+
     def test_a_time_limit(self):
-        roles = dict(run_role.ROLES, review=dict(run_role.ROLES["review"], timeout_minutes=0.02))
+        roles = dict(run_role.ROLES, review=dict(run_role.ROLES["review"], timeout_minutes=0.03))
         with mock.patch.object(run_role, "ROLES", roles):
             start = time.monotonic()
-            self.assertNotCounted(self.good(events=[init(), rate(), "sleep", result()]), "longer than")
-        self.assertLess(time.monotonic() - start, 8)  # stopped by SIGTERM, not only by SIGKILL after 10 seconds
+            self.assertNotCounted(self.good(events=[init(), rate(), "grandchild", "sleep", result()]), "longer than")
+        self.assertLess(time.monotonic() - start, 10)  # stopped by SIGTERM, not only by SIGKILL after 10 seconds
+        self.assertGone()
 
     def test_the_starting_session_closed(self):
         ended = subprocess.Popen(["true"])
@@ -367,12 +387,11 @@ class RunRoleTest(unittest.TestCase):
         start = time.monotonic()
         self.assertEqual(self.review(self.good(events=[init(), rate(), "grandchild", result()]))[0], 0)
         self.assertLess(time.monotonic() - start, 20)
-        grandchild = int(Path(str(self.out) + ".grandchild").read_text())
-        for _ in range(20):
-            if gone(grandchild):
-                break
-            time.sleep(0.1)
-        self.assertTrue(gone(grandchild), "the tool command claude started is still running")
+        self.assertGone()
+
+    def test_a_command_left_by_a_wrapper_that_ended_is_stopped(self):
+        self.assertEqual(self.review(self.good(events=[init(), rate(), "detached", result()]))[0], 0)
+        self.assertGone()
 
     def test_a_signal_stops_the_process_and_does_not_count(self):
         self.scenario.write_text(json.dumps(self.good(events=[init(), rate(), "sleep", result()])), encoding="utf-8")

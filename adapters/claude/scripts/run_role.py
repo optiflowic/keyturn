@@ -76,6 +76,8 @@ POLL_SECONDS = 1
 # The usage check counts a recording older than this as unknown (usage.py); a run that reports none for as long
 # leaves the hook with values it cannot trust.
 USAGE_MAX_SECONDS = 15 * 60
+# A process that uses one of these signs in without the plan, so it has no plan windows to report.
+PROVIDER_VARIABLES = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
 # What links a process to the session that started it. A role starts with nothing of that session.
 SESSION_VARIABLES = ["CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ID",
                      "CLAUDE_CODE_CHILD_NOTES_DIR"]
@@ -330,17 +332,16 @@ class Tracker:
     """The process groups of everything `claude` starts.
 
     Claude Code runs each tool command in a process group of its own, so stopping claude's group does not reach
-    them, and once claude ends they no longer descend from it. The groups are noted while it runs, and stopped with it.
+    them, and once claude ends they no longer descend from it. The groups are noted every second while it runs, and
+    stopped with it. A group whose every process has left claude's tree before a scan is not found: the system gives
+    no other way to find it (README, "No run left behind").
     """
 
     def __init__(self, root: int):
-        self.root, self.groups, self.last = root, {root}, 0.0
+        self.root, self.groups = root, {root}
         self.own = os.getpgrp()
 
-    def note(self, force: bool = False) -> None:
-        if not force and time.monotonic() - self.last < 2:
-            return
-        self.last = time.monotonic()
+    def note(self) -> None:
         try:
             listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True).stdout
         except OSError:
@@ -372,7 +373,7 @@ def group_alive(group: int) -> bool:
 def stop(process: subprocess.Popen, tracker: Tracker | None = None) -> None:
     """Stop claude and everything it started, also once claude itself has ended."""
     if tracker is not None and process.poll() is None:
-        tracker.note(force=True)
+        tracker.note()
     groups = sorted(tracker.groups if tracker else {process.pid})
     for sig, seconds in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
         alive = [group for group in groups if group_alive(group)]
@@ -436,8 +437,14 @@ class Run:
         if event.get("permissionMode") != "auto":
             self.problems.append(f"the process runs in permission mode {event.get('permissionMode')}, not auto")
 
+    def usage_required(self) -> bool:
+        """Only a process signed in with the plan reports its windows: not one on an API key or another provider."""
+        if any(truthy(os.environ.get(name)) for name in PROVIDER_VARIABLES):
+            return False
+        return self.init is None or self.init.get("apiKeySource") in (None, "none")
+
     def usage_too_old(self) -> bool:
-        return time.monotonic() - self.usage_at > USAGE_MAX_SECONDS
+        return self.usage_required() and time.monotonic() - self.usage_at > USAGE_MAX_SECONDS
 
     def verdict(self, returncode: int) -> str:
         """The role's answer, or NotCounted with every reason it does not count."""
@@ -460,7 +467,7 @@ class Run:
         answer = str((result or {}).get("result") or "")
         if result is not None and not answer.strip():
             problems.append("the result is empty")
-        if not self.usage_seen:
+        if not self.usage_seen and self.usage_required():
             problems.append("the process reported no usage, so the usage hook had no current values")
         if self.config["skill"] and self.init is not None and not skill_loaded(self.init.get("session_id"),
                                                                                 self.config["skill"]):
