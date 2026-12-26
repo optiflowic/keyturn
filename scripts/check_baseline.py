@@ -8,6 +8,9 @@ so that only new ones fail. It may shrink, as findings are fixed. It must never 
 added to it (`basedpyright --writebaseline` would add it). For each file and rule, the head may hold no more
 findings than the base. A base path that does not exist means there was no baseline yet: nothing is compared.
 
+It counts, and does not compare findings one by one, so it misses a finding fixed and another of the same rule
+added in the same file, with the baseline rewritten: the count stays the same (ADR 0110).
+
 Prints each file and rule whose count grew, and exits 1 if there is one, 2 if a baseline cannot be read, else 0.
 Standard library only, Python 3.9 or later.
 """

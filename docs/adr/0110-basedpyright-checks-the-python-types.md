@@ -29,7 +29,7 @@ Five checkers were tried on the repository's 28 Python files (before this change
 
 ## Options considered
 
-1. **basedpyright, in pyright's `standard` mode, against Python 3.9, with a baseline of today's 124 findings.** Each new finding fails CI, and the old ones are fixed in a later pull request. It is installed from PyPI with `--require-hashes`.
+1. **basedpyright, in pyright's `standard` mode, against Python 3.9, with a baseline of today's 124 findings.** A new finding fails CI, but for the one case below (a finding swapped for another of the same rule in the same file, with the baseline rewritten), and the old ones are fixed in a later pull request. It is installed from PyPI with `--require-hashes`.
 2. **pyright, with every finding fixed in this change.** The same checks, but 125 fixes, many in scripts the skills run, inside the pull request that adds CI. Its install is not pinned by hash.
 3. **ty.** The fastest, but with twice the findings on this code, and the newest of the tools.
 4. **mypy 1.x**, the last versions that accept a 3.9 target. It would be pinned to a line that gets no more releases.
