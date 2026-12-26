@@ -1,6 +1,6 @@
 # 0105. Every role and every back-translation starts in a fresh context of its own, never a fork, and the adapter denies forks
 
-- Status: accepted
+- Status: accepted; that `review`, `security-review`, and the back-translations start in subagents, and "The limit, revised", replaced by [0108](0108-reviews-and-back-translations-run-in-a-separate-process.md)
 - Date: 2026-12-24
 - Replaces part of: [0101](0101-accepted-fails-and-requests-in-history.md) (its "A limit on independence" consequence)
 - Relates to: [0013](0013-confirming-translations-into-english.md), [0035](0035-subagent-tools-and-models.md), [0036](0036-minimal-permission-rules.md) (as superseded by [0041](0041-agents-push-task-branches-and-open-pull-requests.md)), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)

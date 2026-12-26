@@ -111,13 +111,14 @@ class PermissionSettings(unittest.TestCase):
             self.assertEqual(len(rules), len(set(rules)), kind)
             self.assertTrue(all(rule.startswith(("Bash(", "Read(", "Edit(", "Write(", "Agent(")) and rule.endswith(")") for rule in rules))
 
-    def test_only_the_github_scripts_are_allowed_by_their_full_path(self):
+    def test_only_the_github_scripts_and_the_role_launcher_are_allowed_by_their_full_path(self):
         # ADR 0052: auto mode judges every command no allow rule matches, and denied task_branch.py (#155). Each rule
         # names one script by the plugin's path, with no wildcard in the path, so a script of the same name elsewhere
-        # does not match.
+        # does not match. ADR 0108 adds the script that starts a role in a separate process.
         self.assertEqual(self.settings["permissions"]["allow"], [
             f"Bash(python3 {PLUGIN}/github/scripts/{script} *)"
-            for script in ("task_branch.py", "post_findings.py", "merge.py")])
+            for script in ("task_branch.py", "post_findings.py", "merge.py")]
+            + [f"Bash(python3 {PLUGIN}/adapters/claude/scripts/run_role.py *)"])
         for rule in self.settings["permissions"]["allow"]:
             path = rule[len("Bash(python3 "):-len(" *)")]
             self.assertNotIn("*", path)
@@ -134,6 +135,8 @@ class PermissionSettings(unittest.TestCase):
         for script in ("task_branch.py", "post_findings.py", "merge.py"):
             self.assertTrue(allowed(f"python3 {sample}/github/scripts/{script} delivery-1"), script)
             self.assertFalse(allowed(f"python3 /tmp/keyturn/github/scripts/{script} delivery-1"), script)
+        self.assertTrue(allowed(f"python3 {sample}/adapters/claude/scripts/run_role.py review --prompt-file /tmp/p"))
+        self.assertFalse(allowed(f"python3 {sample}/adapters/claude/scripts/usage.py release"))
         self.assertFalse(allowed(f"python3 {sample}/gates/gate.sh --task delivery-1"))
         # The rules match the text: the same script by a path with ".." does not match, so deliver writes the resolved path.
         self.assertFalse(allowed(f"python3 {sample}/skills/deliver/../../github/scripts/task_branch.py push delivery-1"))
@@ -153,6 +156,19 @@ class PermissionSettings(unittest.TestCase):
         self.assertIn("Agent(fork)", self.settings["permissions"]["deny"])
         # An allow rule for the Agent tool could let a fork start again.
         self.assertFalse(any(rule.startswith("Agent(") for rule in self.settings["permissions"]["allow"]))
+
+    def test_a_headless_claude_started_by_hand_is_denied(self):
+        # ADR 0108: a role runs in a separate process only through run_role.py, which fixes every argument; an agent
+        # that starts `claude -p` itself could choose any prompt, tools, or permission mode. `claude --version`, which
+        # deliver runs for the delivery report, stays allowed.
+        deny = [rule[len("Bash("):-1] for rule in self.settings["permissions"]["deny"] if rule.startswith("Bash(claude")]
+        def denied(command):
+            return any(fnmatch.fnmatchcase(command, pattern) for pattern in deny)
+        for command in ("claude -p hello", "claude --print hello", "claude --model opus -p hello",
+                        "claude --dangerously-skip-permissions --print hello", "claude -p --permission-mode auto x"):
+            self.assertTrue(denied(command), command)
+        for command in ("claude --version", "claude plugin validate --strict ."):
+            self.assertFalse(denied(command), command)
 
     def test_every_push_is_denied(self):
         self.assertIn("Bash(git push *)", self.settings["permissions"]["deny"])

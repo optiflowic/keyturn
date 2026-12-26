@@ -3,10 +3,15 @@
     "allow": [
       "Bash(python3 <path to the keyturn plugin>/github/scripts/task_branch.py *)",
       "Bash(python3 <path to the keyturn plugin>/github/scripts/post_findings.py *)",
-      "Bash(python3 <path to the keyturn plugin>/github/scripts/merge.py *)"
+      "Bash(python3 <path to the keyturn plugin>/github/scripts/merge.py *)",
+      "Bash(python3 <path to the keyturn plugin>/adapters/claude/scripts/run_role.py *)"
     ],
     "deny": [
       "Agent(fork)",
+      "Bash(claude -p*)",
+      "Bash(claude --print*)",
+      "Bash(claude * -p*)",
+      "Bash(claude * --print*)",
       "Bash(git push *)",
       "Bash(git reset --hard *)",
       "Bash(git clean -d*)",
