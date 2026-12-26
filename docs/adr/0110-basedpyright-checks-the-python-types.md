@@ -7,7 +7,7 @@
 
 keyturn's scripts are Python 3.9 or later, with the standard library only ([ADR 0006](0006-localize-helper-script.md)). The maintainer asked for a type check, chosen by comparing the tools, and used only while developing: no script a skill runs may depend on it (#314). It runs in keyturn's own CI ([ADR 0109](0109-keyturn-s-own-ci.md)).
 
-Four checkers were tried on the repository's 28 Python files, on Python 3.14, with Python 3.9 as the target:
+Five checkers were tried on the repository's 28 Python files (before this change added two), on Python 3.14, with Python 3.9 as the target, run from the repository's root with no configuration:
 
 | Tool | Version | Target 3.9 | Findings | Time |
 | --- | --- | --- | ---: | ---: |
@@ -17,7 +17,7 @@ Four checkers were tried on the repository's 28 Python files, on Python 3.14, wi
 | ty | 1.5.0 | yes | 286 | 0.6 s |
 | basedpyright (a fork of pyright) | 1.40.3 | yes | 125, the same as pyright | 1.9 s |
 
-- **Pyright's 125 findings.** Most are inference that untyped code cannot satisfy:
+- **Pyright's 125 findings.** One is an import of `gates/conditions.py` from `github/scripts/`, which the configuration below resolves, leaving 124. Most of the others are inference that untyped code cannot satisfy:
   - attributes a test sets in `setUpClass`;
   - a dict literal whose values are first `None`.
   
@@ -47,10 +47,10 @@ Option 1. `pyrightconfig.json`, at the root because a baseline covers only files
 
 - It targets Python 3.9, which the scripts promise, and the tools that do not (mypy 2.x, pyrefly) would check against a newer standard library than the one the scripts must run on.
 - The baseline lets CI start at once without changing 124 places in scripts the skills run, in a pull request about CI. New code is held to the check from the first day.
-- Pinning by hash with pip covers the whole install, Node included, as ADR 0109 requires of every tool CI runs.
+- Pinning by hash with pip covers the whole install, Node included, as ADR 0109 requires of every tool CI installs.
 
 ## Consequences
 
 - Run it with `pip install --require-hashes -r scripts/ci/requirements-typecheck.txt`, then `basedpyright` from the root. AGENTS.md says so.
-- A change that fixes a finding of the baseline updates the baseline in the same change: `basedpyright --writebaseline`. A follow-up issue clears the baseline, fixing the real defects among its findings first.
+- A change that fixes a finding of the baseline updates the baseline in the same change: `basedpyright --writebaseline`. #316 clears the baseline, fixing the real defects among its findings first.
 - Annotations a script adds must still run on Python 3.9: `from __future__ import annotations`, as the scripts already have, and no syntax newer than 3.9 outside annotations. CI's Python 3.9 run catches what the type check does not.

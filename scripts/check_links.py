@@ -3,11 +3,28 @@
 
   check_links.py <file.md> ...
 
-Prints each broken link as `<file>: <target>`, and each file it cannot read, and exits 1 if there is one, else 0.
-A link to a URL (`https:`, `mailto:` and the like) or to an anchor in the same file is not checked, nor the anchor
-part of a link. A target
-with a placeholder in it (`<...>`, or `NNNN` as in the ADR template) is skipped: it names a file that a reader
-fills in. Code spans and fenced code blocks are skipped. Standard library only, Python 3.9 or later.
+Run it from the repository's root. Prints each broken link as `<file>: <target>`, each link that leads out of
+the repository as `<file>: <target> (outside the repository)`, and each file it cannot read, and exits 1 if there
+is one, else 0.
+
+What it reads:
+
+- inline links and images (`[text](target)`, `![alt](target)`, a target in angle brackets, a title after it,
+  and one level of parentheses in a target), and reference definitions (`[name]: target`);
+- a target that starts with `/` from the repository's root, any other from the file's folder, with its
+  `?query` and `#anchor` left out, and symbolic links followed.
+
+What it does not check:
+
+- a link to a URL (`https:`, `mailto:`, and the like) or to an anchor in the same file;
+- whether an anchor exists;
+- a target with a placeholder in it (`<...>`, or `NNNN` as in the ADR template), which names a file a reader fills
+  in;
+- links inside code spans and fenced code blocks (a fence may be indented, and an unclosed one runs to the end of
+  the file);
+- HTML links (`<a href>`).
+
+Standard library only, Python 3.9 or later.
 """
 
 from __future__ import annotations
@@ -17,51 +34,72 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-FENCE = re.compile(r"^(```|~~~).*?^\1", re.MULTILINE | re.DOTALL)
-CODE_SPAN = re.compile(r"`[^`\n]*`")
-# [text](target) and ![alt](target), with an optional "title"; a target may be in angle brackets.
-LINK = re.compile(r"!?\[[^\]\n]*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+\"[^\"\n]*\")?\s*\)")
+OPENING_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+TITLE = r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^)\n]*\)))?"
+INLINE = re.compile(r"!?\[[^\]\n]*\]\(\s*(<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)" + TITLE + r"\s*\)")
+DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]*>|\S+)")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 PLACEHOLDER = re.compile(r"<[^>]*>|NNNN")
 
 
+def without_code(text: str) -> list:
+    """The file's lines, with fenced code blocks left out and code spans blanked."""
+    lines, fence = [], None
+    for line in text.splitlines():
+        if fence:
+            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
+                fence = None
+            continue
+        opening = OPENING_FENCE.match(line)
+        if opening:
+            fence = opening.group(1)
+            continue
+        lines.append(CODE_SPAN.sub(" ", line))
+    return lines
+
+
 def targets(text: str) -> list:
-    text = FENCE.sub("", text)
-    text = CODE_SPAN.sub("", text)
     found = []
-    for match in LINK.finditer(text):
-        target = match.group(1)
-        if target.startswith("<") and target.endswith(">"):
-            target = target[1:-1]
-        found.append(target)
-    return found
+    for line in without_code(text):
+        definition = DEFINITION.match(line)
+        if definition:
+            found.append(definition.group(1))
+            continue
+        found.extend(match.group(1) for match in INLINE.finditer(line))
+    return [target[1:-1] if target.startswith("<") and target.endswith(">") else target for target in found]
 
 
-def broken(path: Path) -> list:
+def problems(path: Path, root: Path) -> list:
     result = []
     for target in targets(path.read_text(encoding="utf-8")):
         if SCHEME.match(target) or target.startswith("#"):
             continue
-        name = urllib.parse.unquote(target.split("#", 1)[0])
+        name = urllib.parse.unquote(re.split(r"[?#]", target, maxsplit=1)[0])
         if not name or PLACEHOLDER.search(name):
             continue
-        if not (path.parent / name).exists():
+        place = (root / name.lstrip("/")) if name.startswith("/") else (path.parent / name)
+        resolved = place.resolve()
+        if resolved != root and root not in resolved.parents:
+            result.append(f"{target} (outside the repository)")
+        elif not resolved.exists():
             result.append(target)
     return result
 
 
-def main(argv: list | None = None) -> int:
+def main(argv: list | None = None, root: Path | None = None) -> int:
     names = sys.argv[1:] if argv is None else argv
+    base = (root or Path.cwd()).resolve()
     failed = False
     for name in names:
         try:
-            found = broken(Path(name))
+            found = problems(Path(name), base)
         except (OSError, UnicodeDecodeError) as error:
             print(f"{name}: cannot be read ({getattr(error, 'strerror', None) or error})")
             failed = True
             continue
-        for target in found:
-            print(f"{name}: {target}")
+        for problem in found:
+            print(f"{name}: {problem}")
             failed = True
     return 1 if failed else 0
 

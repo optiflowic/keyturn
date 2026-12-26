@@ -1,6 +1,7 @@
 """Tests for check_links.py."""
 
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -14,54 +15,71 @@ import check_links  # noqa: E402
 
 class CheckLinksTest(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        (self.root / "docs").mkdir()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "repo"
+        (self.root / "docs").mkdir(parents=True)
         (self.root / "docs" / "there.md").write_text("x", encoding="utf-8")
         (self.root / "with space.md").write_text("x", encoding="utf-8")
+        (self.root / "a(b).md").write_text("x", encoding="utf-8")
+        (Path(temp.name) / "outside.md").write_text("x", encoding="utf-8")
 
-    def check(self, text):
-        page = self.root / "page.md"
-        page.write_text(text, encoding="utf-8")
+    def run_on(self, *pages):
         out = io.StringIO()
         with redirect_stdout(out):
-            code = check_links.main([str(page)])
-        return code, out.getvalue()
+            code = check_links.main([str(page) for page in pages], root=self.root)
+        return code, out.getvalue().splitlines()
+
+    def check(self, text, where="page.md"):
+        page = self.root / where
+        page.write_text(text, encoding="utf-8")
+        return self.run_on(page)
 
     def test_links_that_exist_pass(self):
         code, out = self.check("[a](docs/there.md) [b](docs/there.md#part) ![c](<with space.md>) "
-                               "[d](with%20space.md \"title\") [e](./docs/)\n")
-        self.assertEqual((code, out), (0, ""))
+                               "[d](with%20space.md \"title\") [e](./docs/) [f](a(b).md) [g](docs/there.md?plain=1) "
+                               "[h](/docs/there.md)\n\n[ref]: docs/there.md\n")
+        self.assertEqual((code, out), (0, []))
 
     def test_a_broken_link_is_named(self):
-        code, out = self.check("See [the design](docs/gone.md) and [ok](docs/there.md).\n")
+        code, out = self.check("See [the design](docs/gone.md) and [ok](docs/there.md).\n\n[r]: <docs/also gone.md>\n")
         self.assertEqual(code, 1)
-        self.assertEqual(out.strip(), f"{self.root / 'page.md'}: docs/gone.md")
+        self.assertEqual(out, [f"{self.root / 'page.md'}: docs/gone.md", f"{self.root / 'page.md'}: docs/also gone.md"])
+
+    def test_a_link_from_the_root_is_read_from_the_repository(self):
+        code, out = self.check("[x](/docs/gone.md) [y](/there.md)\n", where="docs/page.md")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [f"{self.root / 'docs' / 'page.md'}: /docs/gone.md",
+                               f"{self.root / 'docs' / 'page.md'}: /there.md"])
+
+    def test_a_link_out_of_the_repository_fails(self):
+        os.symlink(self.root.parent / "outside.md", self.root / "link.md")
+        code, out = self.check("[up](../outside.md) [abs](/../outside.md) [link](link.md)\n")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 3)
+        self.assertTrue(all(line.endswith("(outside the repository)") for line in out), out)
 
     def test_urls_anchors_placeholders_and_code_are_not_checked(self):
         code, out = self.check(
             "[u](https://example.com/x) [m](mailto:a@example.invalid) [h](#heading) "
-            "[p](evidence/<task>/ac-<n>.png) [t](NNNN-short-title.md) `[c](gone.md)`\n"
-            "```\n[f](gone.md)\n```\n")
-        self.assertEqual((code, out), (0, ""))
+            "[p](evidence/<task>/ac-<n>.png) [t](NNNN-short-title.md) `[c](gone.md)` ``a `[d](gone.md)` b``\n"
+            "```\n[f](gone.md)\n```\n"
+            "- a list item:\n\n  ```sh\n  [g](gone.md)\n  ```\n"
+            "````\n```\n[i](gone.md)\n```\n[j](gone.md)\n````\n"
+            "~~~\n[k](gone.md)\n")
+        self.assertEqual((code, out), (0, []))
 
     def test_a_link_from_a_subfolder_is_read_from_there(self):
-        page = self.root / "docs" / "page.md"
-        page.write_text("[up](../with%20space.md) [here](there.md) [no](../there.md)\n", encoding="utf-8")
-        out = io.StringIO()
-        with redirect_stdout(out):
-            code = check_links.main([str(page)])
+        code, out = self.check("[up](../with%20space.md) [here](there.md) [no](../there.md)\n", where="docs/page.md")
         self.assertEqual(code, 1)
-        self.assertEqual(out.getvalue().strip(), f"{page}: ../there.md")
+        self.assertEqual(out, [f"{self.root / 'docs' / 'page.md'}: ../there.md"])
 
     def test_a_file_that_cannot_be_read_fails_with_a_message(self):
         (self.root / "bad.md").write_bytes(b"\xff\xfe[a](x.md)")
-        out = io.StringIO()
-        with redirect_stdout(out):
-            code = check_links.main([str(self.root / "gone.md"), str(self.root / "bad.md")])
+        code, out = self.run_on(self.root / "gone.md", self.root / "bad.md")
         self.assertEqual(code, 1)
-        lines = out.getvalue().splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(all("cannot be read" in line for line in lines), lines)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(all("cannot be read" in line for line in out), out)
 
 
 if __name__ == "__main__":

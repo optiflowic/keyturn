@@ -286,3 +286,5 @@ __marimo__/
 ### keyturn
 # Local translations and maintainer notes (never commit)
 .keyturn/
+# The tools of keyturn's own CI, installed from scripts/ci/package-lock.json (ADR 0109)
+scripts/ci/node_modules/

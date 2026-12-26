@@ -16,8 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  # A new push to a pull request cancels the runs on its older commits; every commit on main is checked.
+  # A new push to a pull request cancels the runs on its older commits. Each commit on main has a group of its
+  # own, so none is cancelled or left pending behind another.
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -29,7 +30,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       full: ${{ steps.scope.outputs.full }}
-      markdown: ${{ steps.scope.outputs.markdown }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,29 +45,24 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" != pull_request ]; then
             echo "full=true" >> "$GITHUB_OUTPUT"
-            echo "markdown=" >> "$GITHUB_OUTPUT"
             echo "A push to main: everything runs."
             exit 0
           fi
-          changed=$(git diff --name-only "$BASE...$HEAD")
-          printf 'Changed:\n%s\n' "$changed"
+          # Both sides of a rename are listed (--no-renames), so moving code to docs/ is not documentation only.
+          changed=$(mktemp)
+          git diff -z --no-renames --name-only "$BASE...$HEAD" > "$changed"
           # Documentation only: Markdown at the root, under docs/, or under .github/. Anything else (a skill,
           # a template, a script, a workflow, JSON) runs everything.
           full=false
-          while IFS= read -r name; do
-            [ -z "$name" ] && continue
+          while IFS= read -r -d '' name; do
+            printf 'changed: %q\n' "$name"
             case "$name" in
               */*.md) case "$name" in docs/*|.github/*) ;; *) full=true ;; esac ;;
               *.md) ;;
               *) full=true ;;
             esac
-          done <<< "$changed"
-          # The changed Markdown whose links are this repository's (not skills/, templates/, or evals/, whose
-          # links name files of the project keyturn works on). Deleted files are left out.
-          markdown=$(git diff --name-only --diff-filter=d "$BASE...$HEAD" -- '*.md' \
-            | grep -v -E '^(skills|templates|evals)/' | tr '\n' ' ' || true)
+          done < "$changed"
           echo "full=$full" >> "$GITHUB_OUTPUT"
-          echo "markdown=$markdown" >> "$GITHUB_OUTPUT"
           echo "full=$full"
 
   tests:
@@ -93,6 +88,7 @@ jobs:
           set -uo pipefail
           python --version
           failed=""
+          # scripts/test_ci_workflow.py checks that this list names every folder with tests.
           for suite in scripts gates github/scripts adapters/claude/scripts skills/localize/scripts \
                        skills/project-config/scripts skills/spec/scripts skills/resume/scripts; do
             echo "::group::$suite"
@@ -132,6 +128,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -144,14 +141,21 @@ jobs:
       - name: Validate the plugin
         env:
           DISABLE_AUTOUPDATER: '1'
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
         run: scripts/ci/node_modules/.bin/claude plugin validate --strict .
       - name: Check the links of the changed Markdown
+        if: ${{ github.event_name == 'pull_request' }}
         env:
-          MARKDOWN: ${{ needs.scope.outputs.markdown }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2086
-          [ -z "$MARKDOWN" ] || python3 scripts/check_links.py $MARKDOWN
+          # Not skills/, templates/, or evals/: their links name files of the project keyturn works on.
+          # Deleted files are left out.
+          changed=$(mktemp)
+          git diff -z --no-renames --name-only --diff-filter=d "$BASE...$HEAD" -- '*.md' \
+            ':(exclude)skills/**' ':(exclude)templates/**' ':(exclude)evals/**' > "$changed"
+          xargs -0 -r python3 scripts/check_links.py < "$changed"
 
   light:
     name: documentation
@@ -162,16 +166,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check the size limits
         run: python3 -m unittest scripts/test_doc_sizes.py
       - name: Check the links of the changed Markdown
+        if: ${{ github.event_name == 'pull_request' }}
         env:
-          MARKDOWN: ${{ needs.scope.outputs.markdown }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2086
-          [ -z "$MARKDOWN" ] || python3 scripts/check_links.py $MARKDOWN
+          # Not skills/, templates/, or evals/: their links name files of the project keyturn works on.
+          # Deleted files are left out.
+          changed=$(mktemp)
+          git diff -z --no-renames --name-only --diff-filter=d "$BASE...$HEAD" -- '*.md' \
+            ':(exclude)skills/**' ':(exclude)templates/**' ':(exclude)evals/**' > "$changed"
+          xargs -0 -r python3 scripts/check_links.py < "$changed"
 
   checks:
     # The check that main requires. It always runs, so it is never skipped and counted as passed. On a draft it

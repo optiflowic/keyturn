@@ -9,7 +9,10 @@
     "skills"
   ],
   "exclude": [
-    "**/testdata"
+    "**/testdata",
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*"
   ],
   "reportMissingModuleSource": "none",
   "executionEnvironments": [
