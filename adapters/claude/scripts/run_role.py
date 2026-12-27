@@ -98,7 +98,7 @@ You run inside keyturn's `deliver`, as its `{role}` step. This is all you are gi
 {extra}"""
 SECURITY_EXTRA = """\
 - No commit in the range merges a default-branch parent (checked).
-- The gate has no scan results yet (no scan runs during the MVP).
+- The gate has no scan results yet (no profile names one, and the secret scan is not built, ADR 0104).
 """
 BACK_TRANSLATION_PROMPT = """\
 Translate the English text in <english> into the language whose code is {lang}.
