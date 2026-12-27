@@ -39,7 +39,7 @@ What the review before a pull request checks ([ADR 0019](adr/0019-pre-pull-reque
 - [ ] Environment variables (such as `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`), symbolic links, and a file where a folder is expected cannot make the script read or write somewhere else.
 - [ ] Every free-form value read from a file is checked against the values it may take, and fields that contradict each other are rejected. A record that cannot be read in full (a missing heading, a row with too few cells, an indented heading, a line inside a comment or a code block) fails the check instead of being skipped or read as empty.
 - [ ] A response from an external service is checked for errors before its data is used, and a result with a size limit is fetched page by page.
-- [ ] The tests do not depend on the operating system (line endings, paths) or on the developer's setup (global Git configuration, `GIT_*` variables).
+- [ ] The tests do not depend on the operating system (line endings, paths, which command-line tools it has, such as `sha256sum`) or on the developer's setup (global Git configuration, `GIT_*` variables): a tool the code under test runs is stood in, or the test is skipped with the reason when it is missing.
 - [ ] The tests cover the edge cases the change handles.
 
 ## The plugin: `skills/**`, `templates/**`, `.claude-plugin/**`

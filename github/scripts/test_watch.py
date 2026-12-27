@@ -778,6 +778,20 @@ class GolangciLintInstallTest(unittest.TestCase):
         self.digest = __import__("hashlib").sha256(self.archive.read_bytes()).hexdigest()
         self.stub("curl", f'while [ "$#" -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done; cp "{self.archive}" "$out"')
         self.stub("uname", "echo x86_64")
+        # sha256sum -c -, stood in so that the tests need no sha256sum on the machine: the line on standard input names
+        # the checksum and the file; it prints OK or FAILED, as GNU's does, and exits 1 on a mismatch.
+        (self.bin / "sha256sum").write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import hashlib, sys
+            assert sys.argv[1:] == ["-c", "-"], sys.argv
+            expected, name = sys.stdin.read().split(None, 1)
+            name = name.strip()
+            with open(name, "rb") as f:
+                ok = hashlib.sha256(f.read()).hexdigest() == expected
+            print(f"{{name}}: {{'OK' if ok else 'FAILED'}}")
+            sys.exit(0 if ok else 1)
+            """), encoding="utf-8")
+        (self.bin / "sha256sum").chmod(0o755)
         self.built, self.project = "go1.27.0", "go1.27.4"
         self.stub("go", 'if [ "$1" = version ]; then echo "$2: $BUILT"; else echo "$PROJECT"; fi')
 
