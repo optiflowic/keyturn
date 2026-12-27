@@ -1687,6 +1687,12 @@ class ShippedProfiles(unittest.TestCase):
             "test.skipIf(process.env.CI).fails('rejects', () => {})",
             "test.runIf(isCI()).fails(name, () => {})",  # one call nested in a modifier's arguments
             "test.skipIf(a(b), c(d)).fails(name, () => {})",
+            "test['concurrent'].fails(name, () => {})",
+            "test?.fails(name, () => {})",
+            "test!.fails(name, () => {})",
+            "(test).fails(name, () => {})",
+            "test.extend<Fixtures>({}).fails(name, () => {})",
+            "}).fails(name, () => {})",  # test.extend({...}) over several lines, then called
             "test.fails.each([1, 2])('rejects %i', () => {})",
             "suite.fails('rejects', () => {})",
             "myTest.fails('rejects', () => {})",  # a test function from test.extend
