@@ -131,3 +131,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0113](0113-golangci-lint-from-its-release-archive.md) | The gate's workflow installs golangci-lint from its release archive, at a pinned version and SHA-256 | accepted |
 | [0114](0114-keyturn-watch-runs-once-a-day-on-its-schedule.md) | keyturn watch runs once a day on its schedule | accepted |
 | [0115](0115-a-draft-s-conditions-job-is-skipped-under-a-name-that-is-not-a-check-s.md) | On a draft pull request, the conditions job is skipped, under a name that is not a check's | accepted |
+| [0118](0118-the-maintainer-can-send-the-work-back-after-the-gate-gives-other-lines-in-qa.md) | The maintainer can send the work back after the gate gives other lines in `qa` | accepted |
