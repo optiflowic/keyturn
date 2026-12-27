@@ -126,4 +126,5 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0108](0108-reviews-and-back-translations-run-in-a-separate-process.md) | The reviews and the back-translations run in a separate process, started by a script that fixes how | accepted |
 | [0109](0109-keyturn-s-own-ci.md) | keyturn's own CI runs every test on GitHub, and `main` requires one check, `checks`, that is never skipped | accepted |
 | [0110](0110-basedpyright-checks-the-python-types.md) | basedpyright checks the Python code's types in development, against Python 3.9, with a baseline | accepted |
+| [0111](0111-runtime-vulnerabilities-checked-in-the-provider-s-advisories.md) | A runtime's known vulnerabilities are checked in its provider's security advisories and in a vulnerability database, for the version in use and for the one chosen | accepted |
 | [0112](0112-the-checkpoint-also-leaves-out-earlier-passing-runs.md) | The maintainer's checkpoint also leaves out the passing runs that started before it, and may not be in the future | accepted |
