@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -173,6 +174,26 @@ class GateTest(unittest.TestCase):
                 self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
                                         scans={"sast": "slow-scan", "dependencies": None}))
                 self.assert_fails(self.gate("--timeout-minutes", "0.02"), start)
+
+    def test_a_timeout_stops_what_the_command_started_too(self):
+        # A timeout used to kill only the command, and leave what it started running (#118).
+        pid_file = Path(self.tmp.name) / "child.pid"
+        child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+        run = [sys.executable, "-c", "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]); time.sleep(60)",
+               child, str(pid_file)]
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
+                                scans={"sast": "slow-scan", "dependencies": None}))
+        self.assert_fails(self.gate("--timeout-minutes", "0.03"), "FAIL slow-scan [app]: exit 124")
+        pid = int(pid_file.read_text())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, 9)
+            self.fail("the command's child outlived the timeout")
 
     def test_a_scan_that_exits_0_passes_whatever_it_prints(self):
         # The gate judges a scan by its exit code only; failing on findings and empty scans is the check's duty (ADR 0104).
@@ -1029,6 +1050,27 @@ class GateTest(unittest.TestCase):
         result = self.gate("--others", f"security-review:{status}", "--others", f"security-review:{severity}")
         self.assertEqual(result.returncode, 2)
         self.assertIn('other than a "Status" line', result.stderr)
+
+    def test_a_security_commit_may_not_add_lines_that_look_like_file_headers_or_move_a_status_line(self):
+        # "++ x" added shows as "+++ x", and "-- x" removed as "--- x", in the diff (#118).
+        self.put("keyturn/internal/threat-model.md", "## T-1\n\n-- note\n- Status: planned\n")
+        self.base = self.commit("threat model")
+        self.put("keyturn/internal/security-review.md", "# Security review\n")
+        for text, why in (("## T-1\n\n-- note\n++ anything\n- Status: planned\n", "an added line"),
+                          ("## T-1\n\n- Status: planned\n", "a removed line"),
+                          ("## T-1\n\n-- note\n- Status: planned\n- Status: verified\n", "an added Status line")):
+            with self.subTest(why=why):
+                self.put("keyturn/internal/threat-model.md", text)
+                commit = self.commit(why)
+                result = self.gate("--others", f"security-review:{commit}")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('other than a "Status" line', result.stderr)
+                self.git("reset", "-q", "--hard", self.base)
+
+    def test_others_takes_only_a_hexadecimal_hash(self):
+        result = self.gate("--others", "qa:HEAD")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("COMMIT a hexadecimal hash", result.stderr)
 
     def test_a_merge_in_the_range_stops_the_gate_when_others_are_named(self):
         self.git("checkout", "-q", "-b", "side")

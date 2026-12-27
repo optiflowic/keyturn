@@ -50,6 +50,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -672,14 +673,22 @@ def in_qa(path: str, qa: list[str]) -> bool:
 
 def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
     """Run a profile's command; return its exit code and the end of its output."""
+    if not cwd.is_dir():
+        return 127, f"{cwd.name}: not a folder at this commit"
     try:
-        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        # A session of its own, so that a timeout stops what the command started too, not only the command.
+        process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                                   start_new_session=True)
     except FileNotFoundError:
         return 127, f"{command[0]}: command not found"
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
         return 124, f"timed out after {timeout / 60:g} minutes"
-    output = (result.stdout + result.stderr).strip().splitlines()
-    return result.returncode, "\n".join(output[-20:])
+    output = (stdout + stderr).strip().splitlines()
+    return process.returncode, "\n".join(output[-20:])
 
 
 def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str]) -> tuple[int | None, str]:
@@ -984,14 +993,21 @@ def read_versions(trees: Trees, parts: list[Part]) -> list[dict]:
     return records
 
 
+def statuses_moved(root: Path, parent: str, commit: str) -> bool:
+    """Whether a commit adds, removes, or moves a "Status" line of the threat model, rather than only changing one."""
+    def shape(text: str | None) -> str | None:
+        return None if text is None else re.sub(r"^- Status: .*$", "- Status:", text, flags=re.M)
+    return shape(file_at(root, parent, THREAT_MODEL)) != shape(file_at(root, commit, THREAT_MODEL))
+
+
 def parse_others(root: Path, values: list[str]) -> dict[str, str]:
     """`--others` values, each one or more ROLE:COMMIT separated by spaces, as {commit: role}."""
     others: dict[str, str] = {}
     problems = []
     for value in (word for text in values for word in text.split()):
         role, _, rev = value.partition(":")
-        if role not in ROLE_PATHS or not rev:
-            problems.append(f"--others {value}: use ROLE:COMMIT, with ROLE one of {', '.join(ROLE_PATHS)}")
+        if role not in ROLE_PATHS or not re.fullmatch(r"[0-9a-f]{7,64}", rev):
+            problems.append(f"--others {value}: use ROLE:COMMIT, with ROLE one of {', '.join(ROLE_PATHS)} and COMMIT a hexadecimal hash")
             continue
         try:
             commit = commit_of(root, rev)
@@ -1048,8 +1064,14 @@ def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: l
         if role == "security-review":
             diff = git(root, "diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--unified=0", parent, commit,
                        "--", THREAT_MODEL)
-            changed = [row for row in diff.split("\n") if row[:1] in ("+", "-") and not row.startswith(("+++ ", "--- "))]
-            if any(not re.match(r"[+-]- Status: ", row) for row in changed):
+            # Only the lines after the first hunk header are content: an added line "++ x" shows as "+++ x" (#118).
+            changed, in_hunk = [], False
+            for row in diff.split("\n"):
+                if row.startswith("@@"):
+                    in_hunk = True
+                elif in_hunk and row[:1] in ("+", "-"):
+                    changed.append(row)
+            if any(not re.match(r"[+-]- Status: ", row) for row in changed) or statuses_moved(root, parent, commit):
                 problems.append(f"{commit[:12]} (security-review): changes a line of {THREAT_MODEL} other than a \"Status\" line")
     if problems:
         raise SetupError(["the commits named as other roles' do not match the range: " + problem for problem in problems])
