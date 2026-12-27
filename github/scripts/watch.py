@@ -9,7 +9,8 @@ It reads these from the environment, which GitHub Actions sets: GITHUB_REPOSITOR
 GITHUB_EVENT_PATH, GITHUB_RUN_ID, GITHUB_SERVER_URL, GH_TOKEN (the workflow's GITHUB_TOKEN), and the repository
 variables the workflow passes on, which the agents' token cannot change: KEYTURN_VOUCHED (the full SHAs of the
 maintainer's own commits on the default branch, separated by spaces, commas, or new lines), KEYTURN_CHECKED_UNTIL (an
-ISO 8601 time; the activity up to it was looked at by the maintainer), and KEYTURN_MAINTAINER (the GitHub account the
+ISO 8601 time, never in the future; the activity up to it, and the passing runs that started before it, were looked at by
+the maintainer), and KEYTURN_MAINTAINER (the GitHub account the
 issue mentions; a run without it fails, since what it found would reach nobody).
 
 Each run checks, and fails on any of these:
@@ -24,7 +25,8 @@ Each run checks, and fails on any of these:
     draft's run names its jobs "... (draft, not checked)", ADR 0051), passed with its jobs "keyturn gate" and "keyturn
     conditions" (GitHub Actions' API, ADR 0049), and keyturn's conditions check (gates/conditions.sh, next to this script's keyturn copy) passing on it
     again;
-  - SHA is not an ancestor of the tip, and the default branch's tip of the newest earlier passing run is not either;
+  - SHA is not an ancestor of the tip, and the default branch's tip of the newest earlier passing run is not either,
+    leaving out every passing run that started before KEYTURN_CHECKED_UNTIL (ADR 0112);
   - the repository's activity after the checkpoint (the later of KEYTURN_CHECKED_UNTIL and the start of the newest
     earlier passing run, less an hour, since the activity can lag): a force push or a deletion of the default branch, a
     push to it whose commit is no longer on it, a force push to a task/** branch, and the deletion of one. A run started
@@ -407,7 +409,13 @@ class Watch:
         runs = [item for item in self.github.passing_runs()
                 if item.get("id") != self.settings.run_id and when(item.get("run_started_at")) is not None]
         runs.sort(key=lambda item: when(item["run_started_at"]), reverse=True)
-        on_default = next((item for item in runs if item.get("head_branch") == self.default), None)
+        # A passing run that started before the maintainer's checkpoint is never the one the tip must contain: the
+        # maintainer looked at everything up to it, a reset of the default branch included (ADR 0112).
+        # Every run here has a start time (the others were left out above); `or` only satisfies the type check.
+        checked_until = self.settings.checked_until
+        on_default = next((item for item in runs if item.get("head_branch") == self.default
+                           and not (checked_until and (when(item["run_started_at"]) or checked_until) < checked_until)),
+                          None)
         moments = [self.settings.checked_until] if self.settings.checked_until else []
         if runs:
             moments.append(when(runs[0]["run_started_at"]) - ACTIVITY_OVERLAP)
@@ -492,6 +500,9 @@ def settings_from_env(start: str, wait_minutes: float) -> Settings:
     if text := env.get("KEYTURN_CHECKED_UNTIL", "").strip():
         if (checked_until := when(text)) is None:
             raise SetupError(f"KEYTURN_CHECKED_UNTIL is not an ISO 8601 time (for example 2026-11-22T10:00:00Z): {text!r}")
+        if checked_until > datetime.now(timezone.utc):
+            # A checkpoint in the future would skip the activity, and the passing runs, until then: a typing error.
+            raise SetupError(f"KEYTURN_CHECKED_UNTIL is in the future: {text!r} (set it to the last activity you looked at)")
     maintainer = env.get("KEYTURN_MAINTAINER", "").strip().lstrip("@") or None
     if maintainer is None:
         # A run that finds something must tell someone: without the maintainer's account, the issue would mention
