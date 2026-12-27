@@ -17,12 +17,12 @@ In the third end-to-end run (#317), Node.js 26.15.1 fixed a critical vulnerabili
 
 ## Decision
 
-Option 3, in addition to ADR 0054, which stays as it is:
+Option 3. It adds to [ADR 0054](0054-newest-stable-versions-checked-against-the-runtime.md) and changes none of its decisions: the waiting period, and its exception for a release that fixes a known vulnerability of the release before it, stay as ADR 0054 writes them.
 
-- Whenever `design` writes or changes the design (a first design, a change, or a rerun; not a run that only answers questions once `implement` has started, [ADR 0058](0058-design-answers-during-implement.md)), it checks the known vulnerabilities of each part's runtime: the version the project already names, if any, and the version it chooses. It looks in the runtime provider's own security advisories (what the provider publishes about vulnerabilities and the releases that fix them, not only its list of releases) and in a vulnerability database, as at that time, never from memory.
+- Whenever `design` writes or changes the design (a first design, a change, or a rerun; not a run that only answers questions once `implement` has started, [ADR 0058](0058-design-answers-during-implement.md)), it checks the known vulnerabilities of each part's runtime: of the version in use, the one the design already names for the part (none in a first design), and of the version it chooses. It looks in the runtime provider's own security advisories (what the provider publishes about vulnerabilities and the releases that fix them, not only its list of releases) and in a vulnerability database, as at that time, never from memory.
 - A release list that does not mark a release as a security release says nothing about its vulnerabilities.
-- A release that fixes a known vulnerability of the version in use, or of the release before it, is taken without waiting, as ADR 0054 says. When the only release that fixes it changes what the client gets (for example, a new major version), or no release fixes it yet, it is an open question, decided as for any dependency that fails its check.
-- The runtime line in `design.md` gives the result and where it was looked. When `design` cannot reach a source, it writes `not checked` with why, never "none".
+- A release with a known vulnerability is not chosen, as for any dependency. When the version in use has one, the runtime moves to the newest release that passes ADR 0054's rule. When no release fixes it yet, or the only ones that do change what the client gets (for example, a new major version), the version stays, and the client is asked on a decision card, as for a dependency that no option passes.
+- `design.md` gives the result on a line of its own, next to the runtime line: the version in use and the one chosen, each vulnerability with the release that fixes it, where it was looked, and the date. A place that could not be reached is written as `not checked` with why, never "none".
 - The rule names no tool or site: what the provider publishes, and which database lists the runtime, differ from one runtime to another.
 
 ## Reasons
@@ -33,7 +33,8 @@ Option 3, in addition to ADR 0054, which stays as it is:
 
 ## Consequences
 
-- The `design` skill's runtime rule moves to `references/the-runtime.md`, with the check of the version in use; "Changing the design" points to it, and step 6 checks that the runtime line has the result.
-- The design template's runtime line, and the worked example's, give the known vulnerabilities and where they were looked.
+- The `design` skill's runtime rule moves to `references/the-runtime.md`, with the check of the version in use; "Changing the design" points to it, and step 6 checks that the line for its known vulnerabilities has the result.
+- The design template, and the worked example, have a line for the runtime's known vulnerabilities, apart from the runtime line that the comparison with the workflow reads.
+- A runtime moved to another version on a change is a changed decision: a new ADR supersedes the stack's ADR. A new result for the same version changes only that line.
 - Moving the runtime to a fix changes the version the gate's workflow sets, so the comparison with the workflow ([ADR 0092](0092-design-compared-with-the-gate-s-workflow.md)) stops the task for the maintainer, as for any change of version.
 - The gate does not check the runtime's vulnerabilities; that stays with the dependency scans (#269).
