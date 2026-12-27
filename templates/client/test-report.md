@@ -43,7 +43,7 @@ In a few lines, in plain words:
 
 <!--
 One row per acceptance criterion of a requirement in this delivery that is not removed, in order, for:
-- each criterion this delivery builds: those added or changed since the last delivery merged (ADR 0122 in keyturn's `docs/adr/`), or, on a first delivery, every criterion;
+- each criterion among the criteria to deliver that `deliver` gives you (those added or changed since the last delivery merged, ADR 0122 in keyturn's `docs/adr/`), or every criterion when it gives `every criterion`;
 - each other criterion whose result is not "passed" now.
 - "Result" is one of: passed, failed, not met (accepted for this delivery), partly checked, not checked (QA's pass, fail, fail (accepted: <case>, by the maintainer's decision), partly tested, not tested), in the document language. For "not met (accepted for this delivery)", say under the criterion below which case is not met, and what the deliverable did in that case when it was last checked, at which commit, and that it was not checked again since, in plain words.
 - "Evidence" links to the criterion's heading below, and names its screenshots, or says "what we observed" when there are none.
