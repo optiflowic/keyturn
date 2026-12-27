@@ -1,6 +1,6 @@
 # 0051. On a draft pull request, the gate's workflow fails its jobs under other names instead of skipping them
 
-- Status: accepted
+- Status: accepted; that the conditions job has no job-level condition and fails a draft under another name superseded by [0115](0115-a-draft-s-conditions-job-is-skipped-under-a-name-that-is-not-a-check-s.md) (it is skipped on a draft, under a name that is never `keyturn conditions`)
 - Date: 2026-11-23
 - Supersedes: in [0048](0048-default-branch-guarded-in-three-layers.md), that the gate's workflow skips draft pull requests ("The gate's CI runs only on pull requests that are not drafts"); in [0049](0049-workflow-runs-read-instead-of-check-runs.md), that the newest run for the commit by run ID is the one read, for the gate's workflow: it is now the newest among the runs with a job named as one of the checks
 

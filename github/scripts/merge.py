@@ -28,8 +28,8 @@ It refuses (exit 1), and never merges, unless all of these hold, in this order:
   - that head changes nothing under .github/workflows/, so the gate's run on its pull request is the default branch's
     workflow, not one the branch brought (ADR 0049);
   - the newest run of the workflow .github/workflows/keyturn-gate.yml for that head, from a pull_request event in this
-    repository, among those with a job named "keyturn gate" or "keyturn conditions" (a draft's run names its jobs
-    "... (draft, not checked)", ADR 0051), was created after the default branch last moved, when it moved during the task (a
+    repository, among those with a job named "keyturn gate" or "keyturn conditions" (a draft's run has neither: its gate
+    job fails as "keyturn gate (draft, not checked)", and its conditions job is skipped under another name, ADR 0051, ADR 0115), was created after the default branch last moved, when it moved during the task (a
     run uses the workflow as it was then, and a re-run keeps it), has finished and passed, and so have its jobs "keyturn gate" and "keyturn
     conditions" (read through GitHub Actions' API, which the agents' token reads with Actions: Read, ADR 0049);
   - the newest run of .github/workflows/keyturn-watch.yml for the default branch's tip, among those that started after
@@ -262,8 +262,8 @@ def fetch_default(root: Path, default: str) -> str:
 
 def newest_gate_run(root: Path, head: str) -> tuple[dict | None, dict[str, dict]]:
     """The newest run of the gate's workflow for the head, from a pull_request event in this repository, that has a job
-    named as one of the checks. A draft's run names its jobs "... (draft, not checked)" and fails them (ADR 0051): it is
-    passed over, so that it neither counts as the checks nor hides the run on the ready pull request. A run that lists
+    named as one of the checks. A draft's run has no job with a check's name (its gate job fails as "keyturn gate (draft,
+    not checked)", and its conditions job is skipped under another name, ADR 0051, ADR 0115): it is passed over, so that it neither counts as the checks nor hides the run on the ready pull request. A run that lists
     no jobs yet (queued) or none at all is not passed over. With its jobs by name."""
     repository = task_branch.origin_repository(root)
     runs = [item for item in workflow_runs(root, GATE_WORKFLOW, head)

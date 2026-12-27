@@ -22,7 +22,8 @@ Each run checks, and fails on any of these:
     or misses only commits that merge.py may merge on (ADR 0093), got before the gate's run was created, and changes
     nothing under .github/workflows/ (so the gate ran as the default branch's workflow, ADR 0049), the newest run of .github/workflows/keyturn-gate.yml for that head, from a
     pull_request event in this repository, among those with a job named "keyturn gate" or "keyturn conditions" (a
-    draft's run names its jobs "... (draft, not checked)", ADR 0051), passed with its jobs "keyturn gate" and "keyturn
+    draft's run has neither: its gate job fails as "keyturn gate (draft, not checked)", and its conditions job is skipped
+    under another name, ADR 0051, ADR 0115), passed with its jobs "keyturn gate" and "keyturn
     conditions" (GitHub Actions' API, ADR 0049), and keyturn's conditions check (gates/conditions.sh, next to this script's keyturn copy) passing on it
     again;
   - SHA is not an ancestor of the tip, and the default branch's tip of the newest earlier passing run is not either,
@@ -327,8 +328,8 @@ class Watch:
                     if item.get("head_sha") == head_sha and str(item.get("path", "")).split("@")[0] == GATE_WORKFLOW
                     and item.get("event") == "pull_request"
                     and (item.get("head_repository") or {}).get("full_name") == self.settings.repository]
-            # The newest run with a job named as one of the checks: a draft's run names its jobs "... (draft, not
-            # checked)" and is passed over (ADR 0051). A run with no jobs at all is not.
+            # The newest run with a job named as one of the checks: a draft's run has none (ADR 0051, ADR 0115) and is
+            # passed over. A run with no jobs at all is not.
             newest, jobs = None, {}
             for item in sorted(runs, key=lambda item: item.get("id", 0), reverse=True):
                 jobs = {job.get("name"): job for job in self.github.jobs(int(item["id"]))}

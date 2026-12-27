@@ -20,6 +20,8 @@ import task_branch  # noqa: E402
 import watch  # noqa: E402
 
 REPO = "owner/project"
+# The name GitHub gives the conditions job when it skips it on a draft: the expression as written (ADR 0115).
+SKIPPED_CONDITIONS = "keyturn conditions${{ ((github.event.pull_request.draft && ' (draft, not checked)') || '') }}"
 NOW = datetime.now(timezone.utc)
 
 
@@ -286,6 +288,25 @@ class WatchTest(unittest.TestCase):
         found = self.watch()
         self.assert_found(found, "has no run from its pull request on #1's head")
         self.assert_found(found, "that is not a draft's")
+
+    def test_a_draft_s_run_with_a_skipped_job_named_as_written_is_passed_over(self):
+        # GitHub does not evaluate a skipped job's name (ADR 0115): that job is neither a check nor a pass.
+        _, head = self.task_merge()
+        draft = self.gate_run(head, ("failure", "skipped"), id=9)
+        draft["jobs"] = [{"name": "keyturn gate (draft, not checked)", "conclusion": "failure"},
+                         {"name": SKIPPED_CONDITIONS, "conclusion": "skipped"}]
+        self.github.checks[head] = [self.gate_run(head, id=5), draft]
+        self.assertEqual(self.watch(), [])
+        self.github.checks[head] = [self.gate_run(head, ("success", "failure"), id=5), draft]
+        self.assert_found(self.watch(), "did not pass (failure)")
+        self.github.checks[head] = [draft]
+        self.assert_found(self.watch(), "that is not a draft's")
+        # A run that passed with the gate's job and only that skipped job does not pass the conditions.
+        passed = self.gate_run(head, id=11)
+        passed["jobs"] = [{"name": "keyturn gate", "conclusion": "success"},
+                          {"name": SKIPPED_CONDITIONS, "conclusion": "skipped"}]
+        self.github.checks[head] = [passed]
+        self.assert_found(self.watch(), "keyturn conditions on #1's head")
 
     def test_a_gate_run_with_no_jobs_is_not_passed_over(self):
         _, head = self.task_merge()
@@ -673,20 +694,43 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("concurrency:", text)
         self.assertNotIn("checks:", text)  # a fine-grained token has no Checks permission; the runs are read instead  # a pending run replaced by a later one would leave a tip unchecked
 
-    def test_gate_workflow_fails_drafts_under_other_names(self):
-        # No job-level condition, since a skipped required check counts as passed (ADR 0043, ADR 0051); on a draft,
-        # each job takes another name and fails in its first step.
+    def gate_jobs(self) -> list[str]:
         text = self.read("keyturn-gate.yml")
         self.assertIn("ready_for_review", text)
         jobs = text.split("\njobs:\n", 1)[1]
         blocks = [block for block in re.split(r"\n(?=  [a-z][a-z0-9_-]*:\n)", "\n" + jobs) if block.strip()]
         self.assertEqual(len(blocks), 2)
-        for block, check in zip(blocks, watch.CHECKS):
+        return blocks
+
+    @staticmethod
+    def job_name(block: str, draft: bool) -> str:
+        """A job's name as GitHub evaluates it for a job that runs, for the two forms of expression the template uses."""
+        written = re.search(r"^    name: (.*)$", block, re.M).group(1)  # type: ignore[union-attr]
+
+        def evaluate(match: re.Match) -> str:
+            form = re.fullmatch(r"github\.event\.pull_request\.draft && '([^']*)' \|\| '([^']*)'", match.group(1))
+            assert form is not None, match.group(1)
+            return form.group(1) if draft else form.group(2)
+        return re.sub(r"\$\{\{ (.*?) \}\}", evaluate, written)
+
+    def test_gate_workflow_never_skips_a_required_check_s_name(self):
+        # A skipped required check counts as passed (ADR 0043, ADR 0051, ADR 0115): the gate job has no job-level
+        # condition, and fails a draft in its first step under another name; the conditions job is skipped only on a
+        # draft, under a name that is not a check's.
+        gate, conditions = self.gate_jobs()
+        self.assertIsNone(re.search(r"^    if:", gate, re.M))
+        self.assertIn("    name: ${{ github.event.pull_request.draft && 'keyturn gate (draft, not checked)' "
+                      "|| 'keyturn gate' }}\n", gate)
+        self.assertEqual(re.findall(r"^    if:.*$", conditions, re.M), ["    if: ${{ !github.event.pull_request.draft }}"])
+        self.assertIn("    name: keyturn conditions${{ github.event.pull_request.draft && ' (draft, not checked)' "
+                      "|| '' }}\n", conditions)
+        for block, check in zip((gate, conditions), watch.CHECKS):
             with self.subTest(check=check):
-                self.assertIsNone(re.search(r"^    if:", block, re.M))
+                # Not a draft: exactly the required check's name. A draft: never it, evaluated or not.
+                self.assertEqual(self.job_name(block, draft=False), check)
+                self.assertEqual(self.job_name(block, draft=True), f"{check} (draft, not checked)")
+                self.assertNotEqual(re.search(r"^    name: (.*)$", block, re.M).group(1), check)  # type: ignore[union-attr]
                 self.assertNotIn("always()", block)  # a later step that runs anyway could pass a draft's job
-                self.assertIn(f"    name: ${{{{ github.event.pull_request.draft && '{check} (draft, not checked)' "
-                              f"|| '{check}' }}}}\n", block)
                 steps = block.split("    steps:\n", 1)[1]
                 first = steps.split("\n      - ", 1)[0]
                 self.assertIn("- name: Refuse a draft\n        if: github.event.pull_request.draft\n", first)
@@ -697,6 +741,116 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn('echo "not a task branch (task/<task>): $HEAD_REF" >&2; exit 1', second)
                 self.assertIn('if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then', second)
                 self.assertNotIn("uses:", second)
+
+    def test_watch_runs_once_a_day_on_its_schedule(self):
+        # ADR 0048 asks for at least a daily run; ADR 0114 keeps it at one.
+        crons = re.findall(r"^    - cron: '([^']*)'$", self.read("keyturn-watch.yml"), re.M)
+        self.assertEqual(len(crons), 1)
+        minute, hour, *rest = crons[0].split()
+        self.assertTrue(minute.isdigit() and hour.isdigit(), crons[0])
+        self.assertEqual(rest, ["*", "*", "*"])
+
+
+class GolangciLintInstallTest(unittest.TestCase):
+    """The gate workflow's "Install golangci-lint" step, run as written, with curl, go, and uname stood in (ADR 0113)."""
+
+    STEP = "      - name: Install golangci-lint\n"
+
+    @classmethod
+    def setUpClass(cls):
+        text = (HERE.parent / "workflows" / "keyturn-gate.yml").read_text(encoding="utf-8")
+        step = text.split(cls.STEP, 1)[1].split("\n      - name: ", 1)[0]
+        cls.env = dict(re.findall(r"^          ([A-Z0-9_]+): (\S+)$", step, re.M))
+        script = step.split("        run: |\n", 1)[1]
+        cls.script = textwrap.dedent(script)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        version = self.env["GOLANGCI_LINT_VERSION"]
+        name = f"golangci-lint-{version}-linux-amd64"
+        (self.root / name).mkdir()
+        (self.root / name / "golangci-lint").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.archive = self.root / f"{name}.tar.gz"
+        subprocess.run(["tar", "-czf", str(self.archive), "-C", str(self.root), name], check=True)
+        self.digest = __import__("hashlib").sha256(self.archive.read_bytes()).hexdigest()
+        self.stub("curl", f'while [ "$#" -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done; cp "{self.archive}" "$out"')
+        self.stub("uname", "echo x86_64")
+        # sha256sum -c -, stood in so that the tests need no sha256sum on the machine: the line on standard input names
+        # the checksum and the file; it prints OK or FAILED, as GNU's does, and exits 1 on a mismatch.
+        (self.bin / "sha256sum").write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import hashlib, sys
+            assert sys.argv[1:] == ["-c", "-"], sys.argv
+            expected, name = sys.stdin.read().split(None, 1)
+            name = name.strip()
+            with open(name, "rb") as f:
+                ok = hashlib.sha256(f.read()).hexdigest() == expected
+            print(f"{{name}}: {{'OK' if ok else 'FAILED'}}")
+            sys.exit(0 if ok else 1)
+            """), encoding="utf-8")
+        (self.bin / "sha256sum").chmod(0o755)
+        self.built, self.project = "go1.27.0", "go1.27.4"
+        self.stub("go", 'if [ "$1" = version ]; then echo "$2: $BUILT"; else echo "$PROJECT"; fi')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def stub(self, name: str, body: str) -> None:
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def run_step(self, sha256: str) -> tuple[subprocess.CompletedProcess, str]:
+        runner = self.root / "runner"
+        runner.mkdir(exist_ok=True)
+        github_path = self.root / "github_path"
+        github_path.write_text("", encoding="utf-8")
+        env = {"PATH": f"{self.bin}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner),
+               "GITHUB_PATH": str(github_path), "GOLANGCI_LINT_VERSION": self.env["GOLANGCI_LINT_VERSION"],
+               "GOLANGCI_LINT_SHA256": sha256, "BUILT": self.built, "PROJECT": self.project}
+        result = subprocess.run(["bash", "-e", "-c", self.script], env=env, capture_output=True, text=True)
+        return result, github_path.read_text(encoding="utf-8")
+
+    def test_the_version_and_its_checksum_are_pinned(self):
+        self.assertRegex(self.env["GOLANGCI_LINT_VERSION"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(self.env["GOLANGCI_LINT_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertNotIn("go install", self.script)
+
+    def test_a_matching_archive_is_installed(self):
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(added.strip().endswith(f"golangci-lint-{self.env['GOLANGCI_LINT_VERSION']}-linux-amd64"), added)
+
+    def test_a_checksum_that_does_not_match_stops_it(self):
+        result, added = self.run_step("0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAILED", result.stdout + result.stderr)
+        self.assertEqual(added, "")
+        self.assertFalse(list((self.root / "runner").rglob("golangci-lint-*/golangci-lint")))
+
+    def test_a_release_built_with_an_older_go_than_the_project_stops_it(self):
+        self.project = "go1.28.1"
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is built with go1.27, older than the project's go1.28", result.stderr)
+        self.assertEqual(added, "")
+
+    def test_a_go_version_that_cannot_be_read_stops_it(self):
+        self.built = "devel"
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not read the Go version", result.stderr)
+        self.assertEqual(added, "")
+
+    def test_another_machine_stops_it(self):
+        self.stub("uname", "echo aarch64")
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is for linux-amd64, not aarch64", result.stderr)
+        self.assertEqual(added, "")
 
 
 class PagesTest(unittest.TestCase):

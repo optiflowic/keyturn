@@ -24,9 +24,10 @@ on:
     branches: [main, 'task/**']
   # A deleted branch: GitHub runs this as the default branch has it.
   delete:
-  # Finds what a push that skipped workflows ([skip ci], ...) brought; at least daily (ADR 0048).
+  # Finds what a push that skipped workflows ([skip ci], ...) brought; once a day (ADR 0048, ADR 0114). Until a run passes
+  # after the default branch's last push, merge.py merges nothing, so a later find holds up no check, only a merge.
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '23 4 * * *'
   workflow_dispatch:
 
 # The workflow's GITHUB_TOKEN: it reads the commits, the pull requests, the runs of keyturn's workflows and their jobs,
