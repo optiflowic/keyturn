@@ -19,11 +19,11 @@ The maintainer decided where it goes: what only QA's tests use, in QA's folders;
 
 ## Decision
 
-Option 1. The design's template gets the column. What only QA's tests use lives in QA's folders, which only `qa` writes. What the developer's own tests use too lives in the gate's workflow, which only the maintainer changes; the design then also gives how a developer starts the same one. A setup is never in "Areas the work may change". When the developer's tests need the service too and the workflow does not start it, the design says so as a difference in "The gate's workflow" (`Change needed: yes`), which already stops for the maintainer (ADR 0092); after a decision to change the design instead, the design cannot follow it, and says so (`not followed`), which stops again (ADR 0102). QA's tests start a service only from a setup in QA's folders, never from one in the developer's areas.
+Option 1. The design's template gets the column. What only QA's tests use lives in QA's folders, which only `qa` writes, or in the gate's workflow when the workflow starts the service. What the developer's own tests use too lives in the gate's workflow, which only the maintainer changes; the design then also gives how a developer starts the same one. A setup is never in "Areas the work may change". When the developer's tests need the service too and the workflow does not start it, the design says so as a difference in "The gate's workflow" (`Change needed: yes`), which already stops for the maintainer (ADR 0092); after a decision to change the design instead, the design cannot follow it, and says so (`not followed`), which stops again (ADR 0102). QA's tests start a service only from a setup in QA's folders, never from one in the developer's areas.
 
 ## Reasons
 
-- Both places are already protected by the gate, so the developer cannot change what QA's tests rely on, and no new check is needed.
+- Both places are already protected by the gate, so the developer cannot change QA's tests or the setup they keep in those places, and no new check is needed for them. A library version that a setup takes from a manifest the developer owns is not covered (see the consequences).
 - Writing it in the design makes the place visible to QA, to the developer, and to the comparison with the gate's workflow (ADR 0092).
 
 ## Consequences
