@@ -621,6 +621,94 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn('if [ "$BASE_REF" != "$DEFAULT_BRANCH" ]; then', second)
                 self.assertNotIn("uses:", second)
 
+    def test_watch_runs_once_a_day_on_its_schedule(self):
+        # ADR 0048 asks for at least a daily run; ADR 0114 keeps it at one.
+        crons = re.findall(r"^    - cron: '([^']*)'$", self.read("keyturn-watch.yml"), re.M)
+        self.assertEqual(len(crons), 1)
+        minute, hour, *rest = crons[0].split()
+        self.assertTrue(minute.isdigit() and hour.isdigit(), crons[0])
+        self.assertEqual(rest, ["*", "*", "*"])
+
+
+class GolangciLintInstallTest(unittest.TestCase):
+    """The gate workflow's "Install golangci-lint" step, run as written, with curl, go, and uname stood in (ADR 0113)."""
+
+    STEP = "      - name: Install golangci-lint\n"
+
+    @classmethod
+    def setUpClass(cls):
+        text = (HERE.parent / "workflows" / "keyturn-gate.yml").read_text(encoding="utf-8")
+        step = text.split(cls.STEP, 1)[1].split("\n      - name: ", 1)[0]
+        cls.env = dict(re.findall(r"^          ([A-Z0-9_]+): (\S+)$", step, re.M))
+        script = step.split("        run: |\n", 1)[1]
+        cls.script = textwrap.dedent(script)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        version = self.env["GOLANGCI_LINT_VERSION"]
+        name = f"golangci-lint-{version}-linux-amd64"
+        (self.root / name).mkdir()
+        (self.root / name / "golangci-lint").write_text("#!/bin/sh\n", encoding="utf-8")
+        self.archive = self.root / f"{name}.tar.gz"
+        subprocess.run(["tar", "-czf", str(self.archive), "-C", str(self.root), name], check=True)
+        self.digest = __import__("hashlib").sha256(self.archive.read_bytes()).hexdigest()
+        self.stub("curl", f'while [ "$#" -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done; cp "{self.archive}" "$out"')
+        self.stub("uname", "echo x86_64")
+        self.built, self.project = "go1.27.0", "go1.27.4"
+        self.stub("go", 'if [ "$1" = version ]; then echo "$2: $BUILT"; else echo "$PROJECT"; fi')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def stub(self, name: str, body: str) -> None:
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def run_step(self, sha256: str) -> tuple[subprocess.CompletedProcess, str]:
+        runner = self.root / "runner"
+        runner.mkdir(exist_ok=True)
+        github_path = self.root / "github_path"
+        github_path.write_text("", encoding="utf-8")
+        env = {"PATH": f"{self.bin}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner),
+               "GITHUB_PATH": str(github_path), "GOLANGCI_LINT_VERSION": self.env["GOLANGCI_LINT_VERSION"],
+               "GOLANGCI_LINT_SHA256": sha256, "BUILT": self.built, "PROJECT": self.project}
+        result = subprocess.run(["bash", "-e", "-c", self.script], env=env, capture_output=True, text=True)
+        return result, github_path.read_text(encoding="utf-8")
+
+    def test_the_version_and_its_checksum_are_pinned(self):
+        self.assertRegex(self.env["GOLANGCI_LINT_VERSION"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(self.env["GOLANGCI_LINT_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertNotIn("go install", self.script)
+
+    def test_a_matching_archive_is_installed(self):
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(added.strip().endswith(f"golangci-lint-{self.env['GOLANGCI_LINT_VERSION']}-linux-amd64"), added)
+
+    def test_a_checksum_that_does_not_match_stops_it(self):
+        result, added = self.run_step("0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(added, "")
+        self.assertFalse(list((self.root / "runner").rglob("golangci-lint-*/golangci-lint")))
+
+    def test_a_release_built_with_an_older_go_than_the_project_stops_it(self):
+        self.project = "go1.28.1"
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is built with go1.27, older than the project's go1.28", result.stderr)
+        self.assertEqual(added, "")
+
+    def test_another_machine_stops_it(self):
+        self.stub("uname", "echo aarch64")
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is for linux-amd64, not aarch64", result.stderr)
+        self.assertEqual(added, "")
+
 
 class PagesTest(unittest.TestCase):
     """The issues and comments are read past the first page (#118)."""

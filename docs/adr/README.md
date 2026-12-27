@@ -127,3 +127,5 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0109](0109-keyturn-s-own-ci.md) | keyturn's own CI runs every test on GitHub, and `main` requires one check, `checks`, that is never skipped | accepted |
 | [0110](0110-basedpyright-checks-the-python-types.md) | basedpyright checks the Python code's types in development, against Python 3.9, with a baseline | accepted |
 | [0111](0111-runtime-vulnerabilities-checked-in-the-provider-s-advisories.md) | A runtime's known vulnerabilities are checked in its provider's security advisories and in a vulnerability database, for the version in use and for the one chosen | accepted |
+| [0113](0113-golangci-lint-from-its-release-archive.md) | The gate's workflow installs golangci-lint from its release archive, at a pinned version and SHA-256 | accepted |
+| [0114](0114-keyturn-watch-runs-once-a-day-on-its-schedule.md) | keyturn watch runs once a day on its schedule | accepted |
