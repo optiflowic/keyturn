@@ -203,6 +203,6 @@ Applies when `git status --porcelain` prints anything before or after a step (st
 
 ## Notes
 
-- The gate checks the developer's commits for protected paths, suppressions, the test count, and the profile's checks (ADR 0028). It does not check skipped tests, coverage, the scope of the change against the design's areas, or security scans during the MVP; neither are a task's tokens, time, or number of changed files measured. The delivery report lists them as not verified.
+- The gate checks the developer's commits for protected paths, suppressions, the test count, and the profile's checks (ADR 0028). It does not check skipped tests, coverage, the scope of the change against the design's areas, or security scans yet (ADR 0104); neither are a task's tokens, time, or number of changed files measured. The delivery report lists them as not verified.
 - A developer who deliberately makes a commit that looks like another role's, and lists it in the state file, can get it past the gate after a resume. That is a known gap of the MVP (ADR 0029), closed by the sandbox.
 - Who runs each role (a subagent definition, a separate process) is set by the adapter for each tool, not by this skill.
