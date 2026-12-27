@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import cast
 
 GATE = Path(__file__).with_name("gate.py")
 
@@ -1261,6 +1262,13 @@ class GateTest(unittest.TestCase):
 class TaskRangeTest(unittest.TestCase):
     """The gate finds a task's base and the other roles' commits itself, as in CI (ADR 0043)."""
 
+    # The attributes GateTest's setUp sets, which the borrowed helpers use.
+    tmp: tempfile.TemporaryDirectory
+    root: Path
+    profiles: Path
+    env: dict[str, str]
+    base: str
+
     # The repository and its helpers are GateTest's; its tests are not run again here.
     tearDown, write_profile, git, put, commit, gate, assert_fails = (
         GateTest.tearDown, GateTest.write_profile, GateTest.git, GateTest.put, GateTest.commit, GateTest.gate,
@@ -1269,7 +1277,7 @@ class TaskRangeTest(unittest.TestCase):
     STEPS = ("spec", "design", "conventions", "implement", "qa", "security-review", "review", "deliver")
 
     def setUp(self):
-        GateTest.setUp(self)
+        GateTest.setUp(cast(GateTest, self))  # GateTest's setup, without inheriting its tests
         self.git("switch", "-q", "-c", "task/t1")
         self.lines: list[str] = []
         self.done: set[str] = set()
@@ -1587,12 +1595,15 @@ class ShippedProfiles(unittest.TestCase):
     """Every profile in keyturn's profiles/ is one the gate accepts, and has the README the roles read."""
 
     def test_every_shipped_profile_is_valid(self):
+        import importlib.machinery
         import importlib.util
-        spec = importlib.util.spec_from_file_location("gate_module", GATE)
+        loader = importlib.machinery.SourceFileLoader("gate_module", str(GATE))
+        spec = importlib.util.spec_from_loader("gate_module", loader)
+        assert spec is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module  # its dataclasses look their module up there
         try:
-            spec.loader.exec_module(module)
+            loader.exec_module(module)
         finally:
             del sys.modules[spec.name]
         folders = sorted(p for p in (GATE.parent.parent / "profiles").iterdir() if p.is_dir())

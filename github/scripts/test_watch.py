@@ -12,6 +12,7 @@ import textwrap
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -171,7 +172,7 @@ class WatchTest(unittest.TestCase):
                                   "timestamp": stamp(NOW - timedelta(minutes=minutes_ago))})
 
     def settings(self, **changes) -> watch.Settings:
-        values = dict(repository=REPO, start=self.start, vouched=self.vouched, checked_until=self.checked_until,
+        values: dict[str, Any] = dict(repository=REPO, start=self.start, vouched=self.vouched, checked_until=self.checked_until,
                       maintainer="maintainer", event_name=self.event_name, event=self.event, run_id=99,
                       run_url="https://github.com/owner/project/actions/runs/99", wait_seconds=0,
                       conditions=self.conditions)
@@ -261,8 +262,9 @@ class WatchTest(unittest.TestCase):
 
     def test_a_run_of_another_workflow_event_or_repository_does_not_count(self):
         merge, head = self.task_merge()
-        for changes in ({"path": ".github/workflows/other.yml"}, {"event": "push"},
-                        {"head_repository": {"full_name": "someone/project"}}):
+        variants: tuple[dict[str, Any], ...] = ({"path": ".github/workflows/other.yml"}, {"event": "push"},
+                                                {"head_repository": {"full_name": "someone/project"}})
+        for changes in variants:
             with self.subTest(changes=changes):
                 self.github.checks[head] = [self.gate_run(head, **changes)]
                 self.assert_found(self.watch(), "has no run from its pull request")
@@ -853,18 +855,22 @@ class GolangciLintInstallTest(unittest.TestCase):
         self.assertEqual(added, "")
 
 
+class Answering(watch.GitHub):
+    """GitHub, with one answer to every call, and the calls kept."""
+
+    def __init__(self, answer: str):
+        self.repository, self.answer, self.asked = "o/r", answer, []
+
+    def call(self, endpoint, *args):
+        self.asked.append((endpoint, args))
+        return self.answer
+
+
 class PagesTest(unittest.TestCase):
     """The issues and comments are read past the first page (#118)."""
 
-    def github(self, answer: str) -> watch.GitHub:
-        class Answering(watch.GitHub):
-            def __init__(self):
-                self.repository, self.asked = "o/r", []
-
-            def call(self, endpoint, *args):
-                self.asked.append((endpoint, args))
-                return answer
-        return Answering()
+    def github(self, answer: str) -> Answering:
+        return Answering(answer)
 
     def test_every_page_is_read(self):
         github = self.github(json.dumps([[{"id": 1}], [{"id": 2}, {"id": 3}]]))
