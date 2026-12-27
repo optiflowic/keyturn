@@ -1089,7 +1089,9 @@ def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: l
                     in_hunk = True
                 elif in_hunk and row[:1] in ("+", "-"):
                     changed.append(row)
-            if any(not re.match(r"[+-]- Status: ", row) for row in changed) or statuses_moved(root, parent, commit):
+            # A lone carriage return inside a row is a line break where the threat model is read (Markdown).
+            if (any(not re.match(r"[+-]- Status: ", row) or "\r" in row.removesuffix("\r") for row in changed)
+                    or statuses_moved(root, parent, commit)):
                 problems.append(f"{commit[:12]} (security-review): changes a line of {THREAT_MODEL} other than a \"Status\" line")
     if problems:
         raise SetupError(["the commits named as other roles' do not match the range: " + problem for problem in problems])
@@ -1379,5 +1381,13 @@ def main() -> int:
     return EXIT_PASS if passed else EXIT_FAIL
 
 
+def stop_on_signal(signum: int, _frame: object) -> None:
+    """SIGTERM and SIGHUP end the gate as Ctrl-C does, so that a running command's group is stopped and the worktrees are
+    removed: the commands run in sessions of their own, so these signals no longer reach them."""
+    raise KeyboardInterrupt(f"signal {signum}")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop_on_signal)
+    signal.signal(signal.SIGHUP, stop_on_signal)
     sys.exit(main())

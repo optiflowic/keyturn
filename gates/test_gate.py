@@ -1074,6 +1074,28 @@ class GateTest(unittest.TestCase):
                 self.assertIn('other than a "Status" line', result.stderr)
                 self.git("reset", "-q", "--hard", self.base)
 
+    def test_a_security_commit_may_not_move_a_status_line_or_hide_lines_behind_a_carriage_return(self):
+        self.put("keyturn/internal/threat-model.md", "## T-1\n- Status: planned\n## T-2\nnote\n")
+        self.base = self.commit("threat model")
+        self.put("keyturn/internal/security-review.md", "# Security review\n")
+        for text, why in (("## T-1\n## T-2\n- Status: planned\nnote\n", "a moved Status line"),
+                          ("## T-1\n- Status: verified\r## T-9\n## T-2\nnote\n", "a carriage return in a Status line")):
+            with self.subTest(why=why):
+                self.put("keyturn/internal/threat-model.md", text)
+                commit = self.commit(why)
+                result = self.gate("--others", f"security-review:{commit}")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('other than a "Status" line', result.stderr)
+                self.git("reset", "-q", "--hard", self.base)
+
+    def test_others_refuses_a_ref_whose_name_looks_like_a_hash(self):
+        qa = self.qa_commit()
+        self.git("branch", "abcdef1", self.base)
+        result = self.gate("--others", "qa:abcdef1")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("is not the start of a commit's hash", result.stderr)
+        self.assertNotEqual(qa[:7], "abcdef1")
+
     def test_others_takes_only_a_hexadecimal_hash(self):
         result = self.gate("--others", "qa:HEAD")
         self.assertEqual(result.returncode, 2)
