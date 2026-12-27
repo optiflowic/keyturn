@@ -42,7 +42,9 @@ In a few lines, in plain words:
 ## Results
 
 <!--
-One row per acceptance criterion of a requirement in this delivery that is not removed, in order, among the criteria this delivery builds (those added or changed since the last delivery you accepted, ADR 0122 in keyturn's `docs/adr/`), and every other criterion whose result is not "passed". On a first delivery, every criterion is one this delivery builds.
+One row per acceptance criterion of a requirement in this delivery that is not removed, in order, for:
+- each criterion this delivery builds: those added or changed since the last delivery merged (ADR 0122 in keyturn's `docs/adr/`), or, on a first delivery, every criterion;
+- each other criterion whose result is not "passed" now.
 - "Result" is one of: passed, failed, not met (accepted for this delivery), partly checked, not checked (QA's pass, fail, fail (accepted: <case>, by the maintainer's decision), partly tested, not tested), in the document language. For "not met (accepted for this delivery)", say under the criterion below which case is not met, and what the deliverable did in that case when it was last checked, at which commit, and that it was not checked again since, in plain words.
 - "Evidence" links to the criterion's heading below, and names its screenshots, or says "what we observed" when there are none.
 A criterion of a requirement outside this delivery is not listed here; say in "Summary" which requirements come in a later delivery.
@@ -55,7 +57,7 @@ A criterion of a requirement outside this delivery is not listed here; say in "S
 ### Checked again: criteria you accepted before
 
 <!--
-The criteria of earlier deliveries that this delivery does not change and that "passed" again, in one short table, in order: the tester ran their checks again on this version. They have no heading under "How each criterion was checked": "Evidence" links to their screenshots (for example, `[screenshot](evidence/<task>/ac-<n>-<what>.png)`), or says "what we observed: <in a few words>" when there are none. A criterion accepted before whose result is not "passed" now is in the table above, in full, never here.
+The criteria of earlier deliveries that this delivery does not change and that "passed" again, in one short table, in order: the tester ran their checks again on this version. They have no heading under "How each criterion was checked": "Evidence" links to their screenshots (for example, `[screenshot](evidence/<task>/ac-<n>-<what>.png)`), or says "what we observed: <in a few words>" when there are none. A criterion whose result is not "passed" now is in the table above, in full, never here, whatever an earlier delivery recorded for it.
 Delete this section on a first delivery, and when no such criterion is left; say in "Summary" how many criteria are in this table.
 -->
 
