@@ -124,12 +124,13 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0106](0106-delivery-size-counts-what-the-delivery-builds.md) | The size of a delivery counts the criteria it builds: on a change to accepted requirements, those added or changed since the last delivery merged | accepted |
 | [0107](0107-a-vouched-commit-has-one-parent.md) | A commit the maintainer vouches for passes `keyturn watch` only with one parent | accepted |
 | [0108](0108-reviews-and-back-translations-run-in-a-separate-process.md) | The reviews and the back-translations run in a separate process, started by a script that fixes how | accepted |
-| [0109](0109-keyturn-s-own-ci.md) | keyturn's own CI runs every test on GitHub, and `main` requires one check, `checks`, that is never skipped | accepted |
-| [0110](0110-basedpyright-checks-the-python-types.md) | basedpyright checks the Python code's types in development, against Python 3.9, with a baseline | accepted |
+| [0109](0109-keyturn-s-own-ci.md) | keyturn's own CI runs every test on GitHub, and `main` requires one check, `checks`, that is never skipped | accepted; the baseline among the files read by hand superseded by [0117](0117-the-type-check-has-no-baseline.md) |
+| [0110](0110-basedpyright-checks-the-python-types.md) | basedpyright checks the Python code's types in development, against Python 3.9, with a baseline | accepted; the baseline superseded by [0117](0117-the-type-check-has-no-baseline.md) |
 | [0111](0111-runtime-vulnerabilities-checked-in-the-provider-s-advisories.md) | A runtime's known vulnerabilities are checked in its provider's security advisories and in a vulnerability database, for the version in use and for the one chosen | accepted |
 | [0112](0112-the-checkpoint-also-leaves-out-earlier-passing-runs.md) | The maintainer's checkpoint also leaves out the passing runs that started before it, and may not be in the future | accepted |
 | [0113](0113-golangci-lint-from-its-release-archive.md) | The gate's workflow installs golangci-lint from its release archive, at a pinned version and SHA-256 | accepted |
 | [0114](0114-keyturn-watch-runs-once-a-day-on-its-schedule.md) | keyturn watch runs once a day on its schedule | accepted |
 | [0115](0115-a-draft-s-conditions-job-is-skipped-under-a-name-that-is-not-a-check-s.md) | On a draft pull request, the conditions job is skipped, under a name that is not a check's | accepted |
 | [0116](0116-state-commits-pushed-before-the-next-role-stop-or-script.md) | A state commit is pushed before the next role, stop, or script that needs `origin`, not right after it; `resume` leaves a newly recorded answer to that push | accepted |
+| [0117](0117-the-type-check-has-no-baseline.md) | The type check has no baseline: every finding fails | accepted |
 | [0122](0122-test-report-gives-criteria-accepted-before-in-one-table.md) | The client's test report gives the criteria accepted before, and passed again, in one short table | accepted |

@@ -359,8 +359,10 @@ class RunRoleTest(unittest.TestCase):
             "time.sleep(30)\n"), str(self.lock_path())], stdout=subprocess.PIPE, text=True)
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
-        self.assertEqual(holder.stdout.readline().strip(), "held")
-        holder.stdout.close()
+        stdout = holder.stdout
+        assert stdout is not None  # stdout=PIPE
+        self.assertEqual(stdout.readline().strip(), "held")
+        stdout.close()
         return holder
 
     def test_the_same_role_running_is_refused(self):

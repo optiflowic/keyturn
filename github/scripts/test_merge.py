@@ -11,6 +11,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 PUSHED = "2026-01-01T00:00:00Z"  # when the default branch's tip was pushed, in the fake activity
@@ -374,8 +375,9 @@ class MergeTest(unittest.TestCase):
         self.assert_refused(self.merge("--findings", number), "has no line of the gate")
         self.set_gate(self.gate_run("failure", {"keyturn gate": "success", "keyturn conditions": "failure"}))
         self.assert_refused(self.merge("--findings", str(self.run_ids)), "did not fail")
-        for changes in ({"head_branch": "task/other"}, {"path": ".github/workflows/other.yml"}, {"event": "push"},
-                        {"head_repository": {"full_name": "someone/project"}}):
+        variants: tuple[dict[str, Any], ...] = ({"head_branch": "task/other"}, {"path": ".github/workflows/other.yml"},
+                                                {"event": "push"}, {"head_repository": {"full_name": "someone/project"}})
+        for changes in variants:
             self.set_gate(self.gate_run("failure", **changes))
             self.assert_refused(self.merge("--findings", str(self.run_ids)), "is not a run of")
 
@@ -420,8 +422,10 @@ class MergeTest(unittest.TestCase):
         self.assert_refused(self.merge(), "the job keyturn conditions did not pass (no job")
 
     def test_a_run_of_another_workflow_event_or_repository_does_not_count(self):
-        for changes in ({"path": ".github/workflows/other.yml"}, {"event": "push"},
-                        {"head_repository": {"full_name": "someone/project"}}, {"head_sha": "0" * 40}):
+        variants: tuple[dict[str, Any], ...] = ({"path": ".github/workflows/other.yml"}, {"event": "push"},
+                                                {"head_repository": {"full_name": "someone/project"}},
+                                                {"head_sha": "0" * 40})
+        for changes in variants:
             with self.subTest(changes=changes):
                 self.set_gate(self.gate_run(**changes))
                 self.assert_pending(self.merge(), "have not finished (or not started)")

@@ -356,12 +356,12 @@ def check_head(head: list[tuple[int, str]], template: Template, state: StateFile
 
 def check_steps(lines: list[tuple[int, str]], template: Template, state: StateFile) -> list[str]:
     table_lines = [(number, line.strip()) for number, line in lines if line.strip().startswith("|")]
-    table = [(number, table_cells(line)) for number, line in table_lines]
-    if not table:
+    if not table_lines:
         return ["Steps: should have the steps table"]
     problems = [f'line {number}: "{line}" should start and end with |' for number, line in table_lines if table_cells(line) is None]
     if problems:
         return problems
+    table = [(number, cells) for number, line in table_lines if (cells := table_cells(line)) is not None]
     header_number, header = table[0]
     if header != template.table_header:
         return [f"line {header_number}: the table heading should be | {' | '.join(template.table_header)} |, not | {' | '.join(header)} |"]
@@ -775,9 +775,9 @@ def branch_state(root: Path, task: str, branches: list[str], template: Template)
 def list_one(root: Path, task: str, branches: list[str], template: Template, now: str, show_done: bool) -> bool:
     """Print one task under its heading, with its problems if it has any. Returns False if it has problems."""
     branch, state, note, problems = branch_state(root, task, branches, template)
-    if problems:
+    if problems or state is None:
         print(f"{task} ({branch}):")
-        for problem in problems:
+        for problem in problems or [f"{branch}: the state file could not be read"]:
             print(f"  error: {problem}")
         return False
     if state.fields["Status"] not in ("done", "closed") or show_done:

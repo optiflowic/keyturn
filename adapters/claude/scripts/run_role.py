@@ -54,6 +54,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import IO, Any
 
 SCRIPTS = Path(__file__).resolve().parent
 ADAPTER = SCRIPTS.parent
@@ -98,7 +99,7 @@ You run inside keyturn's `deliver`, as its `{role}` step. This is all you are gi
 {extra}"""
 SECURITY_EXTRA = """\
 - No commit in the range merges a default-branch parent (checked).
-- The gate has no scan results yet (no scan runs during the MVP).
+- The gate has no scan results yet (no profile names one, and the secret scan is not built, ADR 0104).
 """
 BACK_TRANSLATION_PROMPT = """\
 Translate the English text in <english> into the language whose code is {lang}.
@@ -282,7 +283,7 @@ class Lock:
 
     def __init__(self, path: Path):
         self.path = path
-        self.descriptor = None
+        self.descriptor: int | None = None
 
     def acquire(self) -> None:
         try:
@@ -480,7 +481,8 @@ class Run:
 def describe(denial: object) -> str:
     if not isinstance(denial, dict):
         return str(denial)[:200]
-    tool_input = denial.get("tool_input") if isinstance(denial.get("tool_input"), dict) else {}
+    raw = denial.get("tool_input")
+    tool_input = raw if isinstance(raw, dict) else {}
     detail = str(tool_input.get("command") or tool_input.get("file_path") or "")
     return f"{denial.get('tool_name')} {detail[:200]}".strip()
 
@@ -533,7 +535,7 @@ def session_gone(parent: int, claude_pid: int | None) -> bool:
     return False
 
 
-STATE = {"process": None, "tracker": None, "gh_config": None}
+STATE: dict[str, Any] = {"process": None, "tracker": None, "gh_config": None}
 
 
 def on_signal(number, _frame):
@@ -556,23 +558,26 @@ def unblock_signals() -> None:
     signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
 
 
-def feed(process: subprocess.Popen, prompt: str) -> None:
+def feed(stdin: IO[bytes], prompt: str) -> None:
     """Write the input from a thread of its own, so that a process that never reads it cannot hold the script."""
     try:
-        process.stdin.write(prompt.encode("utf-8"))
-        process.stdin.close()
+        stdin.write(prompt.encode("utf-8"))
+        stdin.close()
     except (BrokenPipeError, OSError, ValueError):
         pass
 
 
 def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> str:
     # No signal between the start and the record of the process, so a signal always finds it to stop.
+    if LOCK.descriptor is None:  # main takes the lock before any run
+        raise CannotStart("the role's lock is not held, so it was not started")
+    descriptor = LOCK.descriptor
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         STATE["gh_config"] = tempfile.mkdtemp(prefix="keyturn-role-gh-")
         process = subprocess.Popen(command(config, claude), cwd=repository, env=environment(STATE["gh_config"]),
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
-                                   pass_fds=(LOCK.descriptor,), preexec_fn=unblock_signals)
+                                   pass_fds=(descriptor,), preexec_fn=unblock_signals)
         STATE["process"], STATE["tracker"] = process, Tracker(process.pid)
     except OSError as error:
         cleanup()
@@ -580,14 +585,19 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
     finally:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
     tracker = STATE["tracker"]
-    threading.Thread(target=feed, args=(process, prompt), daemon=True).start()
+    stdin, stdout = process.stdin, process.stdout
+    if stdin is None or stdout is None:  # never, with stdin and stdout set to PIPE
+        stop(process, tracker)
+        cleanup()
+        raise CannotStart("claude started without the pipes to its input and output")
+    threading.Thread(target=feed, args=(stdin, prompt), daemon=True).start()
     current = Run(role, config)
     deadline = time.monotonic() + config["timeout_minutes"] * 60
     parent = os.getppid()
     claude_pid = os.environ.get("CLAUDE_PID", "")
     claude_pid = int(claude_pid) if claude_pid.isdigit() else None
     selector = selectors.DefaultSelector()
-    selector.register(process.stdout, selectors.EVENT_READ)
+    selector.register(stdout, selectors.EVENT_READ)
     buffer = b""
     try:
         while True:
@@ -606,7 +616,7 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
                 if process.poll() is not None:
                     break  # it ended, and something it started still holds its output open
                 continue
-            chunk = os.read(process.stdout.fileno(), 65536)
+            chunk = os.read(stdout.fileno(), 65536)
             if not chunk:
                 break
             buffer += chunk
@@ -622,7 +632,7 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
     finally:
         selector.close()
         stop(process, tracker)
-        process.stdout.close()
+        stdout.close()
         cleanup()
         if current.init:
             print(f"run_role: {role} ran in session {current.init.get('session_id')} "

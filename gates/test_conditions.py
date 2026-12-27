@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from typing import cast
 
 import test_gate
 
@@ -54,6 +56,13 @@ class ShownLinesTest(unittest.TestCase):
 class ConditionsTest(unittest.TestCase):
     """A task run to its end: the reports, the documents, and the client's acceptance (ADR 0046)."""
 
+    # The attributes GateTest's setUp sets, which the borrowed helpers use.
+    tmp: tempfile.TemporaryDirectory
+    root: Path
+    profiles: Path
+    env: dict[str, str]
+    base: str
+
     tearDown, write_profile, git, put, commit, assert_fails = (
         test_gate.GateTest.tearDown, test_gate.GateTest.write_profile, test_gate.GateTest.git, test_gate.GateTest.put,
         test_gate.GateTest.commit, test_gate.GateTest.assert_fails)
@@ -61,13 +70,13 @@ class ConditionsTest(unittest.TestCase):
 
     def state_text(self) -> str:
         """The gate test's state file, with the deliver row's "Commit" filled in, as deliver records it."""
-        text = test_gate.TaskRangeTest.state_text(self)
+        text = test_gate.TaskRangeTest.state_text(cast(test_gate.TaskRangeTest, self))  # borrowed, as above
         commit = getattr(self, "deliver_commit", None)
         return text.replace("| deliver | done | | | |", f"| deliver | done | | `{commit}` | |") if commit else text
     STEPS = test_gate.TaskRangeTest.STEPS + ("merge",)
 
     def setUp(self):
-        test_gate.GateTest.setUp(self)
+        test_gate.GateTest.setUp(cast(test_gate.GateTest, self))  # GateTest's setup, without inheriting its tests
         self.git("switch", "-q", "-c", "task/t1")
         self.lines: list[str] = []
         self.done: set[str] = set()
