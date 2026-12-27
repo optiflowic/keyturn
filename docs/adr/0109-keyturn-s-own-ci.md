@@ -1,6 +1,6 @@
 # 0109. keyturn's own CI runs every test on GitHub, and main requires one check that is never skipped
 
-- Status: accepted
+- Status: accepted; `.basedpyright/baseline.json` and `scripts/check_baseline.py` among the files read by hand superseded by [0117](0117-the-type-check-has-no-baseline.md): they no longer exist, and the type check no longer has a baseline that could grow or be rewritten
 - Date: 2026-12-26
 
 ## Context

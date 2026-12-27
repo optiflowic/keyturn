@@ -32,7 +32,7 @@ Paths below that start with `scripts/`, `references/`, `../`, or `../../` are re
 ## Outputs
 
 - With no task: the list of tasks that can be resumed, for the person who asked.
-- With a task: the task branch pushed to `origin` when it had commits that `origin` did not (step 3), the state file, updated for the resume and committed on the task branch, and the task continued from its step. Or, when it cannot continue, a short message saying why and, if known, when it can.
+- With a task: the task branch pushed to `origin` when it had commits that `origin` did not (step 3; a client's answer after a stop that reached `origin` goes with `deliver`'s next push), the state file, updated for the resume and committed on the task branch, and the task continued from its step. Or, when it cannot continue, a short message saying why and, if known, when it can.
 
 ## Procedure
 
@@ -44,7 +44,7 @@ The helper script `scripts/task_state.py` checks state files and lists task bran
 
 ### 1. Bring the branches up to date
 
-Run `git remote`. If it prints nothing, there is no remote: only this machine's task branches can be seen, so say so when you report. Otherwise run `git fetch --all --prune`. If that fails (for example, no network), say that tasks pushed from another machine may be missing or out of date, and go on with what is there.
+Run `git remote`. If it prints nothing, there is no remote: only this machine's task branches can be seen, so say so when you report. Otherwise run `git fetch --all --prune`. If that fails (for example, no network), say that tasks pushed from another machine may be missing or out of date, and go on with what is there (item 4 of step 3 then pushes first).
 
 ### 2. With no task named: list the tasks, then stop
 
@@ -62,12 +62,7 @@ Run `task_state.py list`. Tell the person, in their language, which tasks can co
    - `status: done`: there is nothing to resume, but its last commits may not have reached `origin`, and its pull request may not be merged: do items 2 to 4, then the merge below ("A done task"), and stop.
 2. Run `git status --porcelain`. If it prints anything, stop and ask the person what to do with those changes; never discard them.
 3. Run `git switch task/<task>` (this creates the local branch from the remote one when only the remote one exists). If `list` printed `note: task/<task> is behind <remote>/task/<task>; fast-forward it before resuming`, run `git merge --ff-only <remote>/task/<task>`.
-4. **Push what only this branch has** (ADR 0044), before anything else, so that the work is on `origin` whatever happens next: a push of the last step, or of the stop, may have failed, or the session may have ended before it. Run `git rev-parse --verify --quiet refs/remotes/origin/task/<task>`.
-   - It prints a commit, and `git rev-list --count refs/remotes/origin/task/<task>..HEAD` prints more than 0: run `task_branch.py push <task>`, and then, for a task that is not done, `task_branch.py open <task>` (a pull request that could not be opened earlier is opened now). The push is a fast-forward (`list` stopped on a branch that diverged), and the script never forces it.
-   - It prints nothing: `task/<task>` is not on `origin`. For a task that is not done (its first push failed), run the two commands as above. For a done task, push nothing: its branch may have been deleted after the merge; say that it is not on `origin`.
-   - Otherwise there is nothing to push. For a task that is neither done nor closed, still run `task_branch.py open <task>`: the pull request may never have been opened (a push that worked, followed by an `open` that failed or did not run), and `open` opens it the first time and only updates its description after that.
-   - If a command exits other than 0, or the tool you run in does not let it run (a permission rule, the tool's own check of the command, or the person declining it; never run it another way), stop: record nothing, and tell the person, in their language, the script's message, that the work is committed on the local branch and nothing is lost, and that the maintainer settles it (no network or no `gh`: they fix it and resume the task again; a pull request that was closed or merged, or a task branch that moved on `origin`: as keyturn's `github/README.md` says). Never push with another command, and never with force.
-   - Then, unless a command above failed or the done task's branch is not on `origin`, post the reviews as `deliver`'s "Pushing" says ("Posting the reviews" in `../deliver/references/pushing.md`), done or not, so that a post that failed earlier is made now. A failed post does not stop the resume: tell the person its message (ADR 0045).
+4. **Push what only this branch has** (ADR 0044), before anything else, unless the stop reached `origin` and only the client's answer came after it (ADR 0116): read `references/pushing-first.md` and follow it. When it left the push to `deliver` and this skill then stops or waits without committing the resume, follow it again first.
 
 **A done task.** After items 2 to 4 (for a done task from before 0.15.0, which has no `merge` row, a person merges it: say so, and stop), find the default branch (`git symbolic-ref --short refs/remotes/origin/HEAD`) and run `task_state.py unmerged <default branch>`. If it does not list `task/<task>`, say that the task is done and merged, and stop. If it lists it, the merge step finished the task but did not merge it (the push or the session failed before `merge.py`, ADR 0042): run `merge.py <task> --wait-minutes 9`, and nothing else, again on exit 3 (the checks have not finished) up to six calls in all, as item 3 of the `merge` step (`../deliver/references/step-merge.md`) says. Exit 0: say that it is merged, with the pull request's URL. Exit 4: it is merged, but not as checked: commit nothing, tell the person the script's message, and stop. Exit 1 or 2, or a sixth exit 3: record the stop as item 3 of the `merge` step (`../deliver/references/step-merge.md`) says (the `merge` row back to `in progress`, `Status: stopped`, waiting for the maintainer, with the script's message), or, on exit 5 (the gate failed in CI), as item 1 of `../deliver/references/ci-gate-failed.md` says, commit and push the state file as its "Stopping" says, tell the person the message, and stop. Never merge another way.
 
