@@ -707,7 +707,9 @@ class WorkflowTest(unittest.TestCase):
     @staticmethod
     def job_name(block: str, draft: bool) -> str:
         """A job's name as GitHub evaluates it for a job that runs, for the two forms of expression the template uses."""
-        written = re.search(r"^    name: (.*)$", block, re.M).group(1)  # type: ignore[union-attr]
+        found = re.search(r"^    name: (.*)$", block, re.M)
+        assert found is not None, block  # every job of the template has a name
+        written = found.group(1)
 
         def evaluate(match: re.Match) -> str:
             form = re.fullmatch(r"github\.event\.pull_request\.draft && '([^']*)' \|\| '([^']*)'", match.group(1))
@@ -731,7 +733,9 @@ class WorkflowTest(unittest.TestCase):
                 # Not a draft: exactly the required check's name. A draft: never it, evaluated or not.
                 self.assertEqual(self.job_name(block, draft=False), check)
                 self.assertEqual(self.job_name(block, draft=True), f"{check} (draft, not checked)")
-                self.assertNotEqual(re.search(r"^    name: (.*)$", block, re.M).group(1), check)  # type: ignore[union-attr]
+                written = re.search(r"^    name: (.*)$", block, re.M)
+                assert written is not None, block
+                self.assertNotEqual(written.group(1), check)
                 self.assertNotIn("always()", block)  # a later step that runs anyway could pass a draft's job
                 steps = block.split("    steps:\n", 1)[1]
                 first = steps.split("\n      - ", 1)[0]
