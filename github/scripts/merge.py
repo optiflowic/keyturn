@@ -293,7 +293,7 @@ def gate_state(root: Path, head: str, moved: datetime | None = None) -> tuple[st
     item, by_name = newest_gate_run(root, head)
     check_run_after(item, moved)
     state, why = run_state(root, item, CHECKS, by_name)
-    if state == "failed":
+    if state == "failed" and item is not None:  # a failed state always comes from a run
         refuse_failed_gate(root, head, item, by_name.get(GATE))
     return state, why
 

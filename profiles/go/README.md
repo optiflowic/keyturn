@@ -48,7 +48,7 @@ Go modules have no install scripts: `go get`, `go mod download`, `go build`, and
 - boundaries between parts with `depguard` (which package may import which);
 - forbidden patterns with `forbidigo` (calls the design or the threat model forbids).
 
-Every file named under `protected` in `profile.json` may change only in the standards role's commits: the `golangci-lint` configs (`.golangci.yml`, `.yaml`, `.toml`, `.json`), `staticcheck.conf`, and Semgrep rule files (`.semgrep.yml`, `.semgrep.yaml`, `.semgrep/`), wherever they are in the repository. A config `conventions` writes under any other name stops the gate (the commit changes a path a `conventions` commit may not), so write the rules only in these files. The gate does not run Semgrep during the MVP: a rule only Semgrep can express is not enforced yet, and is listed in `conventions.md` as waiting.
+Every file named under `protected` in `profile.json` may change only in the standards role's commits: the `golangci-lint` configs (`.golangci.yml`, `.yaml`, `.toml`, `.json`), `staticcheck.conf`, and Semgrep rule files (`.semgrep.yml`, `.semgrep.yaml`, `.semgrep/`), wherever they are in the repository. A config `conventions` writes under any other name stops the gate (the commit changes a path a `conventions` commit may not), so write the rules only in these files. The gate does not run Semgrep: a rule only Semgrep can express is not enforced yet, and is listed in `conventions.md` as waiting.
 
 ## Files the deliverable writes when it runs
 

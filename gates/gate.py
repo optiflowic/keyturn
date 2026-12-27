@@ -54,6 +54,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -606,7 +607,7 @@ def accepted_adrs(root: Path, base: str) -> Allowed:
     for name in filter(None, listing.split("\0")):
         match = re.fullmatch(r"(\d{4})-.*\.md", name)
         text = file_at(root, base, f"{ADR_DIR}/{name}") if match else None
-        if not text:
+        if not match or not text:
             continue
         header = re.split(r"^## ", text, maxsplit=1, flags=re.M)[0]
         if re.search(r"^- Status: accepted\s*$", header, re.M):
@@ -726,8 +727,13 @@ class Trees:
         """With `names`, the folders' names under `temp`: one name (and no base) for a head alone, called "head"."""
         self.root, self.timeout = root, timeout
         self.paths, self.homes = {}, {}
-        for key, name, commit in zip(("head",) if len(names) == 1 else ("base", "head"), names,
-                                     (head,) if len(names) == 1 else (base, head)):
+        if len(names) == 1:
+            trees = [("head", names[0], head)]
+        elif base is None:
+            raise ValueError("Trees: two trees need a base")
+        else:
+            trees = [("base", names[0], base), ("head", names[1], head)]
+        for key, name, commit in trees:
             self.paths[key] = temp / name
             git(root, "worktree", "add", "--detach", "--quiet", str(self.paths[key]), commit)
             # A home folder of its own for each worktree, empty at the start, so that what one leaves there cannot help another.
@@ -822,13 +828,15 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
     a check that never ran has no result to compare, and a timeout may pass on a second run for other reasons."""
     by_path = {part.path: part for part in parts}
     scans = {(part.path, name) for part in parts for name in part.profile["scans"].values() if name is not None}
-    failing = [result for result in results if not result.passed and (result.part, result.check) not in scans
+    failing = [result for result in results if result.part is not None and not result.passed
+               and (result.part, result.check) not in scans
                and not trees.prepare("head", by_path[result.part])
                and not result.details[0].startswith("exit 124:")]
     if not failing:
         return
     removed = [path for path in filter(None, git(trees.paths["head"], "ls-files", "-z").split("\0")) if in_qa(path, qa)]
-    failing = [result for result in failing if any(by_path[result.part].contains(path) for path in removed)]
+    failing = [result for result in failing
+               if result.part is not None and any(by_path[result.part].contains(path) for path in removed)]
     if not failing:
         return
     again = Trees(root, None, head, temp, trees.timeout, names=("without-qa",))
@@ -1061,7 +1069,7 @@ def documents_commit(root: Path, base: str, head: str, others: dict[str, str]) -
 
 
 def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: list[str], configs: list[str],
-                 evidence: list[str], scan_ignores: list[str] = ()) -> None:
+                 evidence: list[str], scan_ignores: Sequence[str] = ()) -> None:
     """Stop unless each commit named as another role's is in the range and changes only what that role may write (ADR 0029).
 
     A scan's ignore and allow files are no role's, whatever a role's paths cover (QA's folders, or a config that is
@@ -1343,7 +1351,7 @@ def main() -> int:
 
     try:
         base_rev, others = args.base, args.others
-        if args.task is not None:
+        if args.task is not None and args.default_branch is not None:  # the parser refuses --task without it
             base_rev, others = task_range(repo_root(), args.task, args.default_branch, args.head, args.documents_vouched)
         task = args.task if args.task is not None else args.evidence_task
         base, head, results, versions, gaps = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)

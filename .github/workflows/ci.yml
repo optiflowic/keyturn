@@ -121,28 +121,20 @@ jobs:
         run: |
           python -m pip install --no-deps --only-binary :all: --require-hashes -r scripts/ci/requirements-typecheck.txt
       - name: Type-check the Python code against Python 3.9
-        # pyrightconfig.json and the baseline of the findings older than ADR 0110, .basedpyright/baseline.json.
+        # pyrightconfig.json, with no baseline: every finding fails (ADR 0117).
         run: basedpyright
-      - name: Check that the baseline is up to date
-        # basedpyright rewrites the baseline when findings in it are gone: that rewrite must be committed.
+      - name: Check that no baseline came back
+        # basedpyright would read one, and let the findings it holds through (ADR 0117).
         run: |
-          git diff --exit-code -- .basedpyright/baseline.json || {
-            echo "::error::.basedpyright/baseline.json is out of date: run basedpyright and commit the baseline it writes"
+          if [ -e .basedpyright/baseline.json ]; then
+            echo "::error::.basedpyright/baseline.json is back: fix the findings instead (ADR 0117)"
             exit 1
-          }
-      - name: Check that the baseline did not grow
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          base=$(mktemp)
-          if git cat-file -e "$BASE:.basedpyright/baseline.json" 2>/dev/null; then
-            git show "$BASE:.basedpyright/baseline.json" > "$base"
-          else
-            rm "$base"
           fi
-          python3 scripts/check_baseline.py "$base" .basedpyright/baseline.json
+          # A baseline at another path, named in the config, would be read the same way.
+          if grep -q baselineFile pyrightconfig.json; then
+            echo "::error::pyrightconfig.json names a baseline file: fix the findings instead (ADR 0117)"
+            exit 1
+          fi
 
   validate:
     name: plugin
