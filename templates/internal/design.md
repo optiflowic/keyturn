@@ -232,11 +232,13 @@ How this design compares with the project's .github/workflows/keyturn-gate.yml, 
 - Change needed: "none" only when every row agrees.
 - Maintainer's decision: only after the maintainer decided that the design changes instead of the workflow (ADR 0102 in keyturn): the time of its resume line, and whether design followed it, or why not. Delete the line otherwise.
 - "The change": only when one is needed: a diff ready to apply, and which decision needs each part of it. Never a change to what makes the workflow a check. Delete the heading otherwise.
+- Changed for this task: only after the maintainer made a change this section asked for in this task, once every row agrees again: what it did, in plain words, and for which decisions. Kept on every later run. Delete the line otherwise.
 -->
 
 - Compared with: <blob `full hash` on the default branch, on YYYY-MM-DD | nothing: why>
 - Change needed: <none | yes | not known>
 - Maintainer's decision of <YYYY-MM-DDTHH:MMZ>: <followed | not followed: why>
+- Changed for this task: <what the change did, in one line>, for <the decisions that needed it>
 
 | What | This design | The workflow |
 |---|---|---|
