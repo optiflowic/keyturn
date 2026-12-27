@@ -21,6 +21,8 @@ Option 1. `resume` records ` (back to implement, by the maintainer's decision: <
 
 When the gate cannot run on that rerun, the task stops as for `cannot run`, and the decision ends: the gate's lines after the cause is put right are new, so the maintainer decides on them again. A decision acts once: after the state commit that sends the work back, it triggers nothing in a later round.
 
+The decision is the only one of its resume, by the maintainer's decision. `resume` records nothing when another decision (an acceptance of a criterion, its withdrawal, or a request, ADR 0101) comes with it, and asks for each one in a resume of its own. Otherwise an acceptance recorded with it while the current step is `qa` would apply only in the next round's `implement`, which may stop again.
+
 For `gate after implement: cannot run`, there is no such decision. The maintainer puts the cause right (for example, installs a tool), and a plain resume runs the gate again.
 
 ## Reasons
@@ -32,5 +34,6 @@ For `gate after implement: cannot run`, there is no such decision. The maintaine
 ## Consequences
 
 - `resume` lists twenty-one decisions.
+- To send the work back and also accept a criterion, withdraw an acceptance, or make a request, the maintainer resumes the task once for each.
 - The stop now has a way out without editing the state file, and a plain resume still stops again, as before.
 - A task can reach the rework limit from this stop. The maintainer then decides on more rounds, as for any other round.
