@@ -30,6 +30,7 @@ Option 2, replacing in ADR 0048 only the sentence "the checkpoint moves only whe
 - The maintainer who sets the checkpoint has looked at everything before it, the reset included: that is what the variable already means. Requiring a tip they chose to remove helps nothing.
 - Nothing an agent can do moves the checkpoint: the agents' token cannot change repository variables, a passing run on a task branch is not a run of the default branch, and a task's state file is not read by the watch.
 - What happens after the checkpoint is found as before, by the activity and by the next passing run, so the guard is as strong as it was for everything the maintainer did not look at.
+- Between the checkpoint and the first passing run after it, no passing run is required: the activity, read from the checkpoint with the usual hour of overlap, still lists any reset in that time, and step 4 of the recovery (a run started by hand that must pass) makes that first passing run at once.
 - Refusing a time in the future keeps a mistyped year from turning off the activity and the ancestor check for that long.
 
 ## Consequences

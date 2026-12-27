@@ -9,9 +9,9 @@ It reads these from the environment, which GitHub Actions sets: GITHUB_REPOSITOR
 GITHUB_EVENT_PATH, GITHUB_RUN_ID, GITHUB_SERVER_URL, GH_TOKEN (the workflow's GITHUB_TOKEN), and the repository
 variables the workflow passes on, which the agents' token cannot change: KEYTURN_VOUCHED (the full SHAs of the
 maintainer's own commits on the default branch, separated by spaces, commas, or new lines), KEYTURN_CHECKED_UNTIL (an
-ISO 8601 time, never in the future; the activity up to it, and the passing runs that started before it, were looked at by
-the maintainer), and KEYTURN_MAINTAINER (the GitHub account the
-issue mentions; a run without it fails, since what it found would reach nobody).
+ISO 8601 time, never in the future; the activity up to it, and the passing runs that started before it, were looked at
+by the maintainer), and KEYTURN_MAINTAINER (the GitHub account the issue mentions; a run without it fails, since what it
+found would reach nobody).
 
 Each run checks, and fails on any of these:
   - every commit on the default branch's first-parent history after SHA, up to the tip: each passes only when it is
@@ -411,15 +411,16 @@ class Watch:
         runs.sort(key=lambda item: when(item["run_started_at"]), reverse=True)
         # A passing run that started before the maintainer's checkpoint is never the one the tip must contain: the
         # maintainer looked at everything up to it, a reset of the default branch included (ADR 0112).
-        # Every run here has a start time (the others were left out above); `or` only satisfies the type check.
-        checked_until = self.settings.checked_until
         on_default = next((item for item in runs if item.get("head_branch") == self.default
-                           and not (checked_until and (when(item["run_started_at"]) or checked_until) < checked_until)),
-                          None)
+                           and not self.before_checkpoint(item)), None)
         moments = [self.settings.checked_until] if self.settings.checked_until else []
         if runs:
             moments.append(when(runs[0]["run_started_at"]) - ACTIVITY_OVERLAP)
         return (max(moments) if moments else None), on_default
+
+    def before_checkpoint(self, item: dict) -> bool:
+        checked_until, started = self.settings.checked_until, when(item.get("run_started_at"))
+        return checked_until is not None and started is not None and started < checked_until
 
     def check_activity(self) -> None:
         since, last_on_default = self.checkpoint()
