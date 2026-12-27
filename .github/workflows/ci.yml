@@ -130,6 +130,11 @@ jobs:
             echo "::error::.basedpyright/baseline.json is back: fix the findings instead (ADR 0117)"
             exit 1
           fi
+          # A baseline at another path, named in the config, would be read the same way.
+          if grep -q baselineFile pyrightconfig.json; then
+            echo "::error::pyrightconfig.json names a baseline file: fix the findings instead (ADR 0117)"
+            exit 1
+          fi
 
   validate:
     name: plugin

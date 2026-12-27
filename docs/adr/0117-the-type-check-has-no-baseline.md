@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-28
-- Supersedes: in [0110](0110-basedpyright-checks-the-python-types.md), the baseline (`.basedpyright/baseline.json`) and the two checks of it in CI (that it is up to date, and that it does not grow, `scripts/check_baseline.py`); in [0109](0109-keyturn-s-own-ci.md), `.basedpyright/baseline.json` and `scripts/check_baseline.py` among the files a change to is read by hand, since they no longer exist
+- Supersedes: in [0110](0110-basedpyright-checks-the-python-types.md), the baseline (`.basedpyright/baseline.json`) and the two checks of it in CI (that it is up to date, and that it does not grow, `scripts/check_baseline.py`); in [0109](0109-keyturn-s-own-ci.md), `.basedpyright/baseline.json` and `scripts/check_baseline.py` among the files a change to is read by hand, since they no longer exist, and its sentence that a baseline that grew or was rewritten fails the type check
 
 ## Context
 
@@ -28,7 +28,7 @@ Option 2.
 ## Reasons
 
 - With no baseline, a new finding is never let through, the case ADR 0110 left open is gone, and CI has two checks fewer.
-- The step that refuses a baseline costs a second, and keeps `--writebaseline` from undoing this quietly.
+- The step that refuses a baseline costs a second, and keeps `--writebaseline` from undoing this quietly, at the default path or at one `pyrightconfig.json` names (`baselineFile`).
 - Fixing the findings where the input can be wrong turns a traceback into a message, as `docs/pre-pr-checklist.md` asks of the scripts.
 
 ## Consequences
