@@ -27,6 +27,10 @@ TOOLS = {
     "reviewer": FILE_TOOLS,
     "pm-delivery": FILE_TOOLS,
 }
+# The model each role runs on (ADR 0035): a change to one is a decision, not a typo.
+MODELS = {"architect": "opus", "developer": "sonnet", "pm-delivery": "opus", "pm": "opus", "qa": "sonnet",
+          "reviewer": "opus", "security": "opus", "standards": "sonnet"}
+PLUGIN_NAME = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"]
 SKILLS = {
     "pm": ["keyturn:spec"],
     "architect": ["keyturn:design"],
@@ -74,7 +78,7 @@ class AgentDefinitions(unittest.TestCase):
                 fields = frontmatter(path)
                 self.assertEqual(fields.get("name"), path.stem)
                 self.assertTrue(fields.get("description"))
-                self.assertIn(fields.get("model"), {"opus", "sonnet"})
+                self.assertEqual(fields.get("model"), MODELS[path.stem])
                 tools = [t.strip() for t in fields.get("tools", "").split(",") if t.strip()]
                 self.assertEqual(tools, TOOLS[path.stem])
                 self.assertNotIn("disallowedTools", fields)
@@ -95,7 +99,7 @@ class AgentDefinitions(unittest.TestCase):
                 self.assertEqual(skills, SKILLS[path.stem])
                 for name in skills:
                     plugin, _, skill = name.partition(":")
-                    self.assertEqual(plugin, "keyturn", "a bare name can load another skill")
+                    self.assertEqual(plugin, PLUGIN_NAME, "a bare name can load another skill")
                     self.assertTrue((ROOT / "skills" / skill / "SKILL.md").is_file(), name)
 
 
