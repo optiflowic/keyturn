@@ -1,8 +1,8 @@
 # 0120. The gate installs each scanner from a release it pins, checked on every run
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-28
-- Supersedes: in [0104](0104-security-scans-in-the-profiles-and-the-gate.md), from "The scanner": that the profile fixes no version for a scanner, that its `install` text says how its download is verified, and that the gate does not install it yet; from its Consequences and the work left to the scans' pull requests: that each scan's pull request decides the version, its check, and how the tool is installed in CI. In [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md), as amended by 0104: the list of profile fields (adds `scanners`). Once accepted, the status lines of 0104 and 0089 name these parts.
+- Supersedes: in [0104](0104-security-scans-in-the-profiles-and-the-gate.md), from "The scanner": that the profile fixes no version for a scanner, that its `install` text says how its download is verified, and that the gate does not install it yet; from its Consequences and the work left to the scans' pull requests: that each scan's pull request decides the version, its check, and how the tool is installed in CI. In [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md), as amended by 0104: the list of profile fields (adds `scanners`).
 
 ## Context
 
@@ -25,7 +25,7 @@ What constrains it:
 
 ## Decision
 
-Option 3, once accepted.
+Option 3, by the maintainer's decision.
 
 - **Where the pins live.** A profile's new field `scanners` pins each scanner its scan checks run. For each one it gives the version, the archive's URL, and its SHA-256 for each platform the release has, out of linux-amd64, linux-arm64, darwin-amd64, and darwin-arm64. A check names a pinned scanner by its name, and the gate puts that copy's full path in its place. The gate's own secret scan, which no profile owns, has its pin in a file of the gate's (`gates/scanners.json`). The pins are in keyturn, not in the project, so no agent's branch changes them.
 - **Installing and checking.** The gate keeps only the downloaded archives, in its cache folder (`~/.cache/keyturn-gate/scanners/`, or under `XDG_CACHE_HOME`, ADR 0089). On every run, it checks the archive against the pinned SHA-256 and unpacks it into a new folder of that run, which no check has written to. A cached archive that the checks changed fails its checksum and is downloaded again. A missing pin for the machine's platform, a failed download, or a wrong checksum stops the gate with exit 2, and the scan is never reported as passed. A run with every archive in the cache needs no network.
