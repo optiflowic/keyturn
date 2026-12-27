@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1673,6 +1674,39 @@ class ShippedProfiles(unittest.TestCase):
                 profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
                 self.assertEqual(module.profile_problems(folder.name, profile), [])
                 self.assertTrue((folder / "README.md").is_file())
+
+    def test_react_spa_finds_vitest_s_fails_in_every_form_but_not_a_plain_name(self):
+        profile = json.loads((GATE.parent.parent / "profiles" / "react-spa" / "profile.json").read_text(encoding="utf-8"))
+        patterns = [re.compile(pattern) for pattern in profile["suppressions"]]
+        found = [
+            "it.fails('rejects', () => {})",
+            "test.fails(\"rejects\", async () => {})",
+            "test.concurrent.fails('rejects', () => {})",
+            "describe.concurrent.fails(`rejects`, () => {})",
+            "test .concurrent . fails('rejects', () => {})",
+            "test.skipIf(process.env.CI).fails('rejects', () => {})",
+            "test.fails.each([1, 2])('rejects %i', () => {})",
+            "suite.fails('rejects', () => {})",
+            "myTest.fails('rejects', () => {})",  # a test function from test.extend
+            "  .fails('rejects', () => {})",  # a chain continued on a new line
+            "  .fails",
+            "it['fails']('rejects', () => {})",
+            "const { fails } = test",
+        ]
+        for line in found:
+            with self.subTest(found=line):
+                self.assertTrue(any(pattern.search(line) for pattern in patterns))
+        plain = [
+            "if (job.fails) {",
+            "const count = result.fails;",
+            "expect(check.fails()).toBe(true)",
+            "retry.fails = 0",
+            "await api.fails(3)",
+            "const fails = runs.filter((run) => !run.ok)",
+        ]
+        for line in plain:
+            with self.subTest(plain=line):
+                self.assertFalse(any(pattern.search(line) for pattern in patterns))
 
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")

@@ -37,7 +37,7 @@ Everything this skill needs is in this file, the files in its `references/` fold
 
 ## Outputs
 
-All committed on the current branch (with `deliver`, that is the task's branch): in one commit, followed by one commit for each fix the gate's runs need (step 8). This skill does not create or switch branches, and does not push.
+All committed on the current branch (with `deliver`, that is the task's branch): in one commit, followed by one commit for each fix the gate's runs need (step 8), or in one commit after a squash that step allows. This skill does not create or switch branches, and does not push.
 
 - Tests, only in the folders listed under "QA's tests" in `design.md`.
 - `keyturn/internal/test-report.md`, always in English.
