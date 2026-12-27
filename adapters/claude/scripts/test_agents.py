@@ -3,7 +3,7 @@
 `claude plugin validate --strict .` checks that the definitions load. These tests
 check what it does not: that every definition is listed in `plugin.json`, that a
 preloaded skill is named the only way that loads keyturn's own skill, and that
-each subagent's tools are the ones ADR 0035 gives it.
+each subagent's tools and model are the ones ADR 0035 gives it.
 """
 
 import fnmatch
@@ -30,7 +30,6 @@ TOOLS = {
 # The model each role runs on (ADR 0035): a change to one is a decision, not a typo.
 MODELS = {"architect": "opus", "developer": "sonnet", "pm-delivery": "opus", "pm": "opus", "qa": "sonnet",
           "reviewer": "opus", "security": "opus", "standards": "sonnet"}
-PLUGIN_NAME = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"]
 SKILLS = {
     "pm": ["keyturn:spec"],
     "architect": ["keyturn:design"],
@@ -99,7 +98,7 @@ class AgentDefinitions(unittest.TestCase):
                 self.assertEqual(skills, SKILLS[path.stem])
                 for name in skills:
                     plugin, _, skill = name.partition(":")
-                    self.assertEqual(plugin, PLUGIN_NAME, "a bare name can load another skill")
+                    self.assertEqual(plugin, "keyturn", "a bare name can load another skill")
                     self.assertTrue((ROOT / "skills" / skill / "SKILL.md").is_file(), name)
 
 
