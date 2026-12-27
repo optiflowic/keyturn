@@ -1685,6 +1685,8 @@ class ShippedProfiles(unittest.TestCase):
             "describe.concurrent.fails(`rejects`, () => {})",
             "test .concurrent . fails('rejects', () => {})",
             "test.skipIf(process.env.CI).fails('rejects', () => {})",
+            "test.runIf(isCI()).fails(name, () => {})",  # one call nested in a modifier's arguments
+            "test.skipIf(a(b), c(d)).fails(name, () => {})",
             "test.fails.each([1, 2])('rejects %i', () => {})",
             "suite.fails('rejects', () => {})",
             "myTest.fails('rejects', () => {})",  # a test function from test.extend
@@ -1703,6 +1705,8 @@ class ShippedProfiles(unittest.TestCase):
             "retry.fails = 0",
             "await api.fails(3)",
             "const fails = runs.filter((run) => !run.ok)",
+            # not found, as the profile's README says: a test function held in a variable, with no string first
+            "myTest.fails(name, () => {})",
         ]
         for line in plain:
             with self.subTest(plain=line):

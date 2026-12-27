@@ -139,7 +139,7 @@ Check that:
 
 Commit the tests, the report, and the screenshots together, with a message such as `test(qa): test delivery 1 against its acceptance criteria`. This is the step's checkpoint: a rerun starts from these files.
 
-Then run the gate on your commits, as the gate after the next `implement` will run it on them (ADR 0064 in keyturn's `docs/adr/`): read `references/running-the-gate.md` and follow its numbered items, which say which of its findings are yours, how you fix them, and when you stop (after at most three runs of the gate).
+Then run the gate on your commits, as the gate after the next `implement` will run it on them (ADR 0064 in keyturn's `docs/adr/`): read `references/running-the-gate.md` and follow its numbered items, which say which of its findings are yours, how you fix them, and when you stop (after at most three runs of the gate, and one more after a squash it allows).
 
 ### 9. Report
 
