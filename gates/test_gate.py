@@ -186,9 +186,9 @@ class GateTest(unittest.TestCase):
         self.assert_fails(self.gate("--timeout-minutes", "0.08"), "FAIL slow-scan [app]: exit 124")
         pid = int(pid_file.read_text())
         for _ in range(50):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+            # Gone, or a zombie that nothing has reaped yet (the parent was killed with it).
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            if not state or state.startswith("Z"):
                 break
             time.sleep(0.1)
         else:
