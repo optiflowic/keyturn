@@ -111,8 +111,8 @@ How to open a pull request and pace CodeRabbit's reviews: read "CodeRabbit rate 
 
 This file describes the repository as of phase 2. When a phase adds a folder, a tool, or a check, update "Where things live" and "Before opening a pull request" here, and `docs/trying-locally.md`, in the same pull request.
 
-Every session loads this file, and every run of a role loads its `SKILL.md`, so both have a size limit that `scripts/test_doc_sizes.py` checks: 20,000 bytes for this file, and 30,000 bytes for each `SKILL.md`, with an interim limit for the larger skills until #208 shrinks them ([ADR 0071](docs/adr/0071-size-limits-for-agents-md-and-skills.md)). When you change either:
+Every session loads this file, and every run of a role loads its `SKILL.md`, so both have a size limit that `scripts/test_doc_sizes.py` checks: 20,000 bytes for this file, and 30,000 bytes for each `SKILL.md` ([ADR 0071](docs/adr/0071-size-limits-for-agents-md-and-skills.md)). When you change either:
 
 - Before adding a condition, try rewording what is already there so that it covers the case.
 - Put what only some sessions need in a file of its own under `docs/`, with a pointer here, and steps a role rarely takes, or what only one step reads, in the skill's `references/` ([ADR 0099](docs/adr/0099-references-hold-what-one-step-reads.md)).
-- Change the final limits only by a new ADR. An interim limit may be lowered at any time, and raised only with the reason in the pull request.
+- Change the limits only by a new ADR.

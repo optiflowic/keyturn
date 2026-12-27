@@ -17,13 +17,9 @@ ROOT = Path(__file__).resolve().parent.parent
 AGENTS_MD_LIMIT = 20_000
 SKILL_MD_LIMIT = 30_000
 
-# Until #208 shrinks them: each skill's size on 2026-11-28 plus 5,000 bytes, rounded up to
-# the next 1,000. Lower an entry as its skill shrinks, and remove it once the skill is at
-# SKILL_MD_LIMIT or less. Raise one only with the reason in the pull request.
-INTERIM_SKILL_MD_LIMITS = {
-    "design": 50_500,  # lowered by #227, #247, #208, and #317 (rare branches, "Look", and the runtime moved to references/), after #211 and #216 raised it
-    "qa": 42_000,  # lowered before #245 and by #208 (rare branches and the checks on screens moved to references/)
-    "security-review": 41_200,  # lowered by #208 ("Rerunning after a fix" moved to references/; its first-run checks stay)
+# Interim limits for skills over SKILL_MD_LIMIT (ADR 0071): #208 shrank the last of them.
+INTERIM_SKILL_MD_LIMITS: dict[str, int] = {
+    # None left: #208 brought design, qa, and security-review to SKILL_MD_LIMIT or less.
 }
 
 

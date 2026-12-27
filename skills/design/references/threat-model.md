@@ -1,0 +1,29 @@
+# Writing the threat model
+
+Part of the `design` skill. Read it only when its `SKILL.md` says (step 5). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
+
+Start from `templates/internal/threat-model.md` and write `keyturn/internal/threat-model.md`.
+
+1. **List the misuse cases.** Copy each entry of the requirements' "Misuse" section into a working list, numbered in order (M1, M2, ...), with the requirements it names.
+2. **Assets and entry points**: from the design. Every way input reaches the deliverable is an entry point, with who can reach it without any check.
+3. **Threats**: one per misuse case at least, with "Misuse: yes, from R-n", where R-n is the requirement that prevents it. Then think like an attacker beyond the list: other users reaching data that is not theirs, people who are not signed in, harmful input (code in text, oversized input, file contents), stolen sessions or tokens, forged requests from other websites (including a forged sign-in), stolen stored data, repeated tries, many requests to work that is expensive and open to people who are not signed in (for example, password hashing on sign-up and sign-in), dependencies and external services, and the deliverable used against systems that are not the user's own. Each of these is a threat with "Misuse: no" when it is not a misuse case. Number threats `T-1`, `T-2`, ...
+   - **Learning whether an account exists.** For every entry point that can reveal whether an account exists (sign-up, sign-in, password reset, a block after wrong passwords that only happens to real accounts, a difference in response time), list it as a threat, unless the approved requirements make the identifier it reveals public on purpose (for example, a username chosen to be unique; never a private identifier such as an email address); then record in the threat model that the entry point was considered and is public by requirement. It counts as reading data someone should not read (ADR 0016 in keyturn's `docs/adr/`), so its risk is never accepted (item 6): mitigate it, for example with the same message whatever the cause and responses that take the same time, or raise a requirement change with the client. Sign-up with unique email addresses is the hard case: a page that says "this email is already used" reveals it, and hiding it usually needs a confirmation email that sends the result instead of showing it. That is a new external service, which needs the client's agreement (step 4), or else a requirement change (for example, sign-up by invitation, or signing in with a username instead of an email address); raise it now, in this design, not after delivery.
+   - **Forged requests from other websites.** Where a cookie signs people in, the mitigation is all three of: the cookie is `SameSite=Lax` (or stricter), the server checks the `Origin` header of every request that changes something and rejects any other site, and such requests must have the JSON content type (`application/json`), so a plain form or `text/plain` post from another site is refused. Sign-in and sign-up count as requests that change something.
+4. **Mitigation and verification**: every threat has a mitigation that lives in the design (name the part) and comes from a requirement or an ADR, and a way to verify it: an acceptance criterion (AC-n), a gate check from the stack profile, or what exactly the security review checks. Set "Status" to `planned`.
+5. **What is left**: anything the mitigation does not prevent.
+   - Part of a threat that another threat's mitigation covers is not left: say so in "Mitigation".
+   - A threat that only something outside the deliverable can stop, and that the approved requirements leave to the client (for example, encrypting the connection on the server the client runs), goes under "Out of scope" in the threat model, with what the deliverable does so it is safe once the client does their part (for example, cookies sent only over an encrypted connection). It gets no card: tell the client what they have to set up in "What it means for you" of the decision it depends on. If the requirements do not say who is responsible, ask on a card.
+   - Anything else that is left is written under "What is left", "Remaining risk" is `waiting for the client`, with a link to the card, and the client is asked on a card (step 7). If nothing is left, "Remaining risk" is `none` and there is no "What is left".
+6. **Whether the client may accept what is left.** The client may accept a risk only when the threat is low and could not let anyone:
+   - get in: sign in as someone else, or use what needs signing in without signing in;
+   - get more rights than they were given;
+   - read, change, or delete data they should not: other people's records, or personal data the deliverable keeps; learning whether an account exists counts as reading data (item 3);
+
+   and does not come through a dependency or an external service. When you are unsure which side a threat is on, treat it as one that cannot be accepted, and say why in the threat. The security role confirms the severity later.
+
+   The card's options:
+   - a mitigation, with what it costs; if it changes an approved requirement, say so in the option (the change then goes through `spec`), and do not list it twice as "mitigate" and "change the requirement";
+   - changing the requirement that creates the threat in another way, such as removing what creates it, when that is realistic;
+   - accepting the risk, only when it may be accepted.
+
+   If only one option is realistic, there is nothing to choose: do not send a card. A mitigation that stays within the requirements goes into the design; a change to a requirement goes to `spec` as a change, with this threat as the reason.
