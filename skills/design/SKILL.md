@@ -65,18 +65,18 @@ Run `approval.py status`, adding `--lang <client_language>` in English-only mode
 
 ### 3. Choose the stack and the profile
 
-Choose the stack from the requirements: what is built, who runs it and where, and how it may grow. Their "Where it runs" section (ADR 0083 in keyturn's `docs/adr/`) decides the structure: how data is kept, what the client runs and backs up, and the CI/CD setup when the requirements ask for one. Never choose an environment it does not allow; with `Provider: not decided`, choose the provider with the stack, under "Must agree". When either of its "decided on" lines waits for a card, stop as `references/dependencies.md` says for the look. Without the section (approved before it existed), stop in a first design and ask whoever runs `spec` for a version with it; a change that keeps the stack and structure goes on, with an open question that the next version adds it. Say in the stack's ADR, and in one line of the design summary's "Summary", how the environment led to the choice. A stack profile defines what "verified" means for its stack: how to build and test it, its linters, its security checks, its recommended structure, and its secure defaults. Later, automatic checks (the gate) check only what a profile defines.
+Choose the stack from the requirements: what is built, who runs it and where, and how it may grow. Their "Where it runs" section (ADR 0083 in keyturn's `docs/adr/`) decides the structure: how data is kept, what the client runs and backs up, and the CI/CD setup when the requirements ask for one. Never choose an environment it does not allow; with `Provider: not decided`, choose the provider with the stack, under "Must agree". When either of its "decided on" lines waits for a card, stop as `references/dependencies.md` says for the look. Without the section (approved before it existed), stop in a first design and ask whoever runs `spec` for a version with it; a change that keeps the stack and structure goes on, with an open question that the next version adds it. Say in the stack's ADR, and in one line of the design summary's "Summary", how the environment led to the choice. A stack profile defines what "verified" means for its stack: how to build and test it, its linters, its security checks, its recommended structure, and its secure defaults. Later, automatic checks (the gate) check only what a profile defines. Weigh the stack as `references/maintainability.md` says.
 
 - **A profile fits**: use it. Follow its recommended structure for the project's size, its secure defaults, and the patterns it says to avoid. In `design.md`, name the profile of each part's folder in the form the template gives (`` `go` for `api/`, `react-spa` for `web/` ``, or `` `go` `` alone for the whole repository): `deliver` writes the gate's `parts` from that line.
 - **No profile fits**: choose the stack anyway, and follow `references/no-profile.md`.
 
-Name one exact version of each part's runtime (for example Node.js or Go) in `design.md`, and check it and its known vulnerabilities: read `references/the-runtime.md` and follow it.
+Name one exact version of each part's runtime (for example Node.js or Go) in `design.md`, and check it and its known vulnerabilities: read `references/the-runtime.md` and follow it, with `references/dependencies.md` for the waiting period and the supply-chain checks it names.
 
 The stack and the repository's shape (one repository or several, and the folders) are decisions, and each gets an ADR. Choose the shape from the project's scale, its team, and how it runs, as `references/repository-and-workflow.md` says. The client creates any repository the project needs; agents never do.
 
 ### 4. Write the design and the decisions
 
-If `keyturn/internal/design.md` already exists, this is a change or a rerun: follow "Changing the design" below instead.
+If `keyturn/internal/design.md` already exists, this is a change or a rerun: follow "Changing the design" below instead. Before writing the decisions, read "Keeping it small" in `references/summary-and-cards.md`: it decides which choices are ADRs, which are grouped, and which questions are cards.
 
 Start from `templates/internal/design.md`, write `keyturn/internal/design.md`, and remove the template's comments and placeholders.
 

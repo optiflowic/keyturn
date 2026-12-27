@@ -1,6 +1,6 @@
 # Writing the threat model
 
-Part of the `design` skill. Read it only when its `SKILL.md` says (step 5). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
+Part of the `design` skill. Read it only when its `SKILL.md` or another of its references says (step 5, step 6, and wherever a threat, a mitigation, or an accepted risk changes: "Changing the design", step 9, and `references/answering-questions.md`). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
 
 Start from `templates/internal/threat-model.md` and write `keyturn/internal/threat-model.md`.
 

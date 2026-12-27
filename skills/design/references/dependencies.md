@@ -1,6 +1,6 @@
 # Dependencies
 
-Part of the `design` skill. Read it only when its `SKILL.md` says ("Dependencies", in step 4). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
+Part of the `design` skill. Read it only when its `SKILL.md` or another of its references says (step 3, "Dependencies" in step 4, step 6, and wherever a dependency is added, changed, or checked again: "Changing the design", step 9, and the references that name this one). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
 
 Mark each dependency's kind in the "Kind" column of `design.md` (ADR 0015 in keyturn's `docs/adr/`):
 

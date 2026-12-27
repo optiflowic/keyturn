@@ -1,6 +1,6 @@
 # Writing the design summary and the cards, and sending them
 
-Part of the `design` skill. Read it only when its `SKILL.md` says (step 7). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
+Part of the `design` skill. Read it only when its `SKILL.md` or another of its references says ("Keeping it small" from the rules and step 4, step 7, and step 9). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them (a path that starts with `../` is relative to the folder of `SKILL.md`).
 
 ## Keeping it small
 
