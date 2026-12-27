@@ -424,9 +424,84 @@ class WatchTest(unittest.TestCase):
 
     def test_a_reset_to_an_older_commit_fails(self):
         merge, _ = self.task_merge()
-        self.github.runs = [{"id": 5, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(days=2))}]
+        # The passing run started after KEYTURN_CHECKED_UNTIL (a day ago), so its tip must still be on the branch.
+        self.github.runs = [{"id": 5, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(hours=12))}]
         self.git("update-ref", "refs/remotes/origin/main", self.start)
         self.assert_found(self.watch(), f"main's tip {merge[:12]} that the last passing run checked")
+
+    # Recovering after the default branch was rewritten (ADR 0112).
+
+    def rewritten(self) -> str:
+        """A task merged and checked by a passing run, then main reset to before it: the reset's force push is listed."""
+        merge, _ = self.task_merge()
+        self.github.runs = [{"id": 5, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(hours=3))}]
+        self.git("update-ref", "refs/remotes/origin/main", self.start)
+        self.push("refs/heads/main", self.start, "force_push", minutes_ago=90)
+        return merge
+
+    def test_recovery_after_a_rewrite_passes_with_the_readme_steps(self):
+        merge = self.rewritten()
+        lines = self.watch()
+        self.assert_found(lines, f"main's tip {merge[:12]} that the last passing run checked")
+        self.assert_found(lines, "a force push of the default branch")
+        # "Recovering after a failed run", step 3: KEYTURN_CHECKED_UNTIL past the last activity looked at, the reset
+        # included, and so past the start of the passing run on the old tip.
+        self.checked_until = NOW - timedelta(minutes=60)
+        self.assertEqual(self.watch(), [])
+
+    def test_every_passing_run_before_the_checkpoint_is_left_out(self):
+        merge = self.rewritten()
+        # Three passing runs on tips that are no longer on main (one never existed in the clone, which fails the check
+        # too when the run is required), all started before the checkpoint: every one is left out, not only the newest.
+        self.github.runs.append({"id": 4, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(hours=5))})
+        self.github.runs.append({"id": 6, "head_branch": "main", "head_sha": "e" * 40, "run_started_at": stamp(NOW - timedelta(hours=2))})
+        self.checked_until = NOW - timedelta(minutes=60)
+        self.assertEqual(self.watch(), [])
+
+    def test_a_passing_run_after_the_checkpoint_on_a_lost_tip_is_still_found(self):
+        merge = self.rewritten()
+        self.checked_until = NOW - timedelta(minutes=60)
+        self.github.runs.append({"id": 7, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(minutes=30))})
+        self.assert_found(self.watch(), f"main's tip {merge[:12]} that the last passing run checked")
+
+    def test_a_reset_after_the_recovery_is_found_again(self):
+        self.rewritten()
+        self.checked_until = NOW - timedelta(minutes=60)
+        self.assertEqual(self.watch(), [])
+        # After the recovery, a task merges, a run passes on it, and the branch is reset again.
+        merge, _ = self.task_merge("delivery-2")
+        self.github.runs.append({"id": 8, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(minutes=20))})
+        self.git("update-ref", "refs/remotes/origin/main", self.start)
+        self.push("refs/heads/main", self.start, "force_push", minutes_ago=10)
+        lines = self.watch()
+        self.assert_found(lines, f"main's tip {merge[:12]} that the last passing run checked")
+        self.assert_found(lines, "a force push of the default branch")
+
+    def test_a_passing_run_on_a_task_branch_does_not_hide_a_reset(self):
+        # An agent can push a task branch, and the run it starts may pass; it is not a run of the default branch.
+        merge, _ = self.task_merge()
+        self.github.runs = [{"id": 5, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(hours=3))},
+                            {"id": 9, "head_branch": "task/delivery-2", "head_sha": self.start, "run_started_at": stamp(NOW - timedelta(minutes=5))}]
+        self.git("update-ref", "refs/remotes/origin/main", self.start)
+        self.assert_found(self.watch(), f"main's tip {merge[:12]} that the last passing run checked")
+
+    def test_a_passing_run_on_a_task_branch_does_not_hide_a_reset_after_a_recovery(self):
+        merge = self.rewritten()
+        self.checked_until = NOW - timedelta(minutes=60)
+        self.git("update-ref", "refs/remotes/origin/main", merge)  # put back, then a passing run on it after the checkpoint
+        self.github.runs.append({"id": 10, "head_branch": "main", "head_sha": merge, "run_started_at": stamp(NOW - timedelta(minutes=30))})
+        self.github.runs.append({"id": 11, "head_branch": "task/delivery-2", "head_sha": self.start, "run_started_at": stamp(NOW - timedelta(minutes=5))})
+        self.git("update-ref", "refs/remotes/origin/main", self.start)
+        self.assert_found(self.watch(), f"main's tip {merge[:12]} that the last passing run checked")
+
+    def test_a_state_file_pushed_straight_to_main_is_found_after_a_recovery(self):
+        # The checkpoint moves where the activity and the passing runs are read from, never which commits are checked:
+        # a commit that only writes a task's state file, pushed without a pull request, is still found.
+        self.rewritten()
+        self.checked_until = NOW - timedelta(minutes=60)
+        direct = self.commit("chore(state): delivery-9 done", path="keyturn/internal/state/delivery-9.md", text="")
+        self.publish()
+        self.assert_found(self.watch(), f"the commit {direct[:12]} on main: is not the merge commit")
 
     def test_the_activity_before_the_checkpoint_is_not_read_again(self):
         self.push("refs/heads/task/delivery-1", "2" * 40, "force_push", minutes_ago=60 * 30)
@@ -558,6 +633,8 @@ class SettingsTest(unittest.TestCase):
         for start, values, text in (("0" * 40, {}, "--start"), ("main", {}, "--start"),
                                     ("a" * 40, {"KEYTURN_VOUCHED": "abc1234"}, "KEYTURN_VOUCHED"),
                                     ("a" * 40, {"KEYTURN_CHECKED_UNTIL": "yesterday"}, "KEYTURN_CHECKED_UNTIL"),
+                                    ("a" * 40, {"KEYTURN_CHECKED_UNTIL": stamp(NOW + timedelta(days=1))},
+                                     "KEYTURN_CHECKED_UNTIL is in the future"),
                                     ("a" * 40, {"KEYTURN_MAINTAINER": "a b"}, "KEYTURN_MAINTAINER"),
                                     ("a" * 40, {"KEYTURN_MAINTAINER": ""}, "KEYTURN_MAINTAINER is not set"),
                                     ("a" * 40, {"KEYTURN_MAINTAINER": " @ "}, "KEYTURN_MAINTAINER is not set"),
