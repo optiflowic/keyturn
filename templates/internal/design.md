@@ -217,13 +217,13 @@ Choose the way that fits the project; it must be the same on a developer's machi
 - Version: the image with its digest, or the program's version.
 - Who starts it: the tests (then: on a free port, stopped when they end), or the gate's workflow in CI (then say also how a developer starts the same one).
 - How a test reaches it: the address the tests find by themselves, or a fixed one in the tests. Never an environment variable set outside the tests: the gate passes none on (ADR 0089).
-- Where its setup lives: every file QA's tests rely on to get the service (a compose file, a start script, the helper that waits for it, its data). What only QA's tests use: in QA's folders ("QA's tests" above), which only `qa` writes. What the developer's own tests use too: in a protected path, the gate's workflow (the workflow starts it, and only the maintainer changes it). Never in "Areas the work may change": the developer could then change the service QA's tests check against (ADR 0119 in keyturn). When neither fits (the developer's tests need a file in the project that the workflow cannot hold), ask the maintainer under "Open questions".
+- Where its setup lives: every file QA's tests rely on to get the service (a compose file, a start script, the helper that waits for it, its data). What only QA's tests use: under a path of "QA's tests" above, which only `qa` writes, and reading nothing from the developer's areas (such as their migrations or schema), or the developer could change it through them. What the developer's own tests use too: in a protected path, the gate's workflow (the workflow starts it, and only the maintainer changes it). It matches "Who starts it": the tests start it from a setup under QA's tests, and the workflow starts it from its own. Never in "Areas the work may change": the developer could then change the service QA's tests check against (ADR 0119 in keyturn). When neither fits (the developer's tests need a file in the project that the workflow cannot hold), ask the maintainer under "Open questions".
 Leave the section with "None." when no test needs a service.
 -->
 
 | Service | Version | Who starts it | How a test reaches it | Where its setup lives | What it needs in CI |
 |---|---|---|---|---|---|
-| <service> | <version> | <the tests, or the workflow> | <address> | <a folder of QA's tests, or the gate's workflow> | <for example, Docker on the runner> |
+| <service> | <version> | <the tests, or the workflow> | <address> | <a path under QA's tests, or the gate's workflow> | <for example, Docker on the runner> |
 
 ## The gate's workflow
 

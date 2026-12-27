@@ -5,9 +5,9 @@
 
 ## Context
 
-"Services the tests need" in the design says, for each service a test needs (a database, an emulator), its version, who starts it, and how a test reaches it (ADR 0090). It did not say where the service's setup lives: a compose file, a start script, the helper that waits for the service, its data.
+"Services the tests need" in the design says, for each service a test needs (a database, an emulator), its version, who starts it, and how a test reaches it ([ADR 0090](0090-design-says-how-tests-get-their-services.md)). It did not say where the service's setup lives: a compose file, a start script, the helper that waits for the service, its data.
 
-When the gate's workflow starts the service, its setup is in `.github/workflows/`, which no agent may change. When the tests start it (from the beginning, or after the maintainer decides that the design changes instead of the workflow, ADR 0102), its setup moves into the project, and nothing kept it out of "Areas the work may change". The developer could then change the service QA's tests check against (its version, its data, whether it starts at all), and QA's tests would check what the developer made (#285).
+When the gate's workflow starts the service, its setup is in `.github/workflows/`, which no agent may change. When the tests start it (from the beginning, or after the maintainer decides that the design changes instead of the workflow, ADR 0102), its setup moves into the project ([ADR 0102](0102-maintainer-may-have-the-design-changed-instead-of-the-workflow.md)), and nothing kept it out of "Areas the work may change". The developer could then change the service QA's tests check against (its version, its data, whether it starts at all), and QA's tests would check what the developer made (#285).
 
 The maintainer decided where it goes: what only QA's tests use, in QA's folders; what the developer's tests also use, in a protected path. The gate already keeps both from the developer: QA's folders and `.github/workflows/**` are among its protected paths for every commit that is not `qa`'s (or, for the workflow, not any role's). No new check is added.
 
@@ -29,4 +29,6 @@ Option 1. The design's template gets the column. What only QA's tests use lives 
 ## Consequences
 
 - A file that the developer's tests and QA's tests both need, kept in the project, has no place yet: no role writes code before `implement`, and QA's folders are written after it. Such a case stops at "Open questions" for the maintainer. Giving it a place would need a new decision.
-- `design`'s `SKILL.md` does not repeat the rule: it fills the section as the template says. Its checklist item for the section names the version and how a test reaches it, and not the new column; the template's comment is the only place that says it.
+- After a decision to change the design instead of the workflow (ADR 0102), the tests start the service, so a setup the developer's tests need too has no protected place: that case, the main use of ADR 0102 when the developer's own tests need the service, usually ends at "Open questions".
+- A setup under QA's tests must read nothing from the developer's areas (for example, mount their migrations): otherwise the developer changes it through them. The gate does not check what a setup reads; the design and QA's review of its own tests are what keep it so.
+- `design`'s `SKILL.md` names the column only in its checklist ("setup's place"); the template's comment holds the rule. The comparison with the gate's workflow (ADR 0092) still decides from the service alone whether the workflow provides it.
