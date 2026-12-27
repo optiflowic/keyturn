@@ -132,4 +132,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0114](0114-keyturn-watch-runs-once-a-day-on-its-schedule.md) | keyturn watch runs once a day on its schedule | accepted |
 | [0115](0115-a-draft-s-conditions-job-is-skipped-under-a-name-that-is-not-a-check-s.md) | On a draft pull request, the conditions job is skipped, under a name that is not a check's | accepted |
 | [0116](0116-state-commits-pushed-before-the-next-role-stop-or-script.md) | A state commit is pushed before the next role, stop, or script that needs `origin`, not right after it; `resume` leaves a newly recorded answer to that push | accepted |
-| [0121](0121-qa-squashes-its-own-unpushed-commits-and-fails-is-read-on-test-functions.md) | QA may squash its own commits that are not pushed, and the `react-spa` profile reads `fails` only on a test function | accepted |
+| [0121](0121-qa-squashes-its-own-unpushed-commits.md) | QA may squash its own commits that are not pushed, and the suppression patterns stay as they are | accepted |
