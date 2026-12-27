@@ -17,12 +17,13 @@
 # documents before implement, with the state commit they vouch for (ADR 0057, github/README.md). The agents' token cannot
 # write it.
 #
-# Neither job has a job-level condition, since GitHub counts a skipped required check as passed (ADR 0043, ADR 0051). On a
-# draft pull request, both jobs take another name, "keyturn gate (draft, not checked)" and "keyturn conditions (draft,
-# not checked)", and fail in their first step: a task's pull request is a draft until the deliver step commits the
-# delivery documents and marks it ready, deliver runs the gate locally on every round before that, and the merge
-# conditions need the checks only on the head that is merged. So a draft never gets a check with a required check's
-# name, and nobody reads its checks as passed. Marking it ready runs both checks on that head under their own names.
+# GitHub counts a skipped required check as passed (ADR 0043), so no job with a required check's name is ever skipped.
+# On a draft pull request, the gate job takes another name, "keyturn gate (draft, not checked)", and fails in its first
+# step, and the conditions job is skipped, under a name that is never "keyturn conditions" (ADR 0051, ADR 0115): a
+# task's pull request is a draft until the deliver step commits the delivery documents and marks it ready, deliver runs
+# the gate locally on every round before that, and the merge conditions need the checks only on the head that is merged.
+# So a draft never gets a check with a required check's name, and its checks show red, never passed. Marking it ready
+# runs both checks on that head under their own names.
 
 name: keyturn gate
 
@@ -44,8 +45,9 @@ env:
 jobs:
   gate:
     # No job-level condition (a skipped required check counts as passed on GitHub): a draft fails in the first step,
-    # under another name, and a pull request from a branch that is not a task's, or to another branch than the default
-    # one, fails in the second, before any checkout or tool. The conditions job has the same first two steps.
+    # under another name, so that a draft's checks never all read as passed, and a pull request from a branch that is not
+    # a task's, or to another branch than the default one, fails in the second, before any checkout or tool. The
+    # conditions job has the same first two steps.
     name: ${{ github.event.pull_request.draft && 'keyturn gate (draft, not checked)' || 'keyturn gate' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -140,7 +142,11 @@ jobs:
   conditions:
     # The merge conditions (ADR 0046): no open high or medium finding, and the client's acceptance of the documents at
     # the head. Committed records only: it runs no project code, so it needs no stack tools.
-    name: ${{ github.event.pull_request.draft && 'keyturn conditions (draft, not checked)' || 'keyturn conditions' }}
+    # Skipped on a draft, and only on a draft (ADR 0115). GitHub does not evaluate the name of a skipped job: the check
+    # shows the name as written, "keyturn conditions${{ ... }}", which is not "keyturn conditions"; were it evaluated, it
+    # would read "keyturn conditions (draft, not checked)". The first step still refuses a draft, should the condition go.
+    name: keyturn conditions${{ github.event.pull_request.draft && ' (draft, not checked)' || '' }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

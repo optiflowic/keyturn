@@ -20,6 +20,8 @@ import task_branch  # noqa: E402
 import watch  # noqa: E402
 
 REPO = "owner/project"
+# The name GitHub gives the conditions job when it skips it on a draft: the expression as written (ADR 0115).
+SKIPPED_CONDITIONS = "keyturn conditions${{ ((github.event.pull_request.draft && ' (draft, not checked)') || '') }}"
 NOW = datetime.now(timezone.utc)
 
 
@@ -286,6 +288,25 @@ class WatchTest(unittest.TestCase):
         found = self.watch()
         self.assert_found(found, "has no run from its pull request on #1's head")
         self.assert_found(found, "that is not a draft's")
+
+    def test_a_draft_s_run_with_a_skipped_job_named_as_written_is_passed_over(self):
+        # GitHub does not evaluate a skipped job's name (ADR 0115): that job is neither a check nor a pass.
+        _, head = self.task_merge()
+        draft = self.gate_run(head, ("failure", "skipped"), id=9)
+        draft["jobs"] = [{"name": "keyturn gate (draft, not checked)", "conclusion": "failure"},
+                         {"name": SKIPPED_CONDITIONS, "conclusion": "skipped"}]
+        self.github.checks[head] = [self.gate_run(head, id=5), draft]
+        self.assertEqual(self.watch(), [])
+        self.github.checks[head] = [self.gate_run(head, ("success", "failure"), id=5), draft]
+        self.assert_found(self.watch(), "did not pass (failure)")
+        self.github.checks[head] = [draft]
+        self.assert_found(self.watch(), "that is not a draft's")
+        # A run that passed with the gate's job and only that skipped job does not pass the conditions.
+        passed = self.gate_run(head, id=11)
+        passed["jobs"] = [{"name": "keyturn gate", "conclusion": "success"},
+                          {"name": SKIPPED_CONDITIONS, "conclusion": "skipped"}]
+        self.github.checks[head] = [passed]
+        self.assert_found(self.watch(), "keyturn conditions on #1's head")
 
     def test_a_gate_run_with_no_jobs_is_not_passed_over(self):
         _, head = self.task_merge()
@@ -673,20 +694,43 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("concurrency:", text)
         self.assertNotIn("checks:", text)  # a fine-grained token has no Checks permission; the runs are read instead  # a pending run replaced by a later one would leave a tip unchecked
 
-    def test_gate_workflow_fails_drafts_under_other_names(self):
-        # No job-level condition, since a skipped required check counts as passed (ADR 0043, ADR 0051); on a draft,
-        # each job takes another name and fails in its first step.
+    def gate_jobs(self) -> list[str]:
         text = self.read("keyturn-gate.yml")
         self.assertIn("ready_for_review", text)
         jobs = text.split("\njobs:\n", 1)[1]
         blocks = [block for block in re.split(r"\n(?=  [a-z][a-z0-9_-]*:\n)", "\n" + jobs) if block.strip()]
         self.assertEqual(len(blocks), 2)
-        for block, check in zip(blocks, watch.CHECKS):
+        return blocks
+
+    @staticmethod
+    def job_name(block: str, draft: bool) -> str:
+        """A job's name as GitHub evaluates it for a job that runs, for the two forms of expression the template uses."""
+        written = re.search(r"^    name: (.*)$", block, re.M).group(1)  # type: ignore[union-attr]
+
+        def evaluate(match: re.Match) -> str:
+            form = re.fullmatch(r"github\.event\.pull_request\.draft && '([^']*)' \|\| '([^']*)'", match.group(1))
+            assert form is not None, match.group(1)
+            return form.group(1) if draft else form.group(2)
+        return re.sub(r"\$\{\{ (.*?) \}\}", evaluate, written)
+
+    def test_gate_workflow_never_skips_a_required_check_s_name(self):
+        # A skipped required check counts as passed (ADR 0043, ADR 0051, ADR 0115): the gate job has no job-level
+        # condition, and fails a draft in its first step under another name; the conditions job is skipped only on a
+        # draft, under a name that is not a check's.
+        gate, conditions = self.gate_jobs()
+        self.assertIsNone(re.search(r"^    if:", gate, re.M))
+        self.assertIn("    name: ${{ github.event.pull_request.draft && 'keyturn gate (draft, not checked)' "
+                      "|| 'keyturn gate' }}\n", gate)
+        self.assertEqual(re.findall(r"^    if:.*$", conditions, re.M), ["    if: ${{ !github.event.pull_request.draft }}"])
+        self.assertIn("    name: keyturn conditions${{ github.event.pull_request.draft && ' (draft, not checked)' "
+                      "|| '' }}\n", conditions)
+        for block, check in zip((gate, conditions), watch.CHECKS):
             with self.subTest(check=check):
-                self.assertIsNone(re.search(r"^    if:", block, re.M))
+                # Not a draft: exactly the required check's name. A draft: never it, evaluated or not.
+                self.assertEqual(self.job_name(block, draft=False), check)
+                self.assertEqual(self.job_name(block, draft=True), f"{check} (draft, not checked)")
+                self.assertNotEqual(re.search(r"^    name: (.*)$", block, re.M).group(1), check)  # type: ignore[union-attr]
                 self.assertNotIn("always()", block)  # a later step that runs anyway could pass a draft's job
-                self.assertIn(f"    name: ${{{{ github.event.pull_request.draft && '{check} (draft, not checked)' "
-                              f"|| '{check}' }}}}\n", block)
                 steps = block.split("    steps:\n", 1)[1]
                 first = steps.split("\n      - ", 1)[0]
                 self.assertIn("- name: Refuse a draft\n        if: github.event.pull_request.draft\n", first)

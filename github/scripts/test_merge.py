@@ -14,6 +14,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PUSHED = "2026-01-01T00:00:00Z"  # when the default branch's tip was pushed, in the fake activity
+# The name GitHub gives the conditions job when it skips it on a draft: the expression as written (ADR 0115).
+SKIPPED_CONDITIONS = "keyturn conditions${{ ((github.event.pull_request.draft && ' (draft, not checked)') || '') }}"
 
 # A stand-in for the GitHub CLI: it records each call, answers `pr list` from FAKE_GH_PRS, a workflow's runs for a
 # commit, and a run's jobs, from FAKE_GH_CHECKS (each run names its path, its head_sha, and its jobs), the repository's activity from FAKE_GH_ACTIVITY, the branch's rules
@@ -445,6 +447,24 @@ class MergeTest(unittest.TestCase):
         self.assert_gate_failed(self.merge(), "(failure, ")
         self.set_gate(self.draft_run(), self.gate_run("failure"))
         self.assert_gate_failed(self.merge(), "(failure, ")
+
+    def skipped_draft_run(self) -> dict:
+        """A draft's run as GitHub shows it since ADR 0115: the gate's job fails under another name, and the conditions
+        job is skipped under its name as written, which GitHub does not evaluate for a skipped job."""
+        return self.workflow_run(".github/workflows/keyturn-gate.yml", self.head, "failure",
+                                 {"keyturn gate (draft, not checked)": "failure", SKIPPED_CONDITIONS: "skipped"})
+
+    def test_a_draft_s_skipped_job_named_as_written_hides_no_passing_run(self):
+        self.set_gate(self.gate_run("success"), self.skipped_draft_run())
+        self.assertEqual(self.merge().returncode, 0)
+
+    def test_a_draft_s_skipped_job_named_as_written_is_neither_a_check_nor_a_pass(self):
+        self.set_gate(self.gate_run("failure"), self.skipped_draft_run())
+        self.assert_gate_failed(self.merge(), "(failure, ")
+        self.set_gate(self.skipped_draft_run())
+        self.assert_pending(self.merge(), "have not finished (or not started)")
+        self.set_gate(self.gate_run("success", {"keyturn gate": "success", SKIPPED_CONDITIONS: "skipped"}))
+        self.assert_refused(self.merge(), "the job keyturn conditions did not pass (no job")
 
     def test_only_a_draft_s_run_is_no_run(self):
         self.set_gate(self.draft_run())
