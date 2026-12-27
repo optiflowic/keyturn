@@ -19,7 +19,7 @@ The maintainer decided where it goes: what only QA's tests use, in QA's folders;
 
 ## Decision
 
-Option 1. The design's template gets the column. What only QA's tests use lives in QA's folders, which only `qa` writes. What the developer's own tests use too lives in the gate's workflow, which only the maintainer changes; the design then also gives how a developer starts the same one. A setup is never in "Areas the work may change". When neither place fits (the developer's tests need a file in the project that the workflow cannot hold), the design asks the maintainer under "Open questions". QA's tests start a service only from a setup in QA's folders, never from one in the developer's areas.
+Option 1. The design's template gets the column. What only QA's tests use lives in QA's folders, which only `qa` writes. What the developer's own tests use too lives in the gate's workflow, which only the maintainer changes; the design then also gives how a developer starts the same one. A setup is never in "Areas the work may change". When the developer's tests need the service too and the workflow does not start it, the design says so as a difference in "The gate's workflow" (`Change needed: yes`), which already stops for the maintainer (ADR 0092); after a decision to change the design instead, the design cannot follow it, and says so (`not followed`), which stops again (ADR 0102). QA's tests start a service only from a setup in QA's folders, never from one in the developer's areas.
 
 ## Reasons
 
@@ -28,7 +28,10 @@ Option 1. The design's template gets the column. What only QA's tests use lives 
 
 ## Consequences
 
-- A file that the developer's tests and QA's tests both need, kept in the project, has no place yet: no role writes code before `implement`, and QA's folders are written after it. Such a case stops at "Open questions" for the maintainer. Giving it a place would need a new decision.
-- After a decision to change the design instead of the workflow (ADR 0102), the tests start the service, so a setup the developer's tests need too has no protected place: that case, the main use of ADR 0102 when the developer's own tests need the service, usually ends at "Open questions".
+- A file that the developer's tests and QA's tests both need, kept in the project, has no place yet: no role writes code before `implement`, and QA's folders are written after it. Such a case stops for the maintainer through "The gate's workflow". Giving it a place would need a new decision. One option the maintainer may weigh: a separate setup for each side (the developer's in their areas, QA's under QA's tests), both of the version the design names, so that no file is shared.
+- After a decision to change the design instead of the workflow (ADR 0102), the tests start the service, so a setup the developer's tests need too has no protected place: that case, the main use of ADR 0102 when the developer's own tests need the service, stops for the maintainer again.
 - A setup under QA's tests must read nothing from the developer's areas (for example, mount their migrations): otherwise the developer changes it through them. The gate does not check what a setup reads; the design's template and QA's skill are what keep it so.
+- What a setup uses that lives in a file the developer owns is not protected: a library that starts the service (for example, testcontainers in `go.mod`) has its version in the part's manifest, which is in the developer's areas, and no profile pins it. This is a known gap, reported, not built.
+- Nothing keeps the developer's own tests from reading QA's setup; a later change of QA's then fails the developer's tests, and the gate sends that back to the developer (ADR 0065). It is not a way past a check.
+- A design written before this decision has no column: QA's tests keep their setup under QA's tests all the same.
 - `design`'s `SKILL.md` names the column only in its checklist ("setup's place"); the template's comment holds the rule. The comparison with the gate's workflow (ADR 0092) still decides from the service alone whether the workflow provides it.
