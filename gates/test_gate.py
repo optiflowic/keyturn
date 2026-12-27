@@ -183,7 +183,7 @@ class GateTest(unittest.TestCase):
                child, str(pid_file)]
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
                                 scans={"sast": "slow-scan", "dependencies": None}))
-        self.assert_fails(self.gate("--timeout-minutes", "0.03"), "FAIL slow-scan [app]: exit 124")
+        self.assert_fails(self.gate("--timeout-minutes", "0.08"), "FAIL slow-scan [app]: exit 124")
         pid = int(pid_file.read_text())
         for _ in range(50):
             try:
@@ -194,6 +194,13 @@ class GateTest(unittest.TestCase):
         else:
             os.kill(pid, 9)
             self.fail("the command's child outlived the timeout")
+
+    def test_a_part_whose_folder_is_not_there_says_so(self):
+        shutil.rmtree(self.root / "app")
+        self.commit("the part's folder removed")
+        result = self.gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("the part's folder is not there at this commit", result.stdout)
 
     def test_a_scan_that_exits_0_passes_whatever_it_prints(self):
         # The gate judges a scan by its exit code only; failing on findings and empty scans is the check's duty (ADR 0104).

@@ -674,7 +674,7 @@ def in_qa(path: str, qa: list[str]) -> bool:
 def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
     """Run a profile's command; return its exit code and the end of its output."""
     if not cwd.is_dir():
-        return 127, f"{cwd.name}: not a folder at this commit"
+        return 127, "the part's folder is not there at this commit"
     try:
         # A session of its own, so that a timeout stops what the command started too, not only the command.
         process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
@@ -684,11 +684,26 @@ def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> t
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
+        stop_group(process)
         return 124, f"timed out after {timeout / 60:g} minutes"
+    except BaseException:
+        # Interrupted (Ctrl-C, or CI cancelling the job): the group is not ours to leave running.
+        stop_group(process)
+        raise
     output = (stdout + stderr).strip().splitlines()
     return process.returncode, "\n".join(output[-20:])
+
+
+def stop_group(process: subprocess.Popen) -> None:
+    """Kill a command's process group, and collect what is left of its output without waiting for long."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        process.kill()
+    try:
+        process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass  # a process that left the group still holds the pipes; the gate does not wait for it
 
 
 def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str]) -> tuple[int | None, str]:
@@ -1013,6 +1028,9 @@ def parse_others(root: Path, values: list[str]) -> dict[str, str]:
             commit = commit_of(root, rev)
         except SetupError as error:
             problems += error.problems
+            continue
+        if not commit.startswith(rev):  # a ref whose name looks like a hash
+            problems.append(f"--others {value}: {rev} is not the start of a commit's hash")
             continue
         if others.get(commit, role) != role:
             problems.append(f"--others {value}: the commit is also named as {others[commit]}'s")
