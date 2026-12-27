@@ -26,12 +26,13 @@ the gate's coverage is then limited, and the delivery report must say so.
 Name each profile and its folder exactly as in the form below (for example `go` for `api/`, `react-spa` for `web/`):
 deliver writes the gate's `parts` in keyturn/config.json from this line, and stops when it cannot read it.
 The runtime line names one exact version per part, never a lower bound (ADR 0054 in keyturn).
-The runtime's known vulnerabilities are looked up in the provider's own security advisories and in a vulnerability database, never only in its list of releases (ADR 0111 in keyturn).
+The runtime's known vulnerabilities are looked up in the provider's own security advisories and in a vulnerability database, never only in its list of releases, and its release line's support in the provider's own information; a line whose support ended is never "no known vulnerability" (ADR 0111 in keyturn).
 -->
 
 - Stack profile: <`profile` for `folder/`, one per part, separated by commas | `profile` alone, for the whole repository | No profile: the stack>
 - Runtime: <runtime and exact version for `folder/`, one per part, separated by commas (for example Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`)>, confirmed from the official sources on <date>
-- Runtime's known vulnerabilities: <for each part: the version in use, as the default branch's design names it (or where it was read from, or `none in use`), and the version named above, each with `none` or each vulnerability and the release that fixes it (or `no fix yet`)>; looked up in <the provider's security advisories and the vulnerability database you read, by name> on <date><; `not checked: <which place, and why>` for what could not be reached>
+- Runtime's support: <for each part: the release line of the version in use (or `none in use`) and of the version named above, each with the date its support ends or ended, or what ends it when the provider gives no date>; looked up in <the provider's release schedule or support policy, by name> on <date><; `not checked: <why>` if it could not be reached>
+- Runtime's known vulnerabilities: <for each part: the version in use, as the default branch's design names it (or where it was read from, or `none in use`), and the version named above, each with `none`, each vulnerability and the release that fixes it (or `no fix yet`), or `not known: support ended on <date>`>; looked up in <the provider's security advisories and the vulnerability database you read, by name> on <date><; `not checked: <which place, and why>` for what could not be reached>
 - Repository structure: <one repository | several repositories>, with <each folder and what it holds>, see <link to the ADR>
 
 ## Structure
