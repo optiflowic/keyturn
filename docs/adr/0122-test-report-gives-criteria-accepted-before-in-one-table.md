@@ -19,14 +19,19 @@ Since [ADR 0106](0106-delivery-size-counts-what-the-delivery-builds.md), `delive
 Option 1, by the maintainer's decision, as the issue proposed.
 
 - **Which criteria are new.** The criteria this delivery builds are those ADR 0106 counts: the `### AC-<n>` blocks of the version in `Requirements version` that are not removed and are new or changed since `keyturn/client/requirements.md` at `<base>`. `deliver` compares them again before the documents' context starts, in the same way, and gives that context their IDs. The requirements and `<base>` cannot change once `implement` has started ([ADR 0031](0031-documents-fixed-once-implement-starts.md)), so this comparison is the one to use: when the newest count in the `spec` row's "Notes" differs, or there is none (a state file from before ADR 0106), `deliver` adds the new count to "Notes", marked as counted again, and goes on. The documents and the last report read that newest count, so they never disagree with the IDs.
-- **What is in full.** Each of those criteria, and every other criterion whose QA result is not `pass` (a failure, an accepted failure, or one partly or not tested), keeps its row in "Results" and its heading under "How each criterion was checked", as now.
-- **The short table.** Every other criterion (accepted before, unchanged, and `pass` again) is one row of "Checked again: criteria you accepted before": the requirement, the criterion, `passed`, and its screenshots or what QA observed, in a few words. "Summary" says how many there are.
+- **What is in full.** Each of those criteria keeps its row in "Results" and its heading under "How each criterion was checked", as now. So does, by the maintainer's decision, every criterion that:
+  - the client named when they did not accept a delivery of this task (a `client finding` in the `merge` row's "Notes");
+  - the client's test report at `<base>` did not give as passed, an earlier "not met (accepted for this delivery)" included, or did not list (a criterion of a later delivery). With no such report at `<base>`, every criterion is in full;
+  - QA does not give as `pass` now (a failure, an accepted failure, or one partly or not tested).
+
+  `deliver` gives the documents' context the first two as IDs, as it gives the criteria to deliver; the context never reads `<base>` itself.
+- **The short table.** Every other criterion (passed in the last delivery the client accepted, unchanged, named in no finding of theirs, and `pass` again) is one row of "Checked again: criteria you accepted before": the requirement, the criterion, `passed`, and its screenshots or what QA observed, in a few words. "Summary" says how many there are.
 - **A first delivery** (no requirements at `<base>`) is unchanged: every criterion in full, and no short table.
 
 ## Reasons
 
 - The client reads in full what this delivery asks them to accept, and the size limit again bounds that reading.
-- A criterion accepted before that does not pass now is in full, so a regression is never only a row.
+- A criterion accepted before that does not pass now is in full, so a regression is never only a row. So is one the client found wrong, or one that had not passed before, since the client has not yet seen it pass in full.
 - The same comparison as the size check, checked against its recorded count, keeps the two from disagreeing on which criteria are new.
 
 ## Consequences
