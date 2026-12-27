@@ -37,7 +37,7 @@ Option 3.
 - No check with a required check's name is ever skipped, which was ADR 0043's and ADR 0051's reason: the skipped check's name is not `keyturn conditions`, so it cannot satisfy that required check.
 - A draft's checks still never read as passed, since the gate job fails under its other name.
 - If GitHub ever evaluates the name of a skipped job, the check is named `keyturn conditions (draft, not checked)`, as under ADR 0051: still not a required check's name, so the guard is the same either way. That GitHub does not evaluate it is not in its documentation; the result above is from the day it was checked.
-- One billed minute less on every push of a draft, about 15 to 20 minutes in a task.
+- One billed minute less on every push of a draft: with the 15 to 20 pushes of a draft in a task that ADR 0051 counted, about 15 to 20 minutes a task.
 
 ## Consequences
 

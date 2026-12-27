@@ -813,6 +813,7 @@ class GolangciLintInstallTest(unittest.TestCase):
     def test_a_checksum_that_does_not_match_stops_it(self):
         result, added = self.run_step("0" * 64)
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAILED", result.stdout + result.stderr)
         self.assertEqual(added, "")
         self.assertFalse(list((self.root / "runner").rglob("golangci-lint-*/golangci-lint")))
 
@@ -821,6 +822,13 @@ class GolangciLintInstallTest(unittest.TestCase):
         result, added = self.run_step(self.digest)
         self.assertEqual(result.returncode, 1)
         self.assertIn("is built with go1.27, older than the project's go1.28", result.stderr)
+        self.assertEqual(added, "")
+
+    def test_a_go_version_that_cannot_be_read_stops_it(self):
+        self.built = "devel"
+        result, added = self.run_step(self.digest)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not read the Go version", result.stderr)
         self.assertEqual(added, "")
 
     def test_another_machine_stops_it(self):

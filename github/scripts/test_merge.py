@@ -211,7 +211,8 @@ class MergeTest(unittest.TestCase):
         return item
 
     def draft_run(self, conclusion: str | None = "failure") -> dict:
-        """A run of the gate's workflow on a draft: its jobs take other names and fail (ADR 0051)."""
+        """A run of the gate's workflow on a draft, as the workflow before ADR 0115 named it: both jobs under other names,
+        failed (ADR 0051). A project's copy of the older template still gives such runs."""
         return self.workflow_run(".github/workflows/keyturn-gate.yml", self.head, conclusion,
                                  {"keyturn gate (draft, not checked)": conclusion,
                                   "keyturn conditions (draft, not checked)": conclusion})

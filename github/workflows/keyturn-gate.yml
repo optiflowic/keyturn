@@ -116,8 +116,11 @@ jobs:
           # A release is built with one Go; it cannot lint code for a newer one.
           built=$(go version "$dir/$name/golangci-lint" | sed -n 's/^.*: go\([0-9]*\.[0-9]*\).*$/\1/p')
           project=$(go env GOVERSION | sed -n 's/^go\([0-9]*\.[0-9]*\).*$/\1/p')
-          if [ -z "$built" ] || [ -z "$project" ] || \
-             [ "$(printf '%s\n%s\n' "$project" "$built" | sort -V | head -n 1)" != "$project" ]; then
+          if [ -z "$built" ] || [ -z "$project" ]; then
+            echo "could not read the Go version golangci-lint $GOLANGCI_LINT_VERSION was built with, or the project's" >&2
+            exit 1
+          fi
+          if [ "$(printf '%s\n%s\n' "$project" "$built" | sort -V | head -n 1)" != "$project" ]; then
             echo "golangci-lint $GOLANGCI_LINT_VERSION is built with go$built, older than the project's go$project:" \
               "move it to a release built with go$project or later (github/README.md)" >&2
             exit 1
