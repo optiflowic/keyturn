@@ -31,7 +31,7 @@ The runtime's known vulnerabilities are looked up in the provider's own security
 
 - Stack profile: <`profile` for `folder/`, one per part, separated by commas | `profile` alone, for the whole repository | No profile: the stack>
 - Runtime: <runtime and exact version for `folder/`, one per part, separated by commas (for example Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`)>, confirmed from the official sources on <date>
-- Runtime's known vulnerabilities: <for each part: the version in use before this design (or `none in use`, in a first design) and the version named above, each with `none` or each vulnerability and the release that fixes it>; looked up in <the provider's security advisories and the vulnerability database you read, by name> on <date><; `not checked: <which place, and why>` for what could not be reached>
+- Runtime's known vulnerabilities: <for each part: the version in use, as the default branch's design names it (or where it was read from, or `none in use`), and the version named above, each with `none` or each vulnerability and the release that fixes it (or `no fix yet`)>; looked up in <the provider's security advisories and the vulnerability database you read, by name> on <date><; `not checked: <which place, and why>` for what could not be reached>
 - Repository structure: <one repository | several repositories>, with <each folder and what it holds>, see <link to the ADR>
 
 ## Structure
