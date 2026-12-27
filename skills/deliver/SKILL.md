@@ -41,7 +41,7 @@ Paths below that start with `../`, `../../`, or `references/` are relative to th
 
 ## Outputs
 
-On the task's branch `task/<task>`, which this skill creates from the default branch, pushed to `origin` after every state commit, with the task's pull request to the default branch, opened as a draft with the first push and marked ready when the delivery documents are committed, and with the committed findings of `security-review` and `review` posted on it as comment reviews ("Pushing"; ADR 0041, ADR 0045). It pushes nothing else, never pushes with force, and merges the pull request only in the `merge` step, with `merge.py`, after the client accepted (ADR 0046).
+On the task's branch `task/<task>`, which this skill creates from the default branch, pushed to `origin` before each role and each stop, with the task's pull request to the default branch, opened as a draft with the first push and marked ready when the delivery documents are committed, and with the committed findings of `security-review` and `review` posted on it as comment reviews ("Pushing"; ADR 0041, ADR 0045). It pushes nothing else, never pushes with force, and merges the pull request only in the `merge` step, with `merge.py`, after the client accepted (ADR 0046).
 
 - `keyturn/internal/state/<task>.md`, in English, from `../../templates/internal/state.md`, committed on a commit of its own after every step, and when the task stops.
 - Every role's outputs, committed by the role.
@@ -179,7 +179,7 @@ In item 3 of the `merge` step, and after `merge.py`: read `references/finishing.
 
 ### Pushing
 
-The task's branch is on `origin` at every step boundary (ADR 0041). Whenever this skill says to push, or to open the pull request, and when `resume` posts the reviews ("Posting the reviews"), read `references/pushing.md` and follow it.
+The task's branch is pushed before each role, stop, or script that needs it (ADR 0116). Whenever this skill says to push, or to open the pull request, and when `resume` posts the reviews ("Posting the reviews"), read `references/pushing.md` and follow it.
 
 ### Interrupted outputs
 
