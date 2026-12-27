@@ -19,12 +19,14 @@ When the `implement` step's gate failed only in QA's folders (ADR 0065), `qa` ge
 
 Option 1. `resume` records ` (back to implement, by the maintainer's decision: <why>)` only for a stop in `qa` with `gate after implement: other lines`. On the next run, `deliver`'s `qa` step runs the gate again on the developer's head. If it still fails on unmarked lines, the step sends the work back (step 5), and the round counts toward `Rework` and its limit; at the limit, the task stops there, as it does for any round. If the gate now passes, or fails only in QA's folders, the stop no longer holds, and `qa` runs.
 
+When the gate cannot run on that rerun, the task stops as for `cannot run`, and the decision ends: the gate's lines after the cause is put right are new, so the maintainer decides on them again. A decision acts once: after the state commit that sends the work back, it triggers nothing in a later round.
+
 For `gate after implement: cannot run`, there is no such decision. The maintainer puts the cause right (for example, installs a tool), and a plain resume runs the gate again.
 
 ## Reasons
 
 - The gate's lines on the developer's head are the developer's to fix, whichever step ran the gate. Sending them back the way a failing gate already does reuses step 5, so the round is recorded and limited in the same way.
-- Running the gate again before sending the work back means the decision acts on what the gate gives now, not on the stop's text. After an interruption, or a usage stop, the decision is still in "History" after the newest stop, and the stop's note stays on the `qa` row until the state commit that sends the work back replaces it, so the same check runs again; after that commit, nothing triggers it again.
+- Running the gate again before sending the work back means the decision acts on what the gate gives now, not on the stop's text. After an interruption, or a usage stop, the decision is still in "History" after the newest stop other than a usage stop, and the stop's note stays on the `qa` row until the state commit that sends the work back replaces it, so the same check runs again; after that commit, nothing triggers it again.
 - A gate that cannot run has no lines for the developer, so going back to `implement` would give it nothing to fix.
 
 ## Consequences
