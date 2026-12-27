@@ -26,10 +26,11 @@ the gate's coverage is then limited, and the delivery report must say so.
 Name each profile and its folder exactly as in the form below (for example `go` for `api/`, `react-spa` for `web/`):
 deliver writes the gate's `parts` in keyturn/config.json from this line, and stops when it cannot read it.
 The runtime line names one exact version per part, never a lower bound (ADR 0054 in keyturn).
+Its known vulnerabilities are looked up in the provider's own security advisories and in a vulnerability database, never only in its list of releases (ADR 0111 in keyturn).
 -->
 
 - Stack profile: <`profile` for `folder/`, one per part, separated by commas | `profile` alone, for the whole repository | No profile: the stack>
-- Runtime: <runtime and exact version for `folder/`, one per part, separated by commas (for example Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`)>, confirmed from the official sources on <date>
+- Runtime: <runtime and exact version for `folder/`, one per part, separated by commas (for example Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`)>, confirmed from the official sources on <date>; known vulnerabilities, for the version in use and the one named here: <none | each one, and the release that fixes it> in <the provider's security advisories and the vulnerability database you read>, checked on <date> | known vulnerabilities not checked: <why>
 - Repository structure: <one repository | several repositories>, with <each folder and what it holds>, see <link to the ADR>
 
 ## Structure

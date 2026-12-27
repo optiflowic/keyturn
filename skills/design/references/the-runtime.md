@@ -1,0 +1,13 @@
+# The runtime
+
+Part of the `design` skill. Read it only when its `SKILL.md` says (step 3, and "Changing the design"). Steps, sections, rules, and inputs named here are those of `SKILL.md`, and paths are as `SKILL.md` gives them.
+
+Name one version of each part's runtime (for example Node.js or Go) in `design.md`, in the form the template gives: the newest LTS release, or the newest stable release when the runtime has none (Go), confirmed from its official source at the time you write it (ADR 0054 in keyturn's `docs/adr/`). Never a lower bound such as "22 or later", and never a version from memory. Use another version only when the client names one, when a dependency the design needs does not work with it ("Dependencies" in step 4), or when a known vulnerability makes you take a fix (below), and give the reason in the stack's ADR. Check the runtime release as a dependency is checked ("Dependencies": the waiting period, and the supply-chain items its official source gives, such as signed release files).
+
+**Known vulnerabilities** (ADR 0111 in keyturn's `docs/adr/`): on every run that writes or changes the design, check the known vulnerabilities of each part's runtime, for the version `design.md` already names, if any, and for the version you choose. Look in two places, as they are now: the runtime provider's own security advisories (what it publishes about vulnerabilities and the releases that fix them, not only its list of releases), and a vulnerability database that lists the runtime. A release list that does not mark a release as a security release says nothing about its vulnerabilities: never write "not a security release" from it.
+
+- A release that fixes a known vulnerability of the version in use, or of the release before it, is taken without waiting (ADR 0054), and its check says so. A new version changes what the gate's workflow sets, so the comparison with the workflow gives the change (`references/repository-and-workflow.md`).
+- When the only release that fixes it changes what the client gets (for example, a new major version), or no release fixes it yet, keep the version, and write the vulnerability under "Open questions"; it is decided as for a dependency that fails its check ("Dependencies").
+- Write the result on the runtime line, with where you looked (the advisories and the database, by name) and the date, as the template gives it.
+
+If you cannot reach the official source, write `not checked: <why>` in place of the version and under "Open questions", as for a dependency you cannot check. If you cannot reach a source of known vulnerabilities, write `known vulnerabilities not checked: <why>` on the runtime line and under "Open questions", never "none".

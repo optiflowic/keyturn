@@ -9,7 +9,7 @@ A Go API (`api/`) serves a JSON interface and the built React client (`web/`) fr
 ## Stack
 
 - Stack profile: `go` for `api/`, `react-spa` for `web/`
-- Runtime: Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`, confirmed from the official sources on 2026-11-23 (each published more than 7 days before, with signed release files)
+- Runtime: Go 1.27.4 for `api/`, Node.js 26.13.1 for `web/`, confirmed from the official sources on 2026-11-23 (each published more than 7 days before, with signed release files); known vulnerabilities, for the versions named here (a first design, so no version in use): none for Go 1.27.4 in the Go project's security announcements and the Go vulnerability database, none for Node.js 26.13.1 in the Node.js project's security releases and OSV, checked on 2026-11-23
 - Repository structure: one repository, with the API in `api/`, the web client in `web/`, and keyturn's documents in `keyturn/`, see [ADR 0001](adr/0001-one-repository-for-api-and-web-client.md)
 
 ## Structure
