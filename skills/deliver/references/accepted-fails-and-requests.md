@@ -17,7 +17,7 @@ For each criterion and case, only the latest acceptance or withdrawal counts: an
 - **The `deliver` step's documents context**: every acceptance in effect, word for word, for "Criteria not met in this delivery" in the delivery report and the first item of "What you need to do" in the acceptance guide.
 - **Nobody else.** Never give these lines, or what they say, to `security-review` or `review`, nor to `spec`, `design`, or `conventions`: the reviews judge on their own, from their own inputs. `security-review` reads the test report as before; `review` still does not read it. This keeps the lines out of what each review is given. It does not keep them from what the reviews read anyway: `security-review` reads the test report, whose "Left out by the maintainer's decision" quotes them, and both reviews see QA's commits that leave tests out; nor does it stop a tool from showing a subagent other parts of the conversation (ADR 0101).
 
-A request is given once, to the first run of its role after the line. A request for a role other than `implement` or `qa` is not one of these lines: stop and ask the maintainer.
+A request is given once, to the first run of its role after the line that counts: for `qa`, a run that did not count gets it again on the next (ADR 0123). A request for a role other than `implement` or `qa` is not one of these lines: stop and ask the maintainer.
 
 ## Applying an acceptance before `implement`
 

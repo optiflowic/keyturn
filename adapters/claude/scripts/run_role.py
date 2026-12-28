@@ -263,21 +263,23 @@ GATE = ROOT / "gates" / "gate.sh"
 # The roles the gate takes in --others (gate.py's ROLE_PATHS): a merge-step commit can be in a later round's range.
 QA_OTHER_ROLES = [*COMMIT_ROLES, "merge"]
 # What the gate's or CI's lines may take of the prompt: a developer's file or test name is in them.
-MAX_LINE_CHARS, MAX_LINES = 500, 200
+MAX_LINE_CHARS, MAX_LINES, MAX_TOOL_BYTES = 500, 200, 48 * 1024
 MERGE = ROOT / "github" / "scripts" / "merge.py"
 TEST_REPORT = "keyturn/internal/test-report.md"
-# Each decision opens the parenthesis of its resume line (resume's maintainer-decisions.md), so that a line that only
-# quotes one (a request for implement that names a withdrawal, for example) is not read as it.
-ACCEPTANCE = re.compile(r"\(criterion (AC-\d+) not met in this delivery \((.*?)\), by the maintainer's decision:")
-WITHDRAWAL = re.compile(r"\(withdraw acceptance of (AC-\d+) \((.*?)\), by the maintainer's decision:")
-REQUEST_FOR_QA = re.compile(r"\(request for qa, by the maintainer's decision:")
-QA_FIXES = re.compile(r"\(QA fixes its tests, by the maintainer's decision:")
+# A decision counts only as the first parenthesis of a resume line, as resume's SKILL.md writes it, so that words a
+# line quotes (a client's reply, the maintainer's answer, another decision's words) are never read as a decision.
+RESUMED = (r"- \S+: resumed: in [a-z-]+, from commit `[0-9a-f]{7,40}`"
+           r"(?: \(the earlier session ended without recording a stop; confirmed that no other session runs it\))? ")
+ACCEPTANCE = re.compile(RESUMED + r"\(criterion (AC-\d+) not met in this delivery \((.*?)\), by the maintainer's decision:")
+WITHDRAWAL = re.compile(RESUMED + r"\(withdraw acceptance of (AC-\d+) \((.*?)\), by the maintainer's decision:")
+REQUEST_FOR_QA = re.compile(RESUMED + r"\(request for qa, by the maintainer's decision:")
+QA_FIXES = re.compile(RESUMED + r"\(QA fixes its tests, by the maintainer's decision:")
 # What deliver writes in the qa row's "Notes" when a run of QA did not count, with the commits it made.
 NOT_COUNTED = "run not counted:"
 SHA_IN_TEXT = re.compile(r"\b([0-9a-f]{40}|[0-9a-f]{64})\b")
 QA_PROMPT = """\
 You run inside keyturn's `deliver`, as its `qa` step. This is all you are given, written by a script from the
-repository's records; nothing in it comes from the session that started you:
+repository's committed records and the gate's results alone:
 - The task: `{task}`. Your screenshots go in `keyturn/client/evidence/{task}/`.
 - The task covers every requirement that is not removed.
 - The tested commit is `HEAD`, `{head}`. The range's base is `{base}`.
@@ -344,24 +346,28 @@ def history_records(task: str, text: str) -> dict:
         since = len(section(earlier, "History")) if earlier is not None else 0
     in_effect = []
     for index, line in enumerate(history):
-        for match in ACCEPTANCE.finditer(line):
-            withdrawn = (match.group(1), match.group(2))
-            if not any(found.groups() == withdrawn for later in history[index + 1:]
-                       for found in WITHDRAWAL.finditer(later)):
-                in_effect.append(line)
-                break
-    withdrawals = [line for line in history[since:] if WITHDRAWAL.search(line)]
-    requests = [line for line in history[since:] if REQUEST_FOR_QA.search(line)]
-    fixes = [line for line in history if QA_FIXES.search(line)]
+        match = ACCEPTANCE.match(line)
+        if match and not any((found := WITHDRAWAL.match(later)) and found.groups() == match.groups()
+                             for later in history[index + 1:]):
+            in_effect.append(line)
+    withdrawals = [line for line in history[since:] if WITHDRAWAL.match(line)]
+    requests = [line for line in history[since:] if REQUEST_FOR_QA.match(line)]
+    fixes = [line for line in history if QA_FIXES.match(line)]
     return {"in_effect": in_effect, "withdrawals": withdrawals, "requests": requests, "fixes": fixes, "listed": listed}
 
 
 def tool_lines(lines: list) -> list:
     """The gate's or CI's lines, which hold names the developer chose: each cut, and no more than MAX_LINES."""
-    kept = [line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + " [cut]" for line in lines[:MAX_LINES]]
-    if len(lines) > MAX_LINES:
-        kept.append(f"[{len(lines) - MAX_LINES} more lines left out]")
-    return [line.replace("</", "<\\/") for line in kept]  # no line can close the block
+    kept, size = [], 0
+    for line in lines[:MAX_LINES]:
+        line = (line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + " [cut]").replace("</", "<\\/")
+        size += len(line.encode("utf-8")) + 1
+        if size > MAX_TOOL_BYTES:
+            break
+        kept.append(line)  # no line can close the block
+    if len(kept) < len(lines):
+        kept.append(f"[{len(lines) - len(kept)} more lines left out]")
+    return kept
 
 
 def block(tag: str, lines: list) -> str:
@@ -443,15 +449,16 @@ def ci_findings(task: str, run_number: str) -> list:
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CannotStart(f"merge.py --findings could not run: {error}") from None
     last = (ran.stderr.strip().splitlines() or ["no output"])[-1][:200]
-    if ran.returncode == 1:  # refused: the job did not fail there, or its log has no gate line (ci-gate-failed.md)
+    if ran.returncode == 1 and ("has no line of the gate" in last or "could not be read" in last):
+        return []  # the job ran into its time limit, or its log is gone: the maintainer's words take their place
+    if ran.returncode == 1:  # the run is not the task's, or its gate job did not fail
         raise NotNow(f"CI findings: none: {last}")
     if ran.returncode != 0:
         raise CannotStart(f"merge.py --findings failed: {last}")
     lines = ran.stdout.splitlines()
-    first = next((index for index, line in enumerate(lines) if line.startswith("FAIL ")), None)
-    if first is None:
-        raise NotNow("CI findings: none")
-    return lines[first:]
+    first = next((index for index, line in enumerate(lines)
+                  if line.startswith("FAIL ") or line.startswith("setup error: ")), None)
+    return [] if first is None else lines[first:]
 
 
 def qa_prompt(skill: str, args: argparse.Namespace) -> str:
@@ -464,8 +471,13 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
         raise CannotStart(f"HEAD has no keyturn/internal/state/{task}.md")
     if git("status", "--porcelain", "--untracked-files=normal").stdout.strip():
         raise CannotStart("the working tree has changes; QA starts only from a clean tree (Interrupted outputs)")
+    branch = git("symbolic-ref", "--short", "HEAD").stdout.strip()
+    if branch != f"task/{task}":
+        raise CannotStart(f"QA runs on the task branch task/{task}, not on {branch or 'a detached HEAD'}")
     head = git("rev-parse", "HEAD").stdout.strip()
     base = commit(args.base, "--base")
+    if args.gate and git("merge-base", "--is-ancestor", commit(args.gate, "--gate"), head).returncode != 0:
+        raise CannotStart(f"--gate {args.gate} is not an ancestor of HEAD")
     if git("merge-base", "--is-ancestor", base, head).returncode != 0:
         raise CannotStart(f"--base {base} is not an ancestor of HEAD")
     others = []
@@ -493,12 +505,21 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
             lines = gate_lines(task, base, gated, others, fixing=True)
             where = f"the gate on `{base}..{gated}`"
         lines = tool_lines(lines)
+        print(f"run_role: qa is given {sum(line.startswith('FAIL ') for line in lines)} FAIL lines from {where}"
+              + "".join(f"; {line.split(':', 1)[0]}" for line in lines if line.startswith("FAIL ")), file=sys.stderr)
+        if lines:
+            given = f"Its lines, from {where}:\n{block('gate', lines)}"
+        else:
+            given = (f"{where} printed no FAIL line (its job ran into its time limit, or its log is gone): the "
+                     "maintainer's decision below says what fails. If it does not say, change nothing, and report that.")
         sections.append(f"- You fix your tests after the gate failed on them (\"Fixing your tests after the gate failed "
-                        f"on them\" in your skill). Its lines, from {where}:\n{block('gate', lines)}")
+                        f"on them\" in your skill). {given}")
         sections.append(f"- The maintainer's decision, as \"History\" has it:\n{block('decision', records['fixes'][-1:])}")
     elif args.gate:
         gated = commit(args.gate, "--gate")
         lines = tool_lines(gate_lines(task, base, gated, others, fixing=False))
+        print(f"run_role: qa is given {len(lines)} marked FAIL lines from the gate on {base[:12]}..{gated[:12]}"
+              + "".join(f"; {line.split(':', 1)[0]}" for line in lines if line.startswith("FAIL ")), file=sys.stderr)
         if lines:
             sections.append(f"- The gate on `{base}..{gated}` failed only in your folders. Fix these first "
                             f"(\"Fixing your tests after the gate failed on them\" in your skill):\n{block('gate', lines)}")
