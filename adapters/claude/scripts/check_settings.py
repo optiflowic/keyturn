@@ -3,7 +3,7 @@
 
   check_settings.py
 
-Run it as a command of the session, in the project's repository (it finds the repository's root itself): it reads the environment the session
+Run it as a command of the session, from the root of the project's repository: it reads the environment the session
 gives its commands, and the settings files Claude Code reads.
 
 - The environment: every variable that `environment-settings.json` sets has the value it sets, so the session was
@@ -18,7 +18,8 @@ show the value (the maintainer's decision on #258).
 Exit codes:
   0  both are in place (or only the environment is skipped, with its reason on stdout)
   1  something is missing: one line on stdout for each, starting with `missing:`
-  2  the check could not run: a settings file that is not JSON, or keyturn's own files missing
+  2  the check could not run: a settings file it cannot read as Claude Code does, keyturn's own files missing, or
+     a folder other than the repository's root
 """
 
 from __future__ import annotations
@@ -71,20 +72,34 @@ def settings_files(root: Path, home: Path) -> list:
 
 
 def project_root() -> Path:
-    """The root of the repository the session runs in, wherever in it the command runs; the folder itself outside one."""
+    """The folder the command runs in, which must be the root of the repository: Claude Code reads the project's
+    settings from the folder the session started in, and keyturn's sessions start at the root."""
+    cwd = Path.cwd()
     try:
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
     except OSError:
-        return Path.cwd()
-    return Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else Path.cwd()
+        return cwd
+    if top.returncode == 0 and top.stdout.strip() and Path(top.stdout.strip()).resolve() != cwd.resolve():
+        raise CannotCheck(f"run it from the repository's root, {top.stdout.strip()}, not from {cwd}")
+    return cwd
 
 
 def required_rules() -> list:
     data = read_json(PERMISSIONS)
     if data is None:
         raise CannotCheck(f"{PERMISSIONS} is missing")
-    deny = (data.get("permissions") or {}).get("deny") or []
-    return [rule for rule in deny if isinstance(rule, str) and rule.startswith(("Read(~/", "Edit(~/"))]
+    return [rule for rule in deny_rules(PERMISSIONS, data) if rule.startswith(("Read(~/", "Edit(~/"))]
+
+
+def deny_rules(path: Path, data: dict) -> list:
+    """`permissions.deny` of a settings file. A form Claude Code would not read cannot be checked."""
+    permissions = data.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise CannotCheck(f"{path}: permissions is not an object")
+    deny = permissions.get("deny", [])
+    if not isinstance(deny, list) or not all(isinstance(rule, str) for rule in deny):
+        raise CannotCheck(f"{path}: permissions.deny is not a list of rules")
+    return deny
 
 
 def split(rule: str) -> tuple[str, str] | None:
@@ -117,13 +132,17 @@ def covers(rule: str, wanted: str, home: Path) -> bool:
 
 
 def missing_rules(root: Path, home: Path) -> list:
-    deny = []
-    for path in settings_files(root, home):
+    deny, managed_only = [], False
+    files = settings_files(root, home)
+    managed = MANAGED.get(platform.system())
+    for path in files:
         data = read_json(path)
         if data is None:
             continue
-        rules = (data.get("permissions") or {}).get("deny") or []
-        deny += [rule for rule in rules if isinstance(rule, str)]
+        if path == managed and data.get("allowManagedPermissionRulesOnly") is True:
+            managed_only = True  # Claude Code then ignores every other file's rules
+        deny.append((path == managed, deny_rules(path, data)))
+    deny = [rule for is_managed, rules in deny if is_managed or not managed_only for rule in rules]
     return [wanted for wanted in required_rules() if not any(covers(rule, wanted, home) for rule in deny)]
 
 

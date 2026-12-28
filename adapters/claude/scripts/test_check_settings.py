@@ -6,6 +6,8 @@ No test reads a credential file, and none is made: the check reads only settings
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +26,7 @@ REQUIRED = check_settings.required_rules()
 class CheckSettingsTest(unittest.TestCase):
     def setUp(self):
         self.temp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.temp, ignore_errors=True)
         self.home, self.root = self.temp / "home", self.temp / "project"
         (self.home / ".claude").mkdir(parents=True)
         (self.root / ".claude").mkdir(parents=True)
@@ -138,16 +141,36 @@ class CheckSettingsTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("is not UTF-8", err)
 
-    def test_the_root_is_found_from_a_subfolder(self):
-        import subprocess
+    def test_it_runs_only_from_the_repository_s_root(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         (self.root / "sub").mkdir()
         cwd = os.getcwd()
-        os.chdir(self.root / "sub")
         try:
+            os.chdir(self.root)
             self.assertEqual(check_settings.project_root().resolve(), self.root.resolve())
+            os.chdir(self.root / "sub")
+            with self.assertRaises(check_settings.CannotCheck):
+                check_settings.project_root()
         finally:
             os.chdir(cwd)
+
+    def test_a_deny_that_is_not_a_list_of_rules_cannot_be_checked(self):
+        for permissions in ({"deny": {rule: True for rule in REQUIRED}}, ["x"], {"deny": [1]}):
+            (self.root / ".claude" / "settings.local.json").write_text(
+                json.dumps({"permissions": permissions}), encoding="utf-8")
+            code, _, err = self.run_check()
+            self.assertEqual(code, 2, permissions)
+            self.assertIn("check_settings:", err)
+
+    def test_managed_rules_only_ignores_the_others(self):
+        managed = self.temp / "managed.json"
+        managed.write_text(json.dumps({"allowManagedPermissionRulesOnly": True}), encoding="utf-8")
+        self.write(self.root / ".claude" / "settings.local.json", REQUIRED)
+        with mock.patch.dict(check_settings.MANAGED, {check_settings.platform.system(): managed}):
+            self.assertEqual(self.run_check()[0], 1)
+            managed.write_text(json.dumps({"allowManagedPermissionRulesOnly": True,
+                                           "permissions": {"deny": REQUIRED}}), encoding="utf-8")
+            self.assertEqual(self.run_check()[0], 0)
 
     def test_no_arguments(self):
         with redirect_stderr(io.StringIO()):
