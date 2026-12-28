@@ -67,8 +67,10 @@ Run `approval.py status`, adding `--lang <client_language>` in English-only mode
 
 Choose the stack from the requirements: what is built, who runs it and where, and how it may grow. Their "Where it runs" section (ADR 0083 in keyturn's `docs/adr/`) decides the structure: how data is kept, what the client runs and backs up, and the CI/CD setup when the requirements ask for one. Never choose an environment it does not allow; with `Provider: not decided`, choose the provider with the stack, under "Must agree". When either of its "decided on" lines waits for a card, stop as for the look ("Dependencies"). Without the section (approved before it existed), stop in a first design and ask whoever runs `spec` for a version with it; a change that keeps the stack and structure goes on, with an open question that the next version adds it. Say in the stack's ADR, and in one line of the design summary's "Summary", how the environment led to the choice. A stack profile defines what "verified" means for its stack: how to build and test it, its linters, its security checks, its recommended structure, and its secure defaults. Later, automatic checks (the gate) check only what a profile defines.
 
+A profile, existing or planned, is never a reason for or against a stack, in the choice or its ADR (ADR 0124 in keyturn's `docs/adr/`). Then:
+
 - **A profile fits**: use it. Follow its recommended structure for the project's size, its secure defaults, and the patterns it says to avoid. In `design.md`, name the profile of each part's folder in the form the template gives (`` `go` for `api/`, `react-spa` for `web/` ``, or `` `go` `` alone for the whole repository): `deliver` writes the gate's `parts` from that line.
-- **No profile fits**: choose the stack anyway, and follow `references/no-profile.md`.
+- **No profile fits**: keep the stack, and follow `references/no-profile.md`.
 
 Name one exact version of each part's runtime (for example Node.js or Go) in `design.md`, and check it and its known vulnerabilities: read `references/the-runtime.md` and follow it.
 
