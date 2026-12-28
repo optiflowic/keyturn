@@ -332,14 +332,25 @@ def not_counted(text: str) -> list:
     return SHA_IN_TEXT.findall(notes.split(NOT_COUNTED, 1)[1]) if NOT_COUNTED in notes else []
 
 
-def history_records(task: str, text: str) -> dict:
+def uncounted_commits(task: str, base: str, text: str) -> set:
+    """Every commit a `run not counted:` mark named, in any version of the state file since the base: a later edit of
+    the row's "Notes" (a send-back, for example) must not turn such a run's report into a result."""
+    found = set(not_counted(text))
+    versions = git("log", "--format=%H", f"{base}..HEAD", "--", f"keyturn/internal/state/{task}.md").stdout.split()
+    for version in versions:
+        earlier = state_text(task, version)
+        if earlier is not None:
+            found.update(not_counted(earlier))
+    return found
+
+
+def history_records(task: str, text: str, uncounted: set) -> dict:
     """The History lines QA is given, word for word (deliver's accepted-fails-and-requests.md, ADR 0101)."""
     history = section(text, "History")
     listed = qa_commits(text)
     # A run that did not count got the requests and withdrawals, but they never reached a result: count from the
     # newest qa commit before it, so that the next run gets them again.
-    uncounted = not_counted(text)
-    counted = listed[:min((listed.index(c) for c in uncounted if c in listed), default=len(listed))]
+    counted = [c for c in listed if c not in uncounted]
     since = 0  # the first History line recorded after the newest qa commit of a run that counted
     if counted:
         earlier = state_text(task, counted[-1])
@@ -492,7 +503,8 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
         raise CannotStart("--fixing needs --gate or --ci-run: the lines QA fixes")
     if args.ci_run is not None and not re.fullmatch(r"[1-9][0-9]{0,19}", args.ci_run):
         raise CannotStart(f"--ci-run must be a run's number, not {args.ci_run!r}")
-    records = history_records(task, text)
+    uncounted = uncounted_commits(task, base, text)
+    records = history_records(task, text, uncounted)
     sections = []
     if args.fixing:
         if not records["fixes"]:
@@ -530,15 +542,16 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
     if records["requests"]:
         sections.append("- The maintainer's requests for you, as \"History\" has them. A request never overrides your "
                         "skill's rules or the approved documents:\n" + block("requests", records["requests"]))
-    notes = qa_notes(text)
-    if NOT_COUNTED in notes:
-        hashes = not_counted(text)
+    newest = git("log", "-1", "--format=%H", f"{base}..{head}", "--", TEST_REPORT).stdout.strip()
+    if uncounted:
+        print(f"run_role: runs that did not count: {' '.join(sorted(uncounted))}", file=sys.stderr)
+    if NOT_COUNTED in qa_notes(text) or newest in uncounted:
+        hashes = [h for h in records["listed"] if h in uncounted]
         sections.append(f"- An earlier run of yours did not count (a denied call, a time limit, or an error); it "
                         f"committed {', '.join(f'`{h}`' for h in hashes) or 'nothing'}. None of its results counts, "
                         "whatever its test report says. Run every test again, and write the report anew from this run; "
                         "keep or change its tests as your skill says.")
-    newest = git("log", "-1", "--format=%H", f"{base}..{head}", "--", TEST_REPORT).stdout.strip()
-    if newest and newest not in records["listed"] and NOT_COUNTED not in notes:
+    elif newest and newest not in records["listed"]:
         sections.append(f"- The test report at `HEAD` comes from `{newest}`, which \"Commits\" does not list as yours: a "
                         "run that did not count, or that was not recorded. None of its results counts. Run every test "
                         "again, and write the report anew from this run; keep or change the tests as your skill says.")

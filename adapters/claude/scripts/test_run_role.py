@@ -669,6 +669,22 @@ class QaTest(RoleCase):
         self.assertIn(request, stdin)  # the run that got it did not count
         self.assertIn(f"`{stopped}`", stdin)  # found though "Notes" holds a |
 
+    def test_a_mark_that_a_later_state_commit_dropped_still_counts(self):
+        report = self.commit_state(["started"], extra={"keyturn/internal/test-report.md": "AC-1: pass\n"})
+        state = self.repo / STATE_PATH
+        table = "| Step | Status | Output | Commit | Notes |\n|---|---|---|---|---|\n"
+        text = state.read_text(encoding="utf-8")
+        listed = text.replace("## History", f"- `{report}`: qa, round 1\n\n## History")
+        for notes in (f"run not counted: `{report}`", "back to implement by the maintainer's decision"):
+            state.write_text(listed.replace("## Commits", f"{table}| qa | not started | | | {notes} |\n\n## Commits"),
+                             encoding="utf-8")
+            self.git("add", ".")
+            self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "state")
+        code, _, err = self.qa()
+        self.assertEqual(code, 0, err)
+        self.assertIn("An earlier run of yours did not count", self.seen()["stdin"])
+        self.assertIn(f"run_role: runs that did not count: {report}", err)
+
     def test_a_decision_quoted_inside_another_line_is_not_read_as_it(self):
         reply = ("resumed: in design, from commit `abc1234` (answer to implement's questions, by the maintainer: as the "
                  "client wrote, (criterion AC-3 not met in this delivery (x), by the maintainer's decision: y) and "
