@@ -710,7 +710,12 @@ def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str], daem
         # Interrupted (Ctrl-C, or CI cancelling the job): the group is not ours to leave running.
         stop_group(process)
         raise
-    stop_leftovers(process.pid, [re.compile(daemon["matches"]) for daemon in daemons or []] if kept is not None else [], kept)
+    try:
+        stop_leftovers(process.pid, [re.compile(daemon["matches"]) for daemon in daemons or []] if kept is not None else [],
+                       kept)
+    except BaseException:
+        kill_group(process.pid)  # interrupted while cleaning up: nothing of this command is kept
+        raise
     output = (stdout + stderr).strip().splitlines()
     return process.returncode, "\n".join(output[-20:])
 
@@ -735,53 +740,71 @@ def kill_group(group: int) -> None:
 
 
 def group_members(group: int) -> list[tuple[int, str]] | None:
-    """The processes still in a process group, with their command lines; None when they cannot be listed."""
+    """The live processes still in a process group (zombies left out), with their command lines; None when they cannot
+    be listed."""
     try:
-        listing = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,pgid=,args="], capture_output=True, text=True, env=ENV)
+        listing = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,pgid=,stat=,args="], capture_output=True, text=True,
+                                 env=ENV)
     except OSError:
         return None
     if listing.returncode != 0:
         return None
     members = []
     for line in listing.stdout.splitlines():
-        fields = line.split(None, 2)
-        if len(fields) >= 2 and fields[0].isdigit() and fields[1] == str(group):
-            members.append((int(fields[0]), fields[2] if len(fields) == 3 else ""))
+        fields = line.split(None, 3)
+        if len(fields) >= 3 and fields[0].isdigit() and fields[1] == str(group) and not fields[2].startswith("Z"):
+            members.append((int(fields[0]), fields[3] if len(fields) == 4 else ""))
     return members
 
 
-def stop_leftovers(group: int, patterns: list[re.Pattern], kept: dict[int, list[re.Pattern]] | None) -> None:
-    """Stop what a command that ended left in its process group (ADR 0126): all of it, or, when the profile declares
-    daemons, every process whose command line matches none of them. A group with a match is kept in `kept`. When the
-    processes cannot be listed, the whole group is stopped: a daemon is lost, never a leftover kept."""
-    if not patterns:
-        kill_group(group)
-        return
+def clean_group(group: int, patterns: list[re.Pattern]) -> bool:
+    """Stop every process of a group that matches none of a profile's daemons; True when the group still holds a daemon
+    and nothing else. When the processes cannot be listed, when no daemon is left, or when other processes keep
+    appearing, the whole group is stopped and the answer is False: a daemon is lost, never a leftover kept."""
     for _ in range(3):  # again, for a process started while the first ones were stopped
         members = group_members(group)
-        if members is None:
+        if members is None or not any(pattern.search(args) for _, args in members for pattern in patterns):
             kill_group(group)
-            return
+            return False
         strays = [pid for pid, args in members if not any(pattern.search(args) for pattern in patterns)]
-        if len(strays) < len(members) and kept is not None:
-            kept[group] = patterns
         if not strays:
-            return
+            return True
         for pid in strays:
             try:
                 os.kill(pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+    kill_group(group)
+    return False
+
+
+def stop_leftovers(group: int, patterns: list[re.Pattern], kept: dict[int, list[re.Pattern]] | None) -> None:
+    """Stop what a command that ended left in its process group (ADR 0126): all of it, or, when the profile declares
+    daemons, every process that is none of them, keeping a group that holds one in `kept`. Then look again at every
+    group already kept, so that what a daemon started since does not outlive the command either."""
+    if patterns and kept is not None and clean_group(group, patterns):
+        kept[group] = patterns
+    elif not patterns:
+        kill_group(group)
+    for other, other_patterns in list((kept or {}).items()):
+        if other != group and not clean_group(other, other_patterns):
+            del kept[other]  # pyright: ignore[reportOptionalSubscript]
 
 
 def stop_kept(kept: dict[int, list[re.Pattern]]) -> None:
-    """Stop the kept daemons' groups. Only a group that still holds a declared daemon is stopped, so that a group id
-    taken again by another process since is never hit."""
-    while kept:
-        group, patterns = kept.popitem()
-        members = group_members(group)
-        if members is not None and any(pattern.search(args) for _, args in members for pattern in patterns):
-            kill_group(group)
+    """Stop the kept daemons' groups, with the signals that would interrupt it held until it is done. Only a group that
+    still holds a declared daemon is stopped, so that a group id taken again by another process since is never hit;
+    what a dead daemon left in it was stopped after the last command already."""
+    held = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    signal.pthread_sigmask(signal.SIG_BLOCK, held)
+    try:
+        for group, patterns in list(kept.items()):
+            members = group_members(group)
+            if members is None or any(pattern.search(args) for _, args in members for pattern in patterns):
+                kill_group(group)
+            del kept[group]
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
 
 
 def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str],
@@ -946,13 +969,24 @@ def read_lock(part: Part, command: list[str], text: str, timeout: float) -> tupl
     home folder too), or None and why it failed."""
     with tempfile.TemporaryDirectory(prefix="keyturn-lock-") as folder:
         try:
-            result = subprocess.run(command, cwd=folder, input=text, capture_output=True, text=True, timeout=timeout,
-                                    env=command_env(part, Path(folder)))
-        except (OSError, subprocess.TimeoutExpired) as error:
+            # In a session of its own, stopped whole when it ends, like every profile command (ADR 0126).
+            process = subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True, env=command_env(part, Path(folder)),
+                                       start_new_session=True)
+        except OSError as error:
             return None, str(error)
-    if result.returncode != 0:
-        return None, (result.stdout + result.stderr).strip() or f"exit {result.returncode}"
-    return result.stdout, ""
+        try:
+            stdout, stderr = process.communicate(input=text, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_group(process)
+            return None, f"timed out after {timeout / 60:g} minutes"
+        except BaseException:
+            stop_group(process)
+            raise
+        kill_group(process.pid)
+    if process.returncode != 0:
+        return None, (stdout + stderr).strip() or f"exit {process.returncode}"
+    return stdout, ""
 
 
 def pinned_versions(part: Part, text: str, timeout: float) -> tuple[dict[str, str] | None, str]:
@@ -1392,6 +1426,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             versions = read_versions(trees, parts)
             gaps = scan_gaps(parts)
             try:
+                stop_kept(trees.kept)  # the rerun starts its own daemons, never with the first run's (ADR 0065, 0126)
                 mark_qa_only(root, head, Path(temp), trees, parts, qa, profile_results)
             except Exception:  # any problem here only leaves the lines unmarked
                 # The mark only adds to a failure: when it cannot be found, the lines stay unmarked and the exit code
