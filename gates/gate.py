@@ -50,9 +50,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -605,7 +607,7 @@ def accepted_adrs(root: Path, base: str) -> Allowed:
     for name in filter(None, listing.split("\0")):
         match = re.fullmatch(r"(\d{4})-.*\.md", name)
         text = file_at(root, base, f"{ADR_DIR}/{name}") if match else None
-        if not text:
+        if not match or not text:
             continue
         header = re.split(r"^## ", text, maxsplit=1, flags=re.M)[0]
         if re.search(r"^- Status: accepted\s*$", header, re.M):
@@ -672,14 +674,37 @@ def in_qa(path: str, qa: list[str]) -> bool:
 
 def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
     """Run a profile's command; return its exit code and the end of its output."""
+    if not cwd.is_dir():
+        return 127, "the part's folder is not there at this commit"
     try:
-        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        # A session of its own, so that a timeout stops what the command started too, not only the command.
+        process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                                   start_new_session=True)
     except FileNotFoundError:
         return 127, f"{command[0]}: command not found"
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        stop_group(process)
         return 124, f"timed out after {timeout / 60:g} minutes"
-    output = (result.stdout + result.stderr).strip().splitlines()
-    return result.returncode, "\n".join(output[-20:])
+    except BaseException:
+        # Interrupted (Ctrl-C, or CI cancelling the job): the group is not ours to leave running.
+        stop_group(process)
+        raise
+    output = (stdout + stderr).strip().splitlines()
+    return process.returncode, "\n".join(output[-20:])
+
+
+def stop_group(process: subprocess.Popen) -> None:
+    """Kill a command's process group, and collect what is left of its output without waiting for long."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        process.kill()
+    try:
+        process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass  # a process that left the group still holds the pipes; the gate does not wait for it
 
 
 def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str]) -> tuple[int | None, str]:
@@ -702,8 +727,13 @@ class Trees:
         """With `names`, the folders' names under `temp`: one name (and no base) for a head alone, called "head"."""
         self.root, self.timeout = root, timeout
         self.paths, self.homes = {}, {}
-        for key, name, commit in zip(("head",) if len(names) == 1 else ("base", "head"), names,
-                                     (head,) if len(names) == 1 else (base, head)):
+        if len(names) == 1:
+            trees = [("head", names[0], head)]
+        elif base is None:
+            raise ValueError("Trees: two trees need a base")
+        else:
+            trees = [("base", names[0], base), ("head", names[1], head)]
+        for key, name, commit in trees:
             self.paths[key] = temp / name
             git(root, "worktree", "add", "--detach", "--quiet", str(self.paths[key]), commit)
             # A home folder of its own for each worktree, empty at the start, so that what one leaves there cannot help another.
@@ -798,13 +828,15 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
     a check that never ran has no result to compare, and a timeout may pass on a second run for other reasons."""
     by_path = {part.path: part for part in parts}
     scans = {(part.path, name) for part in parts for name in part.profile["scans"].values() if name is not None}
-    failing = [result for result in results if not result.passed and (result.part, result.check) not in scans
+    failing = [result for result in results if result.part is not None and not result.passed
+               and (result.part, result.check) not in scans
                and not trees.prepare("head", by_path[result.part])
                and not result.details[0].startswith("exit 124:")]
     if not failing:
         return
     removed = [path for path in filter(None, git(trees.paths["head"], "ls-files", "-z").split("\0")) if in_qa(path, qa)]
-    failing = [result for result in failing if any(by_path[result.part].contains(path) for path in removed)]
+    failing = [result for result in failing
+               if result.part is not None and any(by_path[result.part].contains(path) for path in removed)]
     if not failing:
         return
     again = Trees(root, None, head, temp, trees.timeout, names=("without-qa",))
@@ -984,19 +1016,29 @@ def read_versions(trees: Trees, parts: list[Part]) -> list[dict]:
     return records
 
 
+def statuses_moved(root: Path, parent: str, commit: str) -> bool:
+    """Whether a commit adds, removes, or moves a "Status" line of the threat model, rather than only changing one."""
+    def shape(text: str | None) -> str | None:
+        return None if text is None else re.sub(r"^- Status: .*$", "- Status:", text, flags=re.M)
+    return shape(file_at(root, parent, THREAT_MODEL)) != shape(file_at(root, commit, THREAT_MODEL))
+
+
 def parse_others(root: Path, values: list[str]) -> dict[str, str]:
     """`--others` values, each one or more ROLE:COMMIT separated by spaces, as {commit: role}."""
     others: dict[str, str] = {}
     problems = []
     for value in (word for text in values for word in text.split()):
         role, _, rev = value.partition(":")
-        if role not in ROLE_PATHS or not rev:
-            problems.append(f"--others {value}: use ROLE:COMMIT, with ROLE one of {', '.join(ROLE_PATHS)}")
+        if role not in ROLE_PATHS or not re.fullmatch(r"[0-9a-f]{7,64}", rev):
+            problems.append(f"--others {value}: use ROLE:COMMIT, with ROLE one of {', '.join(ROLE_PATHS)} and COMMIT a hexadecimal hash")
             continue
         try:
             commit = commit_of(root, rev)
         except SetupError as error:
             problems += error.problems
+            continue
+        if not commit.startswith(rev):  # a ref whose name looks like a hash
+            problems.append(f"--others {value}: {rev} is not the start of a commit's hash")
             continue
         if others.get(commit, role) != role:
             problems.append(f"--others {value}: the commit is also named as {others[commit]}'s")
@@ -1027,7 +1069,7 @@ def documents_commit(root: Path, base: str, head: str, others: dict[str, str]) -
 
 
 def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: list[str], configs: list[str],
-                 evidence: list[str], scan_ignores: list[str] = ()) -> None:
+                 evidence: list[str], scan_ignores: Sequence[str] = ()) -> None:
     """Stop unless each commit named as another role's is in the range and changes only what that role may write (ADR 0029).
 
     A scan's ignore and allow files are no role's, whatever a role's paths cover (QA's folders, or a config that is
@@ -1048,8 +1090,16 @@ def check_others(root: Path, base: str, head: str, others: dict[str, str], qa: l
         if role == "security-review":
             diff = git(root, "diff", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--unified=0", parent, commit,
                        "--", THREAT_MODEL)
-            changed = [row for row in diff.split("\n") if row[:1] in ("+", "-") and not row.startswith(("+++ ", "--- "))]
-            if any(not re.match(r"[+-]- Status: ", row) for row in changed):
+            # Only the lines after the first hunk header are content: an added line "++ x" shows as "+++ x" (#118).
+            changed, in_hunk = [], False
+            for row in diff.split("\n"):
+                if row.startswith("@@"):
+                    in_hunk = True
+                elif in_hunk and row[:1] in ("+", "-"):
+                    changed.append(row)
+            # A lone carriage return inside a row is a line break where the threat model is read (Markdown).
+            if (any(not re.match(r"[+-]- Status: ", row) or "\r" in row.removesuffix("\r") for row in changed)
+                    or statuses_moved(root, parent, commit)):
                 problems.append(f"{commit[:12]} (security-review): changes a line of {THREAT_MODEL} other than a \"Status\" line")
     if problems:
         raise SetupError(["the commits named as other roles' do not match the range: " + problem for problem in problems])
@@ -1301,7 +1351,7 @@ def main() -> int:
 
     try:
         base_rev, others = args.base, args.others
-        if args.task is not None:
+        if args.task is not None and args.default_branch is not None:  # the parser refuses --task without it
             base_rev, others = task_range(repo_root(), args.task, args.default_branch, args.head, args.documents_vouched)
         task = args.task if args.task is not None else args.evidence_task
         base, head, results, versions, gaps = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)
@@ -1339,5 +1389,13 @@ def main() -> int:
     return EXIT_PASS if passed else EXIT_FAIL
 
 
+def stop_on_signal(signum: int, _frame: object) -> None:
+    """SIGTERM and SIGHUP end the gate as Ctrl-C does, so that a running command's group is stopped and the worktrees are
+    removed: the commands run in sessions of their own, so these signals no longer reach them."""
+    raise KeyboardInterrupt(f"signal {signum}")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop_on_signal)
+    signal.signal(signal.SIGHUP, stop_on_signal)
     sys.exit(main())

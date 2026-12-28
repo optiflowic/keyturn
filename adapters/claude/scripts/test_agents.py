@@ -3,7 +3,7 @@
 `claude plugin validate --strict .` checks that the definitions load. These tests
 check what it does not: that every definition is listed in `plugin.json`, that a
 preloaded skill is named the only way that loads keyturn's own skill, and that
-each subagent's tools are the ones ADR 0035 gives it.
+each subagent's tools and model are the ones ADR 0035 gives it.
 """
 
 import fnmatch
@@ -27,6 +27,9 @@ TOOLS = {
     "reviewer": FILE_TOOLS,
     "pm-delivery": FILE_TOOLS,
 }
+# The model each role runs on (ADR 0035): a change to one is a decision, not a typo.
+MODELS = {"architect": "opus", "developer": "sonnet", "pm-delivery": "opus", "pm": "opus", "qa": "sonnet",
+          "reviewer": "opus", "security": "opus", "standards": "sonnet"}
 SKILLS = {
     "pm": ["keyturn:spec"],
     "architect": ["keyturn:design"],
@@ -74,7 +77,7 @@ class AgentDefinitions(unittest.TestCase):
                 fields = frontmatter(path)
                 self.assertEqual(fields.get("name"), path.stem)
                 self.assertTrue(fields.get("description"))
-                self.assertIn(fields.get("model"), {"opus", "sonnet"})
+                self.assertEqual(fields.get("model"), MODELS[path.stem])
                 tools = [t.strip() for t in fields.get("tools", "").split(",") if t.strip()]
                 self.assertEqual(tools, TOOLS[path.stem])
                 self.assertNotIn("disallowedTools", fields)
