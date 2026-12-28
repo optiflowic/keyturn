@@ -85,7 +85,7 @@ One row per finding from the gate's scans (SAST, dependency, secret scanning).
 - A real finding is also listed under "Findings" above, with its severity.
 Leave "No scan findings." only when the scans ran and found nothing.
 When a kind of scan did not run (the gate reports it `NOT SCANNED`), write which kinds did not run and why instead,
-such as "Secret scanning did not run: the gate has no secret scan yet.", and list them under "Missing inputs" too.
+such as "SAST did not run: the profile has no scan for it." or "Secret scanning did not run: the gate has no secret scan yet.", and list them under "Missing inputs" too.
 In either case, delete the table. If only some scans ran, keep a row for each of their findings and name the scans that did not run.
 -->
 
