@@ -133,4 +133,7 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0115](0115-a-draft-s-conditions-job-is-skipped-under-a-name-that-is-not-a-check-s.md) | On a draft pull request, the conditions job is skipped, under a name that is not a check's | accepted |
 | [0116](0116-state-commits-pushed-before-the-next-role-stop-or-script.md) | A state commit is pushed before the next role, stop, or script that needs `origin`, not right after it; `resume` leaves a newly recorded answer to that push | accepted |
 | [0117](0117-the-type-check-has-no-baseline.md) | The type check has no baseline: every finding fails | accepted |
+| [0118](0118-the-maintainer-can-send-the-work-back-after-the-gate-gives-other-lines-in-qa.md) | The maintainer can send the work back after the gate gives other lines in `qa` | accepted |
+| [0119](0119-what-qa-s-tests-rely-on-for-a-service-lives-out-of-the-developer-s-reach.md) | What QA's tests rely on for a service lives out of the developer's reach | accepted |
+| [0121](0121-qa-squashes-its-own-unpushed-commits.md) | QA may squash its own commits that are not pushed, and the suppression patterns stay as they are | accepted |
 | [0122](0122-test-report-gives-criteria-accepted-before-in-one-table.md) | The client's test report gives the criteria accepted before, and passed again, in one short table | accepted |
