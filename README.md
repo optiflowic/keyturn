@@ -21,19 +21,34 @@ The name comes from a turnkey contract, where the contractor delivers something 
 > keyturn is experimental. A request can go from its requirements to a merged pull request on GitHub, with Claude Code and the `go` and `react-spa` profiles, but expect rough edges, and stops that wait for you as the person who runs keyturn. The full design, and the order in which it is built, are in [`docs/DESIGN.md`](docs/DESIGN.md), an index of the files in [`docs/design/`](docs/design/). Progress is tracked in the [milestones](https://github.com/optiflowic/keyturn/milestones).
 
 ```mermaid
-flowchart LR
-  R([Your request]) --> S[Requirements] --> A1{{You approve the requirements}}
-  A1 --> D[Design] --> A2{{You agree to the design}}
-  A2 --> B[Build] --> Q[QA, gate, reviews]
-  Q -- fails --> B
-  Q --> P[Delivery documents] --> A3{{You accept the delivery}} --> M([Merged])
+flowchart TB
+  subgraph P1["1. Decide what to build"]
+    direction LR
+    R([Your request]) --> S[Requirements] --> A1[You approve]
+  end
+  subgraph P2["2. Decide how to build it"]
+    direction LR
+    D[Design] --> A2[You agree]
+  end
+  subgraph P3["3. Build and check"]
+    direction LR
+    B[Build] --> Q[QA, gate, reviews]
+    Q -- fails --> B
+  end
+  subgraph P4["4. Deliver"]
+    direction LR
+    P[Delivery documents] --> A3[You accept] --> M([Merged])
+  end
+  P1 --> P2 --> P3 --> P4
   classDef you fill:#fde68a,stroke:#92400e,color:#1f2937
   classDef agents fill:#dbeafe,stroke:#1e40af,color:#1f2937
-  class A1,A2,A3 you
-  class R,S,D,B,Q,P,M agents
+  class R,A1,A2,A3 you
+  class S,D,B,Q,P,M agents
+  classDef step fill:none,stroke:#9ca3af
+  class P1,P2,P3,P4 step
 ```
 
-Yellow: where you answer. Blue: what the agents do.
+Yellow: what you do. Blue: what the agents do.
 
 ## 🎯 Why
 
@@ -49,11 +64,24 @@ Deliverables are not limited to applications. Anything that can be specified, bu
 
 ## 🔍 What is checked today, and what is not
 
-| How | What |
-|---|---|
-| ✅ Checked by machines, on every delivery built with one of the two profiles | **The gate**, run by the agents and again in GitHub Actions: for `go`, the build, `go test`, `gofmt`, `go vet`, and `golangci-lint`; for `react-spa`, Prettier, `tsc`, ESLint, Vitest, and `vite build`. It also fails when the developer changes a protected file (QA's tests, the lint configuration), when the number of tests drops, or when it adds a comment that suppresses a check. Each profile's README says what it runs and does not check: [`go`](profiles/go/README.md), [`react-spa`](profiles/react-spa/README.md).<br>**The merge conditions**: the pull request is merged only when the gate passed in CI, no high or medium finding of the reviews is open, and the client's acceptance is recorded. On any plan, a workflow reports commits on the default branch that did not come from a task's pull request merged with those conditions met (it checks the records, once a day and on every push). |
-| 🤖 Checked by AI, in contexts of their own, not mechanically | Writing QA's tests (which the gate then runs), QA's check of the screens in a browser (which the gate does not run), the security review, the code review, and the check of each new dependency (that it exists, is maintained, has no known vulnerability, and has a license that fits). |
-| 🚧 Not built yet, so not checked | SAST, dependency and secret scanning in the gate (the [Security](docs/design/phases.md#security) stage), running the agents in a sandbox, skipped tests and coverage, and adapters for tools other than Claude Code. |
+| What is checked | Who checks (✅ machines / 🤖 AI / 🚧 not yet) | In short |
+|---|---|---|
+| Build, tests, formatting, types, and linters | ✅ The gate | Runs the profile's tools; each profile's README says what it runs and does not check: [`go`](profiles/go/README.md), [`react-spa`](profiles/react-spa/README.md). |
+| Protected files | ✅ The gate | Fails when the developer changes QA's tests or the lint configuration. |
+| The number of tests | ✅ The gate | Fails when it drops. |
+| Comments that suppress a check | ✅ The gate | Fails when the developer adds one. |
+| The same checks in CI | ✅ The gate, in GitHub Actions | Runs again on the pull request. |
+| What may be merged | ✅ The merge conditions | The gate passed in CI, no high or medium review finding is open, and your acceptance is recorded. |
+| Commits that skipped those conditions | ✅ A workflow, on any plan | Reports commits on the default branch that did not come from a task's pull request merged with them, once a day and on every push. |
+| QA's tests | 🤖 QA | Written from the requirements; the gate then runs them. |
+| The screens in a browser | 🤖 QA | The gate does not run this check. |
+| Security | 🤖 The security review | In a context of its own. |
+| The code | 🤖 The code review | In a context of its own. |
+| Each new dependency | 🤖 The design | That it exists, is maintained, has no known vulnerability, and has a license that fits. |
+| SAST, dependency and secret scanning | 🚧 Not built yet | The [Security](docs/design/phases.md#security) stage. |
+| Running the agents in a sandbox | 🚧 Not built yet | |
+| Skipped tests and coverage | 🚧 Not built yet | |
+| Tools other than Claude Code | 🚧 Not built yet | Adapters come later. |
 
 ## 🚀 Getting started
 
