@@ -55,7 +55,7 @@ Yellow: what you do. Blue: what the agents do.
 When the client never reads the code, a serious problem in production lands directly on them. So keyturn treats security and quality assurance as mandatory, and every delivery says **what was verified and what remains unverified**.
 
 - **Specifications and evidence, not code**: the client reviews numbered requirements, acceptance criteria, and reports.
-- **Separate judges**: QA and security are not given the developer's reasoning, only how to run the change. The reviews run in a separate process; QA still runs in a subagent, which can see the session's messages (#312).
+- **Separate judges**: QA and security are not given the developer's reasoning, only how to run the change. QA and the reviews run in a separate process; the developer and the document roles still run in subagents, which can see the session's messages (#312).
 - **Mechanical ship/no-ship decisions**: gates decide; agents read the results and fix problems.
 - **Agents cannot weaken their own checks**: the developer cannot change the gates, conventions, or tests it is judged by.
 - **Work can always be resumed**: task state lives in the repository, not in a session.
