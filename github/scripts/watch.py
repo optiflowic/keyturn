@@ -407,16 +407,17 @@ class Watch:
 
     def checkpoint(self) -> tuple[datetime | None, dict | None]:
         """The time the activity is read after, and the newest earlier passing run on the default branch."""
-        runs = [item for item in self.github.passing_runs()
-                if item.get("id") != self.settings.run_id and when(item.get("run_started_at")) is not None]
-        runs.sort(key=lambda item: when(item["run_started_at"]), reverse=True)
+        dated = [(started, item) for item in self.github.passing_runs()
+                 if item.get("id") != self.settings.run_id and (started := when(item.get("run_started_at"))) is not None]
+        dated.sort(key=lambda pair: pair[0], reverse=True)
+        runs = [item for _, item in dated]
         # A passing run that started before the maintainer's checkpoint is never the one the tip must contain: the
         # maintainer looked at everything up to it, a reset of the default branch included (ADR 0112).
         on_default = next((item for item in runs if item.get("head_branch") == self.default
                            and not self.before_checkpoint(item)), None)
         moments = [self.settings.checked_until] if self.settings.checked_until else []
-        if runs:
-            moments.append(when(runs[0]["run_started_at"]) - ACTIVITY_OVERLAP)
+        if dated:
+            moments.append(dated[0][0] - ACTIVITY_OVERLAP)
         return (max(moments) if moments else None), on_default
 
     def before_checkpoint(self, item: dict) -> bool:
@@ -435,8 +436,9 @@ class Watch:
                       "KEYTURN_CHECKED_UNTIL is not set: set it to the time the workflow was added (github/README.md)")
             return
         default_ref = f"refs/heads/{self.default}"
-        items = [item for item in self.github.activity(since) if (moment := when(item.get("timestamp"))) and moment > since]
-        for item in sorted(items, key=lambda item: when(item["timestamp"])):
+        items = [(moment, item) for item in self.github.activity(since)
+                 if (moment := when(item.get("timestamp"))) is not None and moment > since]
+        for _, item in sorted(items, key=lambda pair: pair[0]):
             ref, kind = str(item.get("ref", "")), str(item.get("activity_type", ""))
             after = str(item.get("after", ""))
             actor = (item.get("actor") or {}).get("login", "someone")

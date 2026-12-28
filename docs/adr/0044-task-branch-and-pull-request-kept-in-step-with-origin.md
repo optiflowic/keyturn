@@ -1,6 +1,6 @@
 # 0044. `resume` pushes what only the local task branch has; a closed or merged pull request, or a task branch that moved on `origin`, stops for the maintainer
 
-- Status: accepted
+- Status: accepted; that `resume` pushes first, for a newly recorded answer after a stop that reached `origin`, superseded by [0116](0116-state-commits-pushed-before-the-next-role-stop-or-script.md)
 - Date: 2026-11-22
 
 ## Context

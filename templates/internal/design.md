@@ -217,12 +217,13 @@ Choose the way that fits the project; it must be the same on a developer's machi
 - Version: the image with its digest, or the program's version.
 - Who starts it: the tests (then: on a free port, stopped when they end), or the gate's workflow in CI (then say also how a developer starts the same one).
 - How a test reaches it: the address the tests find by themselves, or a fixed one in the tests. Never an environment variable set outside the tests: the gate passes none on (ADR 0089).
+- Where its setup lives: every file QA's tests rely on to get the service (a compose file, a start script, the helper that waits for it, its data). What only QA's tests use: under a path of "QA's tests" above, which only `qa` writes, or the gate's workflow when it starts the service. What the developer's own tests use too: in a protected path, the gate's workflow, which starts it and which only the maintainer changes; how a developer, or QA, starts the same one on a machine is then a command written here (the image with its digest), or a file under QA's tests, never a file in the developer's areas. It matches "Who starts it". Every place named is under a path of "QA's tests" or is the gate's workflow (nothing else is protected), and what it starts reads nothing from the developer's areas (such as their migrations, schema, or seed data, also in a change proposed for the workflow): the developer could otherwise change the service QA's tests check against (ADR 0119 in keyturn). When the developer's tests need the service too and the workflow does not start it, that is a difference in "The gate's workflow" below (`Change needed: yes`), which stops for the maintainer.
 Leave the section with "None." when no test needs a service.
 -->
 
-| Service | Version | Who starts it | How a test reaches it | What it needs in CI |
-|---|---|---|---|---|
-| <service> | <version> | <the tests, or the workflow> | <address> | <for example, Docker on the runner> |
+| Service | Version | Who starts it | How a test reaches it | Where its setup lives | What it needs in CI |
+|---|---|---|---|---|---|
+| <service> | <version> | <the tests, or the workflow> | <address> | <a path under QA's tests, or the gate's workflow> | <for example, Docker on the runner> |
 
 ## The gate's workflow
 
@@ -232,11 +233,13 @@ How this design compares with the project's .github/workflows/keyturn-gate.yml, 
 - Change needed: "none" only when every row agrees.
 - Maintainer's decision: only after the maintainer decided that the design changes instead of the workflow (ADR 0102 in keyturn): the time of its resume line, and whether design followed it, or why not. Delete the line otherwise.
 - "The change": only when one is needed: a diff ready to apply, and which decision needs each part of it. Never a change to what makes the workflow a check. Delete the heading otherwise.
+- Changed for this task: only after the workflow itself changed in this task, after this section said a change was needed: what the part of the pushed change that closes a differing row does (from the diff between the old and new blobs), in plain words, and for which decisions; a later change adds "; <what>, for <decisions>". Kept on every later run of this task; what the default branch already has is an earlier task's and is removed. Delete the line otherwise.
 -->
 
 - Compared with: <blob `full hash` on the default branch, on YYYY-MM-DD | nothing: why>
 - Change needed: <none | yes | not known>
 - Maintainer's decision of <YYYY-MM-DDTHH:MMZ>: <followed | not followed: why>
+- Changed for this task: <what the change did, in one line>, for <the decisions that needed it>
 
 | What | This design | The workflow |
 |---|---|---|

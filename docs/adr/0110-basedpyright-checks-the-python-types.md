@@ -1,6 +1,6 @@
 # 0110. basedpyright checks the Python code's types in development, against Python 3.9, with a baseline
 
-- Status: accepted
+- Status: accepted; the baseline (`.basedpyright/baseline.json`, and the checks that it is up to date and does not grow) superseded by [0117](0117-the-type-check-has-no-baseline.md)
 - Date: 2026-12-26
 
 ## Context
