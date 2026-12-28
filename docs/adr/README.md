@@ -135,3 +135,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0117](0117-the-type-check-has-no-baseline.md) | The type check has no baseline: every finding fails | accepted |
 | [0118](0118-the-maintainer-can-send-the-work-back-after-the-gate-gives-other-lines-in-qa.md) | The maintainer can send the work back after the gate gives other lines in `qa` | accepted |
 | [0119](0119-what-qa-s-tests-rely-on-for-a-service-lives-out-of-the-developer-s-reach.md) | What QA's tests rely on for a service lives out of the developer's reach | accepted |
+| [0125](0125-a-script-checks-the-credential-settings-at-the-start-of-each-session.md) | A script checks the credential settings at the start of each session, without reading a credential | accepted |
