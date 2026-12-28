@@ -1,6 +1,6 @@
 # 0045. `deliver` posts the committed review reports on the pull request as comment reviews, through a script; a marker in each post keeps a rerun from posting the same findings again
 
-- Status: accepted
+- Status: accepted; "after every state commit" (when `deliver` posts) superseded by [0116](0116-state-commits-pushed-before-the-next-role-stop-or-script.md): after every push
 - Date: 2026-11-22
 - Supersedes: the part of [0041](0041-agents-push-task-branches-and-open-pull-requests.md) that says the reviews post their findings on the pull request: `deliver` posts them, and the review skills never push or post
 

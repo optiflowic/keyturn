@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import importlib.machinery
 import importlib.util
 import re
 import sys
@@ -61,9 +62,12 @@ APPROVAL_SCRIPT = gate.PLUGIN_ROOT / "skills" / "spec" / "scripts" / "approval.p
 def load_approval():
     """approval.py of the spec skill, which owns the acceptance row's format (ADR 0046)."""
     try:
-        spec = importlib.util.spec_from_file_location("keyturn_approval", APPROVAL_SCRIPT)
+        loader = importlib.machinery.SourceFileLoader("keyturn_approval", str(APPROVAL_SCRIPT))
+        spec = importlib.util.spec_from_loader("keyturn_approval", loader)
+        if spec is None:
+            raise ImportError("no module spec for it")
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        loader.exec_module(module)
     except Exception as error:
         raise SetupError([f"cannot load {APPROVAL_SCRIPT}: {error}"]) from error
     return module
@@ -119,8 +123,8 @@ def without_fences_and_comments(text: str) -> list[str]:
             if "-->" not in line:
                 continue
             line, in_comment = line.split("-->", 1)[1], False
-        elif FENCE_RE.match(line):
-            fence = FENCE_RE.match(line).group(1)
+        elif fence_match := FENCE_RE.match(line):
+            fence = fence_match.group(1)
             continue
         line = re.sub(r"<!--.*?-->", "", line)
         if "<!--" in line and any("-->" in later for later in lines[index + 1:]):
@@ -263,7 +267,11 @@ def check_report(root: Path, head: str, role: str, developer_last: str, cards_at
             continue
         # Only a card the design step asked, before the developer's work: a card made later (for example in the
         # merge step, ADR 0047) never accepts a finding.
-        card = CARD.format(ACCEPTED_RE.fullmatch(status).group(1))
+        accepted = ACCEPTED_RE.fullmatch(status)
+        if accepted is None:  # the read above reports any other status as a problem
+            problems.append(f"{path}: {number}: the status {status!r} is not one the report may have")
+            continue
+        card = CARD.format(accepted.group(1))
         card_text = gate.file_at(root, cards_at, card)
         if card_text is None:
             problems.append(f"{path}: {number}: accepted on {card}, which did not exist before the developer's work")
