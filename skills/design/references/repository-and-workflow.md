@@ -11,7 +11,7 @@ The shape is the number of repositories (one for everything, or several) and the
    - **Team**: who builds and maintains it, whether one team owns everything or each part has its own, and what they know.
    - **How it runs**: what is deployed or released together and what apart, and where ("Where it runs").
 2. **Compare the realistic shapes** on them, and on "Maintainability after delivery" (step 4), with the current documentation of the stack for how a project of this size is laid out. A deliverable with one part may need no folder of its own for it (the part is then the whole repository). A tool that manages several parts in one repository is not assumed: when the shape needs one, it is a dependency, chosen and checked as any other.
-3. **Keep to what the gate can check**: each part is one folder with one stack profile, and no part's folder lies inside another's.
+3. **Keep to what the gate can check**: each part is one folder with at most one stack profile, and no part's folder lies inside another's.
 4. **In an existing project, keep its shape** unless a requirement needs another one.
 5. **Record it in an ADR**: the shape, every folder with what it holds, how each of the three led to it, the shapes not chosen and why, and what would make the project choose again.
 

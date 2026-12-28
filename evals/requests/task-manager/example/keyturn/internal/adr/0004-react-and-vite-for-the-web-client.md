@@ -36,6 +36,6 @@ React with Vite, at the versions pinned in `web/package.json` (option 1).
 
 ## Consequences
 
-- keyturn's `react-spa` profile fits this stack, so the gate runs it on `web/`; the choice was made without regard to it (ADR 0124 in keyturn).
+- keyturn's `react-spa` profile fits this stack, so the gate runs it on `web/`; the choice was made on fit, not because of it.
 - The client approves these dependencies in the design summary (decision 0004) before work on the web client starts.
 - Updating React or Vite later is a dependency change, checked again by the gate.
