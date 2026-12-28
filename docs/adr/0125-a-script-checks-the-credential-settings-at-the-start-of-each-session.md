@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-28
-- Relates to: [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md), [0020](0020-tool-specific-files-in-adapters.md)
+- Replaces part of: [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md) (that nothing checks the settings are in place)
+- Relates to: [0052](0052-permission-rules-allow-the-github-scripts.md), [0020](0020-tool-specific-files-in-adapters.md)
 
 ## Context
 
@@ -21,11 +22,12 @@ The maintainer decided that the check never has a role read a credential file. I
 Option 2, by the maintainer's decision.
 
 - `adapters/claude/scripts/check_settings.py` checks two things.
-  - **The environment.** Every variable `environment-settings.json` sets has that value in the session's commands. It is skipped, and says so (`environment not checked: ...`), when `CLAUDE_CODE_USE_BEDROCK` is set, since the file is not used then. It never prints a variable's value.
-  - **The deny rules.** Every `Read` and `Edit` rule of a location under the home folder in `permission-settings.json` is in `permissions.deny` of a settings file Claude Code reads: the managed settings, the user settings (under `CLAUDE_CONFIG_DIR` when set), and the project's shared and local settings. The same rule counts, written with `~/` or as the absolute `//` path, and so does a rule ending in `/**` on a folder that holds it.
+  - **The environment.** Every variable `environment-settings.json` sets has that value in the session's commands. It is skipped, and says so (`environment not checked: ...`), when `CLAUDE_CODE_USE_BEDROCK` is on (`1`, `true`, `yes`, or `on`), since the file is not used then. It never prints a variable's value.
+  - **The deny rules.** Every `Read` and `Edit` rule of a location under the home folder in `permission-settings.json` is in `permissions.deny` of a settings file Claude Code reads: the managed settings, the user settings (under `CLAUDE_CONFIG_DIR` when set), and the project's shared and local settings, at the root of the repository the command runs in. The same rule counts, written with `~/` or as the absolute `//` path, and so does a rule ending in `/**` on a folder that holds it.
+- An allow rule names the command with no argument, as for the other scripts `deliver` runs (ADR 0052).
 - Exit 0 when both are in place. Exit 1 with one `missing:` line for each thing missing, and what to do. Exit 2 when it cannot check (a settings file that is not JSON).
 - `deliver` runs it when a task starts (`references/starting-a-task.md`, item 1), and `resume` runs it before it resumes a task that is not done (item 2 of its step 3). On exit 1 or 2, each stops before anything else, with what it printed. The skills name it as "the adapter's check of the credential settings", so they stay tool-neutral (ADR 0020). A tool whose adapter has none goes on, and the delivery report says the settings were not checked.
-- The delivery report no longer lists the credential settings as not checked, since each session of the task passed the check. It still says so for a tool with no check, and says that the environment was not checked when the check prints `environment not checked`.
+- The delivery report no longer lists the credential settings as not checked, since each session that ran a role passed the check. `deliver` runs it again before the report is written, and the report says that the environment was not checked when it prints `environment not checked`. It still says so for a tool with no check.
 
 ## Reasons
 
@@ -36,5 +38,7 @@ Option 2, by the maintainer's decision.
 ## Consequences
 
 - A rule given only in a `--settings` file, or written in a form the script does not read as covering, makes the check fail. The person moves it to the user or project settings, as the adapter's README already says.
+- The check reads the project's settings on the branch checked out when the session starts, before the task branch. Claude Code reads the same files, from the folder the session started in, so they agree.
+- The managed settings' drop-in folder, and a deny rule written in a form other than the one in `permission-settings.json` or its `/**` folder, are not read as covering. The check then fails, and never passes falsely.
 - The check cannot see whether Claude Code applies a rule (for example, a rule a later version reads differently). Only the sandbox (#119) removes that dependence.
 - Tasks started before this version did not run the check. Their reports were written before it existed, so they still say that it was not checked.

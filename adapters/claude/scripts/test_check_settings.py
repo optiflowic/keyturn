@@ -41,7 +41,7 @@ class CheckSettingsTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, environment, clear=True), \
                 mock.patch.object(Path, "home", return_value=self.home), \
-                mock.patch.object(Path, "cwd", return_value=self.root), redirect_stdout(out), redirect_stderr(err):
+                mock.patch.object(check_settings, "project_root", return_value=self.root), redirect_stdout(out), redirect_stderr(err):
             code = check_settings.main([])
         return code, out.getvalue(), err.getvalue()
 
@@ -124,6 +124,30 @@ class CheckSettingsTest(unittest.TestCase):
         code, _, err = self.run_check()
         self.assertEqual(code, 2)
         self.assertIn("is not JSON", err)
+
+    def test_bedrock_off_in_other_spellings_is_checked(self):
+        self.write(self.root / ".claude" / "settings.local.json", REQUIRED)
+        for value in ("0", "false", "False", "no", "off"):
+            env = {key: v for key, v in ENV.items() if key != "AWS_CONFIG_FILE"}
+            env["CLAUDE_CODE_USE_BEDROCK"] = value
+            self.assertEqual(self.run_check(env)[0], 1, value)
+
+    def test_a_settings_file_that_is_not_utf8(self):
+        (self.root / ".claude" / "settings.json").write_bytes(b"\xff\xfe{")
+        code, _, err = self.run_check()
+        self.assertEqual(code, 2)
+        self.assertIn("is not UTF-8", err)
+
+    def test_the_root_is_found_from_a_subfolder(self):
+        import subprocess
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        (self.root / "sub").mkdir()
+        cwd = os.getcwd()
+        os.chdir(self.root / "sub")
+        try:
+            self.assertEqual(check_settings.project_root().resolve(), self.root.resolve())
+        finally:
+            os.chdir(cwd)
 
     def test_no_arguments(self):
         with redirect_stderr(io.StringIO()):

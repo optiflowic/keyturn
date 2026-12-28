@@ -3,7 +3,7 @@
 
   check_settings.py
 
-Run it as a command of the session, from the root of the project's repository: it reads the environment the session
+Run it as a command of the session, in the project's repository (it finds the repository's root itself): it reads the environment the session
 gives its commands, and the settings files Claude Code reads.
 
 - The environment: every variable that `environment-settings.json` sets has the value it sets, so the session was
@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import subprocess
 import sys
 from pathlib import Path
 
@@ -50,6 +51,8 @@ def read_json(path: Path) -> dict | None:
         return None
     except OSError as error:
         raise CannotCheck(f"{path} cannot be read: {error.strerror or error}") from None
+    except UnicodeDecodeError:
+        raise CannotCheck(f"{path} is not UTF-8") from None
     try:
         data = json.loads(text)
     except ValueError as error:
@@ -65,6 +68,15 @@ def settings_files(root: Path, home: Path) -> list:
     files = [config / "settings.json", root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"]
     managed = MANAGED.get(platform.system())
     return ([managed] if managed else []) + files
+
+
+def project_root() -> Path:
+    """The root of the repository the session runs in, wherever in it the command runs; the folder itself outside one."""
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    except OSError:
+        return Path.cwd()
+    return Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else Path.cwd()
 
 
 def required_rules() -> list:
@@ -117,7 +129,7 @@ def missing_rules(root: Path, home: Path) -> list:
 
 def environment() -> tuple[list, str | None]:
     """The variables that do not have the value the file sets, or why the environment is not checked."""
-    if os.environ.get("CLAUDE_CODE_USE_BEDROCK", "") not in ("", "0", "false"):
+    if os.environ.get("CLAUDE_CODE_USE_BEDROCK", "").strip().lower() in ("1", "true", "yes", "on"):
         return [], "Claude Code runs through Amazon Bedrock, so environment-settings.json is not used (README, Credentials)"
     data = read_json(ENVIRONMENT)
     if data is None:
@@ -136,7 +148,7 @@ def main(argv: list | None = None) -> int:
         return 2
     try:
         wrong, skipped = environment()
-        rules = missing_rules(Path.cwd(), Path.home())
+        rules = missing_rules(project_root(), Path.home())
     except CannotCheck as error:
         print(f"check_settings: {error}", file=sys.stderr)
         return 2
