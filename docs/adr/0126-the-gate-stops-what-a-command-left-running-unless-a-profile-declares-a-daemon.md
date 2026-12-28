@@ -34,7 +34,7 @@ Option 3, by the maintainer's decision.
 ## Reasons
 
 - The result of a check depends only on the commit and the profile, not on what an earlier command left behind.
-- A profile names exactly what it keeps, in a field the gate checks. The exception is written down, not guessed, and nothing that stays in a command's process group outlives the gate's run, unless the gate itself is killed with no chance to clean up.
+- A profile names exactly what it keeps, in a field the gate checks. The exception is written down, not guessed, and what stays in a command's process group does not outlive the gate's run, with two exceptions: when the gate itself is killed with no chance to clean up, and when a daemon dies after the last command and leaves other processes in its group (see Consequences).
 - The field does not name a language: any project's profile can declare its own daemons (#130).
 
 ## Consequences
@@ -43,7 +43,8 @@ Option 3, by the maintainer's decision.
 - A process that leaves the group itself (for example with `setsid`) is not stopped. #341 left that case, and the guarantee is still the group. A daemon that leaves its group cannot usefully be declared either.
 - The commands that read a lock file (`pinned.read`, `install_scripts.read`) run in a session of their own too, and their whole group is stopped when they end.
 - A declared daemon is kept across the base's and the head's worktrees of one set. The tool that runs it must tell its projects apart, as such servers do.
+- When a declared daemon dies after the last command, and processes it started that match no declaration are left in its group, the group is not stopped at the end of the run. The gate stops a kept group only while it still holds a declared daemon: a group with no daemon left may have had its id taken by another process, and stopping it could hit a process that is not the gate's. While commands still run, the look after each command stops such a group; after the last one, those processes outlive the run. The maintainer accepted this gap.
 - When the gate is killed with SIGKILL (a hard cancel of the CI job, or the system running out of memory), a kept daemon outlives it. CI's runner is thrown away; on a person's machine, the next run starts its own.
 - Between listing a group and killing a process, a process can start, or a process id can be taken again. The gate lists again, up to three times, and the window is small; a declared daemon is the profile's own exception.
 - A daemon that keeps the command's output open makes the command wait until its timeout. A declared daemon must close or redirect its output, and the timeout's message says so when the profile declares one.
-- The gate reads the group's processes with `ps` (`-A -ww -o pid=,pgid=,args=`, as on macOS and Linux's procps). Only a profile that declares daemons needs it; without it, the whole group is stopped.
+- The gate reads the group's processes with `ps` (`-A -ww -o pid=,pgid=,stat=,args=`, as on macOS and Linux's procps; zombies are left out). Only a profile that declares daemons needs it; without it, the whole group is stopped.
