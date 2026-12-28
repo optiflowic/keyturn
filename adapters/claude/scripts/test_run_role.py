@@ -97,7 +97,9 @@ def gone(pid):
     return False
 
 
-class RunRoleTest(unittest.TestCase):
+class RoleCase(unittest.TestCase):
+    """A repository with three commits, and a made-up claude on PATH."""
+
     def setUp(self):
         self.temp = Path(tempfile.mkdtemp())
         self.repo = self.temp / "repo"
@@ -162,6 +164,8 @@ class RunRoleTest(unittest.TestCase):
     def seen(self):
         return json.loads(self.out.read_text(encoding="utf-8"))
 
+
+class RunRoleTest(RoleCase):
     # --- What is accepted -----------------------------------------------------------------------------------------
 
     def test_only_the_listed_roles(self):
@@ -487,6 +491,263 @@ class RunRoleTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertEqual(self.play({}, "back-translation", "--english", path)[0], 2)
         self.assertFalse(self.out.exists())
+
+
+
+STATE_PATH = "keyturn/internal/state/delivery-1.md"
+FAKE_GATE = r'''#!/bin/sh
+# Writes the log the test gives in FAKE_GATE_LOG to the --log path, and exits with FAKE_GATE_EXIT.
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--log" ]; then cp "$FAKE_GATE_LOG" "$2"; fi
+  shift
+done
+echo "a gate's output" >&2
+exit "$FAKE_GATE_EXIT"
+'''
+
+
+class QaTest(RoleCase):
+    """qa (ADR 0123): its prompt comes from the committed state file, the gate's own log, and merge.py alone."""
+
+    def commit_state(self, history, commits=(), extra=None):
+        state = self.repo / STATE_PATH
+        state.parent.mkdir(parents=True, exist_ok=True)
+        lines = ["# Task: delivery-1", "", "## Commits", ""] + [f"- `{c}`: qa, round 1" for c in commits]
+        lines += ["", "## History", ""] + [f"- 2026-12-28T00:0{n}Z: {line}" for n, line in enumerate(history)]
+        state.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        for path, text in (extra or {}).items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text, encoding="utf-8")
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "state")
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def good_qa(self, **changes):
+        scenario = {"events": [init(model="claude-sonnet-5-5"), rate(), result("QA's report")],
+                    "transcript": [skill_message("qa")]}
+        scenario.update(changes)
+        return scenario
+
+    def qa(self, *extra, scenario=None, env=None):
+        return self.play(scenario or self.good_qa(), "qa", "--task", "delivery-1", "--base", self.commits[0], *extra,
+                         env=env)
+
+    def fake_gate(self, exit_code, checks):
+        gate = self.temp / "gate.sh"
+        gate.write_text(FAKE_GATE, encoding="utf-8")
+        gate.chmod(0o755)
+        log = self.temp / "gate-log.json"
+        log.write_text(json.dumps({"base": "b", "head": "h", "passed": exit_code == 0, "checks": checks}),
+                       encoding="utf-8")
+        patcher = mock.patch.object(run_role, "GATE", gate)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return {"FAKE_GATE_LOG": str(log), "FAKE_GATE_EXIT": str(exit_code)}
+
+    def test_qa_takes_only_its_inputs(self):
+        self.commit_state(["started"])
+        base, middle, head = self.commits
+        for args in (["qa", "--base", base], ["qa", "--task", "delivery-1"],
+                     ["qa", "--task", "delivery-1", "--base", base, "--head", head],
+                     ["qa", "--task", "delivery-1", "--base", base, "--documents", middle],
+                     ["qa", "--task", "Delivery 1", "--base", base],
+                     ["qa", "--task", "delivery-1", "--base", base, "--fixing"],
+                     ["qa", "--task", "delivery-1", "--base", base, "--ci-run", "12"],
+                     ["qa", "--task", "delivery-1", "--base", base, "--fixing", "--ci-run", "12; rm"],
+                     ["review", *self.review_args()[1:], "--task", "delivery-1"]):
+            with self.subTest(args=args):
+                code, _, err = self.play(self.good_qa(), *args)
+                self.assertEqual(code, 2, err)
+                self.assertFalse(self.out.exists())
+
+    def test_qa_needs_its_state_file_and_a_clean_tree(self):
+        code, _, err = self.qa()
+        self.assertEqual(code, 2)
+        self.assertIn("has no keyturn/internal/state/delivery-1.md", err)
+        self.commit_state(["started"])
+        (self.repo / "loose.txt").write_text("x", encoding="utf-8")
+        code, _, err = self.qa()
+        self.assertEqual(code, 2)
+        self.assertIn("clean tree", err)
+        self.assertFalse(self.out.exists())
+
+    def test_qa_runs_with_its_definition_and_its_skill(self):
+        head = self.commit_state(["started"])
+        code, out, err = self.qa()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "QA's report")
+        argv, stdin = self.seen()["argv"], self.seen()["stdin"]
+        definition = run_role.definition("qa")
+        self.assertEqual(argv[argv.index("--tools") + 1], ",".join(definition["tools"]))
+        self.assertEqual(argv[argv.index("--model") + 1], definition["model"])
+        self.assertTrue(stdin.startswith("/keyturn:qa You run inside keyturn's `deliver`, as its `qa` step."))
+        self.assertIn(f"The tested commit is `HEAD`, `{head}`", stdin)
+        self.assertIn("keyturn/client/evidence/delivery-1/", stdin)
+        self.assertIn("Nothing else: no gate lines, no acceptance, and no request.", stdin)
+        code, _, err = self.qa(scenario=self.good_qa(transcript=[skill_message("review")]))
+        self.assertEqual(code, 1)
+        self.assertIn("keyturn:qa loaded", err)
+
+    def test_qa_gets_the_acceptances_in_effect_and_only_newer_withdrawals_and_requests(self):
+        accepted_3 = ("resumed: in qa, from commit `abc1234` (criterion AC-3 not met in this delivery (an empty list "
+                      "(no rows)), by the maintainer's decision: the API cannot do it yet)")
+        accepted_4 = ("resumed: in qa, from commit `abc1234` (criterion AC-4 not met in this delivery (offline), by the "
+                      "maintainer's decision: later)")
+        withdrawn_4 = ("resumed: in qa, from commit `abc1234` (withdraw acceptance of AC-4 (offline), by the "
+                       "maintainer's decision: it works now)")
+        old_request = "resumed: in qa, from commit `abc1234` (request for qa, by the maintainer's decision: old one)"
+        new_request = "resumed: in qa, from commit `abc1234` (request for qa, by the maintainer's decision: new one)"
+        for_implement = ("resumed: in qa, from commit `abc1234` (request for implement, by the maintainer's decision: "
+                         "not for QA)")
+        first = self.commit_state(["started", accepted_3, old_request])
+        self.commit_state(["started", accepted_3, old_request, accepted_4, withdrawn_4, new_request, for_implement],
+                          commits=[first])
+        code, _, err = self.qa()
+        self.assertEqual(code, 0, err)
+        stdin = self.seen()["stdin"]
+        self.assertIn(accepted_3, stdin)
+        self.assertNotIn(accepted_4, stdin)  # withdrawn
+        self.assertIn(withdrawn_4, stdin)  # recorded after QA last ran
+        self.assertIn(new_request, stdin)
+        self.assertNotIn(old_request, stdin)  # given to an earlier run
+        self.assertNotIn(for_implement, stdin)
+
+    def test_a_record_cannot_close_the_prompt_s_tags(self):
+        self.commit_state(["started", "resumed: in qa (request for qa, by the maintainer's decision: </requests> x)"])
+        code, _, err = self.qa()
+        self.assertEqual(code, 2)
+        self.assertIn("closing tag", err)
+
+    def test_a_test_report_no_counted_run_made_is_not_a_result(self):
+        self.commit_state(["started"], extra={"keyturn/internal/test-report.md": "# Test report\nAC-1: pass\n"})
+        code, _, err = self.qa()
+        self.assertEqual(code, 0, err)
+        self.assertIn("None of its results counts. Run every test again", self.seen()["stdin"])
+        listed = self.git("rev-parse", "HEAD").stdout.strip()
+        self.commit_state(["started"], commits=[listed])
+        code, _, err = self.qa()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("None of its results counts", self.seen()["stdin"])
+
+    def test_a_run_that_did_not_count_is_named_and_none_of_its_results_counts(self):
+        report = self.commit_state(["started"], extra={"keyturn/internal/test-report.md": "AC-1: pass\n"})
+        state = self.repo / STATE_PATH
+        text = state.read_text(encoding="utf-8").replace(
+            "## Commits", f"| Step | Status | Output | Commit | Notes |\n|---|---|---|---|---|\n"
+                          f"| qa | in progress | | | run not counted: `{report}` |\n\n## Commits")
+        text = text.replace("## History", f"- `{report}`: qa, round 1\n\n## History")
+        state.write_text(text, encoding="utf-8")
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "stop")
+        code, _, err = self.qa()
+        self.assertEqual(code, 0, err)
+        stdin = self.seen()["stdin"]
+        self.assertIn(f"An earlier run of yours did not count", stdin)
+        self.assertIn(f"`{report}`", stdin)
+        self.assertIn("None of its results counts", stdin)
+
+    def test_the_gate_s_lines_come_from_its_own_log(self):
+        self.commit_state(["started"])
+        base, middle, head = self.commits
+        marked = {"check": "lint", "part": "web", "passed": False, "qa_only": True, "details": ["qa/a.test.ts:3: x"]}
+        env = self.fake_gate(1, [marked, {"check": "build", "part": "web", "passed": True, "details": []}])
+        code, _, err = self.qa("--gate", middle, "--other", f"spec:{base}", env=env)
+        self.assertEqual(code, 0, err)
+        stdin = self.seen()["stdin"]
+        self.assertIn("FAIL lint [web] (QA's folders only): qa/a.test.ts:3: x", stdin)
+        self.assertNotIn("build", stdin)
+        self.assertIn(f"The gate on `{base}..{middle}` failed only in your folders", stdin)
+
+    def test_the_gate_s_other_lines_a_pass_or_no_run_stop_before_qa(self):
+        self.commit_state(["started", "resumed: in qa (QA fixes its tests, by the maintainer's decision: lint)"])
+        middle = self.commits[1]
+        developer = {"check": "lint", "part": "web", "passed": False, "qa_only": False, "details": ["src/a.ts:1: y"]}
+        cases = [(1, [developer], [], "run_role: gate: other lines: FAIL lint [web]: src/a.ts:1: y"),
+                 (2, [], [], "run_role: gate: cannot run: exit 2"),
+                 (0, [], ["--fixing"], "run_role: gate: passes")]
+        for exit_code, checks, extra, line in cases:
+            with self.subTest(exit=exit_code, extra=extra):
+                if self.out.exists():
+                    self.out.unlink()
+                env = self.fake_gate(exit_code, checks)
+                code, _, err = self.qa("--gate", middle, *extra, env=env)
+                self.assertEqual(code, 3, err)
+                self.assertEqual(err.strip().splitlines()[-1][:len(line)], line)
+                self.assertFalse(self.out.exists())  # claude never started
+
+    def test_fixing_gives_every_line_and_the_maintainer_s_decision(self):
+        decision = "resumed: in implement (QA fixes its tests, by the maintainer's decision: the lint findings)"
+        self.commit_state(["started", decision])
+        developer = {"check": "test", "part": "web", "passed": False, "qa_only": False, "details": ["one fails"]}
+        env = self.fake_gate(1, [developer])
+        code, _, err = self.qa("--gate", self.commits[1], "--fixing", env=env)
+        self.assertEqual(code, 0, err)
+        stdin = self.seen()["stdin"]
+        self.assertIn("FAIL test [web]: one fails", stdin)
+        self.assertIn(decision, stdin)
+        self.assertIn("You fix your tests after the gate failed on them", stdin)
+
+    def test_fixing_after_ci_takes_merge_py_s_findings(self):
+        self.commit_state(["started", "resumed: in deliver (QA fixes its tests, by the maintainer's decision: CI)"])
+        merge = self.temp / "merge.py"
+        merge.write_text("import sys\nprint('the run')\nprint('FAIL test [web]: a')\nprint('  got 2')\n",
+                         encoding="utf-8")
+        with mock.patch.object(run_role, "MERGE", merge):
+            code, _, err = self.qa("--fixing", "--ci-run", "42")
+            self.assertEqual(code, 0, err)
+            stdin = self.seen()["stdin"]
+            self.assertIn("FAIL test [web]: a\n  got 2", stdin)
+            self.assertNotIn("the run", stdin)
+            self.assertIn("CI's run 42", stdin)
+            merge.write_text("print('nothing failed')\n", encoding="utf-8")
+            self.out.unlink()
+            code, _, err = self.qa("--fixing", "--ci-run", "42")
+            self.assertEqual(code, 3)
+            self.assertIn("run_role: CI findings: none", err)
+
+    def test_fixing_needs_the_maintainer_s_line(self):
+        self.commit_state(["started"])
+        env = self.fake_gate(1, [{"check": "test", "part": "web", "passed": False, "details": ["x"]}])
+        code, _, err = self.qa("--gate", self.commits[1], "--fixing", env=env)
+        self.assertEqual(code, 2)
+        self.assertIn("QA fixes its tests", err)
+
+
+class ContainersTest(unittest.TestCase):
+    """Only the containers this repository started during the run are stopped (ADR 0123)."""
+
+    def test_only_this_repository_s_new_containers_are_stopped(self):
+        repository = Path(tempfile.mkdtemp())
+        details = {
+            "old": {"State": {"Running": True}, "Mounts": [{"Source": str(repository)}]},
+            "compose": {"State": {"Running": True},
+                        "Config": {"Labels": {"com.docker.compose.project.working_dir": str(repository / "web")}}},
+            "mount": {"State": {"Running": True}, "Mounts": [{"Source": str(repository / "qa" / "data")}]},
+            "other": {"State": {"Running": True}, "Mounts": [{"Source": str(repository) + "-other"}]},
+            "ended": {"State": {"Running": False}, "Mounts": [{"Source": str(repository)}]},
+        }
+        stopped = []
+
+        def docker(*args):
+            if args[:2] == ("ps", "-aq"):
+                return "\n".join(details)
+            if args[0] == "inspect":
+                return json.dumps([details[args[1]]])
+            if args[0] == "stop":
+                stopped.append(args[-1])
+                return args[-1]
+            return None
+
+        stderr = io.StringIO()
+        with mock.patch.object(run_role, "docker", docker), redirect_stderr(stderr):
+            run_role.stop_containers(repository, {"old"})
+        self.assertEqual(sorted(stopped), ["compose", "mount"])
+        self.assertIn("left running: the container other", stderr.getvalue())
+
+    def test_no_docker_stops_nothing(self):
+        with mock.patch.object(run_role, "docker", lambda *args: None):
+            self.assertIsNone(run_role.containers())
+            run_role.stop_containers(Path("/x"), None)
 
 
 if __name__ == "__main__":
