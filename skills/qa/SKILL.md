@@ -37,7 +37,7 @@ Everything this skill needs is in this file, the files in its `references/` fold
 
 ## Outputs
 
-All committed on the current branch (with `deliver`, that is the task's branch): in one commit, followed by one commit for each fix the gate's runs need (step 8). This skill does not create or switch branches, and does not push.
+All committed on the current branch (with `deliver`, that is the task's branch): in one commit, followed by one commit for each fix the gate's runs need (step 8), or in one commit after a squash that step allows. This skill does not create or switch branches, and does not push.
 
 - Tests, only in the folders listed under "QA's tests" in `design.md`.
 - `keyturn/internal/test-report.md`, always in English.
@@ -48,6 +48,8 @@ All committed on the current branch (with `deliver`, that is the task's branch):
 Below, `project_config.py` and `approval.py` mean the full paths of the scripts of the `project-config` and `spec` skills (in `scripts/` of each skill's folder, next to this one), and `gate.sh` the full path of keyturn's `gates/gate.sh` (two folders above this skill's folder). Run them from inside the project's repository.
 
 ### 1. Check that the requirements are approved
+
+First, when your work is staged from a squash that stopped before its commit (`references/running-the-gate.md`, item 3), commit it as step 8 says, before any other step: a later one could change or remove it.
 
 Run `project_config.py check`. If it reports any problem, stop and report every line it printed; go on only after the file is fixed as the `project-config` skill says. Read `english_only` and `client_language` with `project_config.py get`.
 
@@ -139,7 +141,7 @@ Check that:
 
 Commit the tests, the report, and the screenshots together, with a message such as `test(qa): test delivery 1 against its acceptance criteria`. This is the step's checkpoint: a rerun starts from these files.
 
-Then run the gate on your commits, as the gate after the next `implement` will run it on them (ADR 0064 in keyturn's `docs/adr/`): read `references/running-the-gate.md` and follow its numbered items, which say which of its findings are yours, how you fix them, and when you stop (after at most three runs of the gate).
+Then run the gate on your commits, as the gate after the next `implement` will run it on them (ADR 0064 in keyturn's `docs/adr/`): read `references/running-the-gate.md` and follow its numbered items, which say which of its findings are yours, how you fix them, and when you stop (after at most three runs of the gate, and one more after a squash it allows).
 
 ### 9. Report
 
