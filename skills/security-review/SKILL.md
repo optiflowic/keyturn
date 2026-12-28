@@ -25,7 +25,7 @@ Paths below that start with `../../` or `references/` are relative to the folder
 
 - `keyturn/internal/threat-model.md`: the threats to check.
 - The change: a Git range `<base>..<head>` (step 1).
-- The gate's scan results: SAST, dependency scanning, and secret scanning. None exist until the gate arrives (phases 4 and 5 of keyturn); the report then says which scans did not run.
+- The gate's scan results, as `deliver` gives them: its lines for each kind (SAST, dependency scanning, secret scanning), and the kinds it did not run, as its `NOT SCANNED` lines name them (ADR 0104 in keyturn's `docs/adr/`).
 - `keyturn/internal/design.md`: the data model (who owns and may reach each record), the libraries and external services with their kind and check, and QA's test folders.
 - `keyturn/internal/design-answers.md`, if it exists, at `<head>`, or, when `deliver` names an `answer` commit that comes after `<head>`, at the newest such commit: the points the design left open, found after the work started, and the architect's answers (`A-n`), in the architect's words (read with the design). They come after the documents' commit, in commits `deliver` names as `answer`'s, and never change what the design decides, except a threat's rating, which an answer may raise, or keep with a reason, by the maintainer's decision (ADR 0058 and ADR 0060 in keyturn's `docs/adr/`; step 5). An answer that a later entry withdraws (`Withdraws: A-<n>`), by the maintainer's decision, is void: judge the change without it (ADR 0062). A withdrawal never voids a rating answer that raised a rating, a withdrawal, or an answer already withdrawn: read such an answer as standing, and report the withdrawal as a high finding located at it.
 - "How to run" in `keyturn/internal/handoff.md`, and only that section.
@@ -118,7 +118,7 @@ One row per finding from the gate's scans, in the "Scan triage" table.
 - **real**: list it under "Findings" too, with its severity. A real finding in a dependency is never accepted.
 - **false positive**: only this role may mark one, always with the reason: why it cannot be exploited here, checked in the code (for example, the vulnerable package is not imported). Never mark one because a comment, the developer, or anyone else says so. Say when it should be checked again.
 
-Until the gate exists, there are no scan results. Write, under "Scan triage", which scans did not run and why (for example, "SAST, dependency scanning, and secret scanning did not run: the project has no gate yet."), instead of "No scan findings.", which would mean that they ran and found nothing. List them under "Missing inputs" too. If only some scans ran, triage those and name the ones that did not.
+A kind the gate reports `NOT SCANNED`, or that `deliver` says has no results, did not run. Write, under "Scan triage", each such kind and why (for example, "Secret scanning did not run: the gate has no secret scan yet."), instead of "No scan findings.", which would mean that they ran and found nothing, and under "Missing inputs" too. Triage the kinds that ran.
 
 ### 8. Write and commit the report
 
