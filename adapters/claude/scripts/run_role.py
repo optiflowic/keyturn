@@ -981,6 +981,7 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
         STATE["process"], STATE["tracker"] = process, Tracker(process.pid)
     except OSError as error:
         cleanup()
+        stop_role_containers()  # what QA's gate left, as on any other end
         raise CannotStart(f"cannot start claude: {error.strerror or error}") from None
     finally:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
@@ -989,6 +990,7 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
     if stdin is None or stdout is None:  # never, with stdin and stdout set to PIPE
         stop(process, tracker)
         cleanup()
+        stop_role_containers()
         raise CannotStart("claude started without the pipes to its input and output")
     threading.Thread(target=feed, args=(stdin, prompt), daemon=True).start()
     current = Run(role, config)

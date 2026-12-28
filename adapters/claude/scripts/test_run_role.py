@@ -759,6 +759,41 @@ class QaTest(RoleCase):
         code, _, err = self.qa("--gate", self.commits[1], env=env)
         self.assertEqual(code, 0, err)
 
+    def test_the_gate_holds_the_lock_after_the_script_is_killed(self):
+        # A SIGKILL of the script closes its descriptors; the gate it started inherited the lock, so a second run is
+        # refused until the gate ends, and then the lock is free (#351).
+        self.commit_state(["started"])
+        started, pid_file = self.temp / "gate-started", self.temp / "gate.pid"
+        slow = self.temp / "slow-gate.sh"
+        slow.write_text(f"#!/bin/sh\necho $$ > '{pid_file}'\ntouch '{started}'\nsleep 4\n" + FAKE_GATE.split("\n", 1)[1],
+                        encoding="utf-8")
+        slow.chmod(0o755)
+        env = self.fake_gate(0, [])
+        launch = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import run_role; "
+                  "run_role.GATE = Path(sys.argv[2]); sys.exit(run_role.main(sys.argv[3:]))")
+        launcher = subprocess.Popen([sys.executable, "-c", launch, str(Path(run_role.__file__).parent), str(slow), "qa",
+                                     "--task", "delivery-1", "--base", self.commits[0], "--gate", self.commits[1]],
+                                    cwd=self.repo, env=dict(os.environ, **self.env, **env), stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if started.exists():
+                break
+            time.sleep(0.1)
+        self.assertTrue(started.exists(), "the gate did not start")
+        gate_pid = int(pid_file.read_text().strip())
+        self.addCleanup(lambda: subprocess.run(["kill", "-9", str(gate_pid)], capture_output=True))
+        launcher.kill()
+        launcher.wait(timeout=10)
+        code, _, err = self.qa("--gate", self.commits[1], env=env)
+        self.assertEqual(code, 2, err)
+        self.assertIn("already runs in this repository", err)
+        for _ in range(100):  # the gate ends after its sleep
+            if subprocess.run(["kill", "-0", str(gate_pid)], capture_output=True).returncode != 0:
+                break
+            time.sleep(0.1)
+        code, _, err = self.qa("--gate", self.commits[1], env=env)
+        self.assertEqual(code, 0, err)
+
     def test_the_gate_s_lines_come_from_its_own_log(self):
         self.commit_state(["started"])
         base, middle, head = self.commits
