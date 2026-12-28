@@ -686,13 +686,11 @@ def in_qa(path: str, qa: list[str]) -> bool:
     return any(matches(path, pattern) for pattern in qa)
 
 
-# The process groups of the daemons a profile declared, kept after their command ended, stopped at the end of the run.
-KEPT_GROUPS: set[int] = set()
-
-
-def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str], daemons: list[dict] | None = None) -> tuple[int, str]:
+def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str], daemons: list[dict] | None = None,
+        kept: dict[int, list[re.Pattern]] | None = None) -> tuple[int, str]:
     """Run a profile's command; return its exit code and the end of its output. What it left running is stopped when it
-    ends, except the processes `daemons` (the profile's declaration) names, which are kept until the end of the run."""
+    ends (ADR 0126), except the processes `daemons` (the profile's declaration) names, whose groups go into `kept`, the
+    run's own record, to be stopped when its worktrees are removed. Without `kept`, nothing is kept."""
     if not cwd.is_dir():
         return 127, "the part's folder is not there at this commit"
     try:
@@ -705,54 +703,16 @@ def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str], daem
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         stop_group(process)
-        return 124, f"timed out after {timeout / 60:g} minutes"
+        hint = " (a declared daemon that keeps the command's output open makes it wait: it must close or redirect it)" \
+            if daemons else ""
+        return 124, f"timed out after {timeout / 60:g} minutes{hint}"
     except BaseException:
         # Interrupted (Ctrl-C, or CI cancelling the job): the group is not ours to leave running.
         stop_group(process)
         raise
-    stop_leftovers(process.pid, daemons or [])
+    stop_leftovers(process.pid, [re.compile(daemon["matches"]) for daemon in daemons or []] if kept is not None else [], kept)
     output = (stdout + stderr).strip().splitlines()
     return process.returncode, "\n".join(output[-20:])
-
-
-def group_members(group: int) -> list[tuple[int, str]]:
-    """The processes still in a process group, with their command lines."""
-    listing = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,args="], capture_output=True, text=True, env=ENV)
-    members = []
-    for line in listing.stdout.splitlines():
-        fields = line.split(None, 2)
-        if len(fields) >= 2 and fields[0].isdigit() and fields[1] == str(group):
-            members.append((int(fields[0]), fields[2] if len(fields) == 3 else ""))
-    return members
-
-
-def stop_leftovers(group: int, daemons: list[dict]) -> None:
-    """Stop what a command that ended left in its process group (ADR 0126): all of it, or, when the profile declares
-    daemons, every process but those whose command line matches one, whose group is then stopped at the end of the run."""
-    if not daemons:
-        try:
-            os.killpg(group, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass  # nothing was left
-        return
-    patterns = [re.compile(daemon["matches"]) for daemon in daemons]
-    for pid, args in group_members(group):
-        if any(pattern.search(args) for pattern in patterns):
-            KEPT_GROUPS.add(group)
-            continue
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
-
-def stop_kept() -> None:
-    """Stop the declared daemons' groups at the end of the run, on a pass, a failure, or an interruption."""
-    while KEPT_GROUPS:
-        try:
-            os.killpg(KEPT_GROUPS.pop(), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
 
 
 def stop_group(process: subprocess.Popen) -> None:
@@ -767,12 +727,70 @@ def stop_group(process: subprocess.Popen) -> None:
         pass  # a process that left the group still holds the pipes; the gate does not wait for it
 
 
-def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str]) -> tuple[int | None, str]:
+def kill_group(group: int) -> None:
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # nothing is left in it
+
+
+def group_members(group: int) -> list[tuple[int, str]] | None:
+    """The processes still in a process group, with their command lines; None when they cannot be listed."""
+    try:
+        listing = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,pgid=,args="], capture_output=True, text=True, env=ENV)
+    except OSError:
+        return None
+    if listing.returncode != 0:
+        return None
+    members = []
+    for line in listing.stdout.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) >= 2 and fields[0].isdigit() and fields[1] == str(group):
+            members.append((int(fields[0]), fields[2] if len(fields) == 3 else ""))
+    return members
+
+
+def stop_leftovers(group: int, patterns: list[re.Pattern], kept: dict[int, list[re.Pattern]] | None) -> None:
+    """Stop what a command that ended left in its process group (ADR 0126): all of it, or, when the profile declares
+    daemons, every process whose command line matches none of them. A group with a match is kept in `kept`. When the
+    processes cannot be listed, the whole group is stopped: a daemon is lost, never a leftover kept."""
+    if not patterns:
+        kill_group(group)
+        return
+    for _ in range(3):  # again, for a process started while the first ones were stopped
+        members = group_members(group)
+        if members is None:
+            kill_group(group)
+            return
+        strays = [pid for pid, args in members if not any(pattern.search(args) for pattern in patterns)]
+        if len(strays) < len(members) and kept is not None:
+            kept[group] = patterns
+        if not strays:
+            return
+        for pid in strays:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def stop_kept(kept: dict[int, list[re.Pattern]]) -> None:
+    """Stop the kept daemons' groups. Only a group that still holds a declared daemon is stopped, so that a group id
+    taken again by another process since is never hit."""
+    while kept:
+        group, patterns = kept.popitem()
+        members = group_members(group)
+        if members is not None and any(pattern.search(args) for _, args in members for pattern in patterns):
+            kill_group(group)
+
+
+def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str],
+                kept: dict[int, list[re.Pattern]] | None = None) -> tuple[int | None, str]:
     """The number of tests in the part's folder of a checkout, or None and why it could not be counted."""
     folder = tree / part.path
     if not folder.is_dir():
         return 0, "the folder is not there"
-    code, output = run(part.profile["count_tests"], folder, timeout, env, part.profile["daemons"])
+    code, output = run(part.profile["count_tests"], folder, timeout, env, part.profile["daemons"], kept)
     last = output.splitlines()[-1].strip() if output else ""
     if code != 0 or not re.fullmatch(r"[0-9]+", last):
         return None, f"count_tests failed (exit {code}): {output or 'no output'}"
@@ -800,9 +818,11 @@ class Trees:
             self.homes[key] = temp / f"{name}-home"
             self.homes[key].mkdir()
         self.prepared: dict[tuple[str, str], str] = {}
+        # The groups of the declared daemons its commands started: this run's own, stopped when it is removed (ADR 0126).
+        self.kept: dict[int, list[re.Pattern]] = {}
 
     def remove(self) -> None:
-        stop_kept()  # the declared daemons run in these worktrees; nothing of them outlives the run
+        stop_kept(self.kept)  # the declared daemons run in these worktrees; none outlives them
         for path in self.paths.values():
             subprocess.run(["git", "-C", str(self.root), "worktree", "remove", "--force", str(path)], capture_output=True, env=ENV)
 
@@ -820,7 +840,7 @@ class Trees:
                 problem = f"{part.path} leads outside the repository (a symbolic link?); only the committed folder is checked"
             elif folder.is_dir():
                 for command in part.profile["setup"]:
-                    code, output = run(command, folder, self.timeout, self.env(name, part), part.profile["daemons"])
+                    code, output = run(command, folder, self.timeout, self.env(name, part), part.profile["daemons"], self.kept)
                     if code != 0:
                         problem = f"setup failed (exit {code}): {output or 'no output'}"
                         break
@@ -832,7 +852,7 @@ def count_in(trees: Trees, name: str, part: Part) -> tuple[int | None, str]:
     problem = trees.prepare(name, part)
     if problem:
         return None, problem
-    return count_tests(part, trees.paths[name], trees.timeout, trees.env(name, part))
+    return count_tests(part, trees.paths[name], trees.timeout, trees.env(name, part), trees.kept)
 
 
 def check_test_count(trees: Trees, parts: list[Part]) -> list[Result]:
@@ -857,7 +877,7 @@ def check_profile(trees: Trees, parts: list[Part]) -> list[Result]:
                 results.append(Result(check["name"], part.path, False, [f"not run: {problem}"]))
                 continue
             code, output = run(check["run"], trees.paths["head"] / part.path, trees.timeout, trees.env("head", part),
-                               part.profile["daemons"])
+                               part.profile["daemons"], trees.kept)
             details = [] if code == 0 else [f"exit {code}: {output or 'no output'}"]
             results.append(Result(check["name"], part.path, code == 0, details))
     return results
@@ -992,7 +1012,7 @@ def unmarked_scripts(trees: Trees, part: Part) -> list[str]:
     if problem:
         return [f"installed packages not compared with the lock file: {problem}"]
     code, output = run(part.profile["install_scripts"]["installed"], trees.paths["head"] / part.path, trees.timeout,
-                       trees.env("head", part), part.profile["daemons"])
+                       trees.env("head", part), part.profile["daemons"], trees.kept)
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     if code != 0:
         return [f"installed packages not compared with the lock file (exit {code}): {output or 'no output'}"]
@@ -1070,7 +1090,7 @@ def read_versions(trees: Trees, parts: list[Part]) -> list[dict]:
             lines = [f"not read: {problem}"]
         else:
             code, output = run(part.profile["versions"], trees.paths["head"] / part.path, trees.timeout,
-                               trees.env("head", part), part.profile["daemons"])
+                               trees.env("head", part), part.profile["daemons"], trees.kept)
             lines = [line.strip() for line in output.splitlines() if line.strip()]
             if code != 0 or not lines:
                 lines = [f"not read (exit {code}): {'; '.join(lines) or 'no output'}"]

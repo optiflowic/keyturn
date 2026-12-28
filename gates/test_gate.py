@@ -206,44 +206,55 @@ class GateTest(unittest.TestCase):
             time.sleep(0.1)
         return False
 
-    def background_check(self, name: str, marker: str) -> tuple[list[str], Path]:
-        """A check that starts a background process (its output closed, its command line holding `marker`) and exits 0."""
-        pid_file = Path(self.tmp.name) / f"{name}.pid"
-        child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
-        # The command waits until the process has written its pid, so that the test knows which one to look for.
-        start = ("import os, subprocess, sys, time; subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3]], "
-                 "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
-                 "while not os.path.getsize(sys.argv[2]) if os.path.exists(sys.argv[2]) else True: time.sleep(0.05)")
-        return [sys.executable, "-c", start, child, str(pid_file), marker], pid_file
-
-    def test_a_command_that_passes_leaves_nothing_running(self):
-        # A process left over could hold a port, write files, or serve stale code to a later check (#344, ADR 0126).
-        run, pid_file = self.background_check("leftover", "not-declared")
-        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "starts-one", "run": run}]))
-        result = self.gate()
-        self.assertIn("PASS starts-one [app]", result.stdout)
+    def assert_gone(self, pid_file: Path, what: str) -> None:
         pid = int(pid_file.read_text())
         if not self.gone(pid):
-            os.kill(pid, 9)
-            self.fail("what the command left running outlived it")
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+            self.fail(f"{what} outlived it")
+
+    def starts(self, name: str, marker: str, exit_code: int = 0) -> tuple[str, Path]:
+        """Python code that starts a background process (its output closed, `marker` in its command line), waits up to
+        10 seconds until it has written its pid, and exits with `exit_code`; and the pid's file."""
+        pid_file = Path(self.tmp.name) / f"{name}.pid"
+        child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+        code = (f"subprocess.Popen([sys.executable, '-c', {child!r}, {str(pid_file)!r}, {marker!r}], "
+                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                f"deadline = time.time() + 10\n"
+                f"while time.time() < deadline and not (os.path.exists({str(pid_file)!r}) and os.path.getsize({str(pid_file)!r})):\n"
+                "    time.sleep(0.05)\n")
+        return code + f"sys.exit({exit_code})\n" if exit_code else code, pid_file
+
+    def check(self, name: str, *codes: str) -> dict:
+        return {"name": name, "run": [sys.executable, "-c", "import os, subprocess, sys, time\n" + "".join(codes)]}
+
+    def test_a_command_that_ends_leaves_nothing_running(self):
+        # A process left over could hold a port, write files, or serve stale code to a later check (#344, ADR 0126),
+        # whether the command passed or failed.
+        passes, passed_file = self.starts("after-pass", "not-declared")
+        fails, failed_file = self.starts("after-fail", "not-declared", exit_code=1)
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [self.check("passes", passes), self.check("fails", fails)]))
+        result = self.gate()
+        self.assertIn("PASS passes [app]", result.stdout)
+        self.assertIn("FAIL fails [app]: exit 1", result.stdout)
+        self.assert_gone(passed_file, "what a passing command left running")
+        self.assert_gone(failed_file, "what a failing command left running")
 
     def test_a_declared_daemon_is_kept_for_the_run_and_stopped_at_its_end(self):
-        run, pid_file = self.background_check("daemon", "keyturn-test-daemon")
-        stray, stray_file = self.background_check("stray", "not-declared")
-        both = [sys.executable, "-c", "import subprocess, sys; [subprocess.run(json) for json in "
-                "(sys.argv[1:7], sys.argv[7:])]", *run, *stray]
-        # A later check sees the daemon still running, and the undeclared process gone.
-        later = [sys.executable, "-c", "import os, sys; os.kill(int(open(sys.argv[1]).read()), 0)", str(pid_file)]
+        daemon, daemon_file = self.starts("daemon", "keyturn-test-daemon")
+        stray, stray_file = self.starts("stray", "not-declared")
+        # A later check sees the daemon still running.
+        alive = f"os.kill(int(open({str(daemon_file)!r}).read()), 0)\n"
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [
-            {"name": "starts-two", "run": both}, {"name": "daemon-alive", "run": later}],
+            self.check("starts-two", daemon, stray), self.check("daemon-alive", alive)],
             daemons=[{"name": "a test daemon", "matches": "keyturn-test-daemon"}]))
         result = self.gate()
         self.assertIn("PASS starts-two [app]", result.stdout)
         self.assertIn("PASS daemon-alive [app]", result.stdout)
-        for pid in (int(pid_file.read_text()), int(stray_file.read_text())):
-            if not self.gone(pid):
-                os.kill(pid, 9)
-                self.fail(f"{pid} outlived the run")
+        self.assert_gone(stray_file, "an undeclared process")
+        self.assert_gone(daemon_file, "the declared daemon, after the run,")
 
     def test_a_daemons_field_of_the_wrong_form_stops_the_gate(self):
         for daemons in ("x", [{"name": "x"}], [{"name": "x", "matches": "("}]):
