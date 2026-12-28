@@ -549,8 +549,9 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
         hashes = [h for h in records["listed"] if h in uncounted]
         sections.append(f"- An earlier run of yours did not count (a denied call, a time limit, or an error); it "
                         f"committed {', '.join(f'`{h}`' for h in hashes) or 'nothing'}. None of its results counts, "
-                        "whatever its test report says. Run every test again, and write the report anew from this run; "
-                        "keep or change its tests as your skill says.")
+                        "whatever its test report says, and what it left uncommitted (a squash stopped before its commit, "
+                        "too) was discarded. Write again every test a criterion needs that `HEAD` lacks, run every test "
+                        "again, and write the report anew from this run; keep or change its tests as your skill says.")
     elif newest and newest not in records["listed"]:
         sections.append(f"- The test report at `HEAD` comes from `{newest}`, which \"Commits\" does not list as yours: a "
                         "run that did not count, or that was not recorded. None of its results counts. Run every test "

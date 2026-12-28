@@ -649,6 +649,8 @@ class QaTest(RoleCase):
         self.assertEqual(code, 0, err)
         stdin = self.seen()["stdin"]
         self.assertIn(f"An earlier run of yours did not count", stdin)
+        # Its uncommitted work, a stopped squash too, was discarded: the next run writes the missing tests again (#347).
+        self.assertIn("Write again every test a criterion needs that `HEAD` lacks", stdin)
         self.assertIn(f"`{report}`", stdin)
         self.assertIn("None of its results counts", stdin)
 
