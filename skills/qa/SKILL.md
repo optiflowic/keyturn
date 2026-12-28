@@ -110,7 +110,7 @@ When the deliverable has screens, every look criterion in scope is checked on th
 
 ### 6. Run the tests
 
-Read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says what each criterion's result means. It stops when anything but QA's own work is uncommitted or `HEAD` is detached, and when a build step fails or an install script needs an ADR.
+First, when your work is staged from a squash that stopped before its commit (`references/running-the-gate.md`, item 3), commit it as step 8 says, before anything else. Then read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says what each criterion's result means. It stops when anything but QA's own work is uncommitted or `HEAD` is detached, and when a build step fails or an install script needs an ADR.
 
 ### 7. Write the test report
 
