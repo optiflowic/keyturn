@@ -430,8 +430,10 @@ def run_gate(arguments: list, folder: Path) -> subprocess.CompletedProcess:
     claude_pid = os.environ.get("CLAUDE_PID", "")
     with out.open("w") as stdout, err.open("w") as stderr:
         try:
+            # It inherits the lock, as `claude` does, so a SIGKILL of this script does not free it while the gate runs.
             process = subprocess.Popen(arguments, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL,
-                                       start_new_session=True)
+                                       start_new_session=True,
+                                       pass_fds=(LOCK.descriptor,) if LOCK.descriptor is not None else ())
         except OSError as error:
             raise NotNow(f"gate: cannot run: {error.strerror or error}") from None
     tracker = Tracker(process.pid)
@@ -968,7 +970,8 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
         raise CannotStart("the role's lock is not held, so it was not started")
     descriptor = LOCK.descriptor
     STATE["repository"] = repository
-    STATE["containers"] = containers_before() if role == "qa" else None
+    if role != "qa":
+        STATE["containers"] = None  # for qa, main took the snapshot before the gate
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         STATE["gh_config"] = tempfile.mkdtemp(prefix="keyturn-role-gh-")
@@ -1097,18 +1100,23 @@ def main(argv: list | None = None) -> int:
         if entry["input"] == "commits":
             prompt = review_prompt(args.role, config["skill"], args)
         elif entry["input"] == "task":
+            # Before QA's gate, so that a container the gate leaves is QA's run's too, stopped or named after it.
+            STATE["repository"], STATE["containers"] = repository, containers_before()
             prompt = qa_prompt(config["skill"], args)
         else:
             prompt = back_translation_prompt(repository, args.english)
     except NotNow as error:
+        stop_role_containers()  # what the gate left, as after a run
         LOCK.release()
         print(f"run_role: {error}", file=sys.stderr)
         return EXIT_NOT_NOW
     except CannotStart as error:
+        stop_role_containers()
         LOCK.release()
         print(f"run_role: {error}", file=sys.stderr)
         return 2
     except Exception as error:  # anything else before the start: nothing ran
+        stop_role_containers()
         LOCK.release()
         print(f"run_role: could not start: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
