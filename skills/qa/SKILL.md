@@ -49,6 +49,8 @@ Below, `project_config.py` and `approval.py` mean the full paths of the scripts 
 
 ### 1. Check that the requirements are approved
 
+First, when your work is staged from a squash that stopped before its commit (`references/running-the-gate.md`, item 3), commit it as step 8 says, before any other step: a later one could change or remove it.
+
 Run `project_config.py check`. If it reports any problem, stop and report every line it printed; go on only after the file is fixed as the `project-config` skill says. Read `english_only` and `client_language` with `project_config.py get`.
 
 Run `approval.py status`, adding `--lang <client_language>` when `english_only` is `true`. Read its line `version <n>: current, answer: <answer>`; errors, one per line starting with `error:`, may come before it.
@@ -110,7 +112,7 @@ When the deliverable has screens, every look criterion in scope is checked on th
 
 ### 6. Run the tests
 
-First, when your work is staged from a squash that stopped before its commit (`references/running-the-gate.md`, item 3), commit it as step 8 says, before anything else. Then read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says what each criterion's result means. It stops when anything but QA's own work is uncommitted or `HEAD` is detached, and when a build step fails or an install script needs an ADR.
+Read `references/running-the-tests.md` and follow it: its numbered items run every test on the tested commit (the items that other steps name, such as item 6's check of the working tree, are there), and it says what each criterion's result means. It stops when anything but QA's own work is uncommitted or `HEAD` is detached, and when a build step fails or an install script needs an ADR.
 
 ### 7. Write the test report
 
