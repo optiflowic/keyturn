@@ -260,12 +260,18 @@ def back_translation_prompt(repository: Path, given: str) -> str:
 
 TASK = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")  # as github/scripts/task_branch.py takes it
 GATE = ROOT / "gates" / "gate.sh"
+# The roles the gate takes in --others (gate.py's ROLE_PATHS): a merge-step commit can be in a later round's range.
+QA_OTHER_ROLES = [*COMMIT_ROLES, "merge"]
+# What the gate's or CI's lines may take of the prompt: a developer's file or test name is in them.
+MAX_LINE_CHARS, MAX_LINES = 500, 200
 MERGE = ROOT / "github" / "scripts" / "merge.py"
 TEST_REPORT = "keyturn/internal/test-report.md"
-ACCEPTANCE = re.compile(r"criterion (AC-\d+) not met in this delivery \((.*?)\), by the maintainer's decision:")
-WITHDRAWAL = re.compile(r"withdraw acceptance of (AC-\d+) \((.*?)\), by the maintainer's decision:")
-REQUEST_FOR_QA = "request for qa, by the maintainer's decision:"
-QA_FIXES = "QA fixes its tests, by the maintainer's decision:"
+# Each decision opens the parenthesis of its resume line (resume's maintainer-decisions.md), so that a line that only
+# quotes one (a request for implement that names a withdrawal, for example) is not read as it.
+ACCEPTANCE = re.compile(r"\(criterion (AC-\d+) not met in this delivery \((.*?)\), by the maintainer's decision:")
+WITHDRAWAL = re.compile(r"\(withdraw acceptance of (AC-\d+) \((.*?)\), by the maintainer's decision:")
+REQUEST_FOR_QA = re.compile(r"\(request for qa, by the maintainer's decision:")
+QA_FIXES = re.compile(r"\(QA fixes its tests, by the maintainer's decision:")
 # What deliver writes in the qa row's "Notes" when a run of QA did not count, with the commits it made.
 NOT_COUNTED = "run not counted:"
 SHA_IN_TEXT = re.compile(r"\b([0-9a-f]{40}|[0-9a-f]{64})\b")
@@ -304,7 +310,7 @@ def qa_notes(text: str) -> str:
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) >= 5 and cells[0] == "qa":
-            return cells[-1]
+            return "|".join(cells[4:])
     return ""
 
 
@@ -318,25 +324,44 @@ def qa_commits(text: str) -> list:
     return found
 
 
+def not_counted(text: str) -> list:
+    """The commits of QA's run that did not count, as the qa row's "Notes" name them (ADR 0123)."""
+    notes = qa_notes(text)
+    return SHA_IN_TEXT.findall(notes.split(NOT_COUNTED, 1)[1]) if NOT_COUNTED in notes else []
+
+
 def history_records(task: str, text: str) -> dict:
     """The History lines QA is given, word for word (deliver's accepted-fails-and-requests.md, ADR 0101)."""
     history = section(text, "History")
     listed = qa_commits(text)
-    since = 0  # the first History line recorded after the newest qa commit
-    if listed:
-        earlier = state_text(task, listed[-1])
+    # A run that did not count got the requests and withdrawals, but they never reached a result: count from the
+    # newest qa commit before it, so that the next run gets them again.
+    uncounted = not_counted(text)
+    counted = listed[:min((listed.index(c) for c in uncounted if c in listed), default=len(listed))]
+    since = 0  # the first History line recorded after the newest qa commit of a run that counted
+    if counted:
+        earlier = state_text(task, counted[-1])
         since = len(section(earlier, "History")) if earlier is not None else 0
     in_effect = []
     for index, line in enumerate(history):
         for match in ACCEPTANCE.finditer(line):
-            withdrawn = f"withdraw acceptance of {match.group(1)} ({match.group(2)}), by the maintainer's decision:"
-            if not any(withdrawn in later for later in history[index + 1:]):
+            withdrawn = (match.group(1), match.group(2))
+            if not any(found.groups() == withdrawn for later in history[index + 1:]
+                       for found in WITHDRAWAL.finditer(later)):
                 in_effect.append(line)
                 break
     withdrawals = [line for line in history[since:] if WITHDRAWAL.search(line)]
-    requests = [line for line in history[since:] if REQUEST_FOR_QA in line]
-    fixes = [line for line in history if QA_FIXES in line]
+    requests = [line for line in history[since:] if REQUEST_FOR_QA.search(line)]
+    fixes = [line for line in history if QA_FIXES.search(line)]
     return {"in_effect": in_effect, "withdrawals": withdrawals, "requests": requests, "fixes": fixes, "listed": listed}
+
+
+def tool_lines(lines: list) -> list:
+    """The gate's or CI's lines, which hold names the developer chose: each cut, and no more than MAX_LINES."""
+    kept = [line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + " [cut]" for line in lines[:MAX_LINES]]
+    if len(lines) > MAX_LINES:
+        kept.append(f"[{len(lines) - MAX_LINES} more lines left out]")
+    return [line.replace("</", "<\\/") for line in kept]  # no line can close the block
 
 
 def block(tag: str, lines: list) -> str:
@@ -356,12 +381,7 @@ def gate_lines(task: str, base: str, head: str, others: list, fixing: bool) -> l
                      "--log", str(log)]
         if others:
             arguments += ["--others", " ".join(others)]
-        try:
-            ran = subprocess.run(arguments, capture_output=True, text=True, timeout=GATE_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            raise NotNow(f"gate: cannot run: it ran longer than {GATE_TIMEOUT_SECONDS // 60} minutes") from None
-        except OSError as error:
-            raise NotNow(f"gate: cannot run: {error.strerror or error}") from None
+        ran = run_gate(arguments, Path(folder))
         if ran.returncode == 0:
             if fixing:
                 raise NotNow("gate: passes")
@@ -386,6 +406,35 @@ def gate_lines(task: str, base: str, head: str, others: list, fixing: bool) -> l
     return lines
 
 
+def run_gate(arguments: list, folder: Path) -> subprocess.CompletedProcess:
+    """Run the gate in a process group of its own, its output in files, and stop all it started on any end."""
+    out, err = folder / "out.txt", folder / "err.txt"
+    parent = os.getppid()
+    claude_pid = os.environ.get("CLAUDE_PID", "")
+    with out.open("w") as stdout, err.open("w") as stderr:
+        try:
+            process = subprocess.Popen(arguments, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL,
+                                       start_new_session=True)
+        except OSError as error:
+            raise NotNow(f"gate: cannot run: {error.strerror or error}") from None
+    tracker = Tracker(process.pid)
+    STATE["process"], STATE["tracker"] = process, tracker  # a signal stops it, as it stops claude
+    deadline = time.monotonic() + GATE_TIMEOUT_SECONDS
+    try:
+        while process.poll() is None:
+            tracker.note()
+            if time.monotonic() > deadline:
+                raise NotNow(f"gate: cannot run: it ran longer than {GATE_TIMEOUT_SECONDS // 60} minutes")
+            if session_gone(parent, int(claude_pid) if claude_pid.isdigit() else None):
+                raise CannotStart("the session that started the run closed while the gate ran")
+            time.sleep(0.2)
+    finally:
+        stop(process, tracker)
+        STATE["process"], STATE["tracker"] = None, None
+    return subprocess.CompletedProcess(arguments, process.returncode, out.read_text(errors="replace"),
+                                       err.read_text(errors="replace"))
+
+
 def ci_findings(task: str, run_number: str) -> list:
     """What merge.py prints for that run of the gate's workflow: each FAIL line with the lines after it."""
     try:
@@ -393,9 +442,11 @@ def ci_findings(task: str, run_number: str) -> list:
                               run_number], capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CannotStart(f"merge.py --findings could not run: {error}") from None
+    last = (ran.stderr.strip().splitlines() or ["no output"])[-1][:200]
+    if ran.returncode == 1:  # refused: the job did not fail there, or its log has no gate line (ci-gate-failed.md)
+        raise NotNow(f"CI findings: none: {last}")
     if ran.returncode != 0:
-        last = (ran.stderr.strip().splitlines() or ["no output"])[-1]
-        raise CannotStart(f"merge.py --findings failed: {last[:200]}")
+        raise CannotStart(f"merge.py --findings failed: {last}")
     lines = ran.stdout.splitlines()
     first = next((index for index, line in enumerate(lines) if line.startswith("FAIL ")), None)
     if first is None:
@@ -420,8 +471,8 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
     others = []
     for given in args.other or []:
         name, _, value = given.partition(":")
-        if name not in COMMIT_ROLES:
-            raise CannotStart(f"--other {given!r}: the role must be one of {', '.join(COMMIT_ROLES)}")
+        if name not in QA_OTHER_ROLES:
+            raise CannotStart(f"--other {given!r}: the role must be one of {', '.join(QA_OTHER_ROLES)}")
         others.append(f"{name}:{commit(value, '--other ' + name)}")
     if args.ci_run is not None and (not args.fixing or args.gate):
         raise CannotStart("--ci-run goes with --fixing, and not with --gate")
@@ -433,7 +484,7 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
     sections = []
     if args.fixing:
         if not records["fixes"]:
-            raise CannotStart(f"History has no line with {QA_FIXES!r}")
+            raise CannotStart("History has no line with (QA fixes its tests, by the maintainer's decision:")
         if args.ci_run is not None:
             lines = ci_findings(task, args.ci_run)
             where = f"CI's run {args.ci_run} of the gate's workflow (the gate fails there and passes on this machine)"
@@ -441,12 +492,13 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
             gated = commit(args.gate, "--gate")
             lines = gate_lines(task, base, gated, others, fixing=True)
             where = f"the gate on `{base}..{gated}`"
+        lines = tool_lines(lines)
         sections.append(f"- You fix your tests after the gate failed on them (\"Fixing your tests after the gate failed "
                         f"on them\" in your skill). Its lines, from {where}:\n{block('gate', lines)}")
         sections.append(f"- The maintainer's decision, as \"History\" has it:\n{block('decision', records['fixes'][-1:])}")
     elif args.gate:
         gated = commit(args.gate, "--gate")
-        lines = gate_lines(task, base, gated, others, fixing=False)
+        lines = tool_lines(gate_lines(task, base, gated, others, fixing=False))
         if lines:
             sections.append(f"- The gate on `{base}..{gated}` failed only in your folders. Fix these first "
                             f"(\"Fixing your tests after the gate failed on them\" in your skill):\n{block('gate', lines)}")
@@ -459,7 +511,7 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
                         "skill's rules or the approved documents:\n" + block("requests", records["requests"]))
     notes = qa_notes(text)
     if NOT_COUNTED in notes:
-        hashes = SHA_IN_TEXT.findall(notes.split(NOT_COUNTED, 1)[1])
+        hashes = not_counted(text)
         sections.append(f"- An earlier run of yours did not count (a denied call, a time limit, or an error); it "
                         f"committed {', '.join(f'`{h}`' for h in hashes) or 'nothing'}. None of its results counts, "
                         "whatever its test report says. Run every test again, and write the report anew from this run; "
@@ -488,8 +540,18 @@ def docker(*args: str) -> str | None:
 
 
 def containers() -> set | None:
-    listing = docker("ps", "-aq", "--no-trunc")
+    """The running containers: one that QA started, or started again (compose reuses a stopped one), is new here."""
+    listing = docker("ps", "-q", "--no-trunc")
     return None if listing is None else set(listing.split())
+
+
+def containers_before() -> set | None:
+    if not shutil.which("docker"):
+        return None
+    before = containers()
+    if before is None:
+        print("run_role: could not list the containers before the run; none will be stopped after it", file=sys.stderr)
+    return before
 
 
 def tied_to(repository: Path, details: dict) -> bool:
@@ -509,7 +571,7 @@ def tied_to(repository: Path, details: dict) -> bool:
 
 
 def stop_containers(repository: Path, before: set | None) -> None:
-    """Stop the containers started during the run that belong to this repository; name, never stop, any other."""
+    """Stop the containers that began to run during the run and belong to this repository; name, never stop, others."""
     if before is None:
         return
     after = containers()
@@ -525,7 +587,7 @@ def stop_containers(repository: Path, before: set | None) -> None:
         if not isinstance(details, dict):
             continue
         running = (details.get("State") or {}).get("Running")
-        if tied_to(repository, details):
+        if tied_to(repository, details):  # started by QA, or by someone in this repository while QA ran
             if running and docker("stop", "-t", "10", container) is None:
                 print(f"run_role: could not stop the container {container[:12]}", file=sys.stderr)
         elif running:
@@ -871,7 +933,7 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
         raise CannotStart("the role's lock is not held, so it was not started")
     descriptor = LOCK.descriptor
     STATE["repository"] = repository
-    STATE["containers"] = containers() if role == "qa" else None
+    STATE["containers"] = containers_before() if role == "qa" else None
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         STATE["gh_config"] = tempfile.mkdtemp(prefix="keyturn-role-gh-")
@@ -994,6 +1056,8 @@ def main(argv: list | None = None) -> int:
         if not claude:
             raise CannotStart("`claude` is not on PATH")
         LOCK = Lock(common / f"keyturn-run-role-{args.role}.lock")
+        for number in SIGNALS:  # before QA's gate, which a signal must stop too
+            signal.signal(number, on_signal)
         LOCK.acquire()  # before QA's gate runs, so that two runs never gate or test at once
         if entry["input"] == "commits":
             prompt = review_prompt(args.role, config["skill"], args)
