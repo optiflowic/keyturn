@@ -33,6 +33,7 @@ PROFILE = {
     "protected": [".lintrc"],
     "scans": {"sast": None, "dependencies": None},
     "scan_ignores": [".scanignore"],
+    "daemons": [],
 }
 
 DESIGN = """# Design
@@ -195,6 +196,62 @@ class GateTest(unittest.TestCase):
         else:
             os.kill(pid, 9)
             self.fail("the command's child outlived the timeout")
+
+    def gone(self, pid: int) -> bool:
+        for _ in range(50):
+            # Gone, or a zombie that nothing has reaped yet.
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            if not state or state.startswith("Z"):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def background_check(self, name: str, marker: str) -> tuple[list[str], Path]:
+        """A check that starts a background process (its output closed, its command line holding `marker`) and exits 0."""
+        pid_file = Path(self.tmp.name) / f"{name}.pid"
+        child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+        # The command waits until the process has written its pid, so that the test knows which one to look for.
+        start = ("import os, subprocess, sys, time; subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3]], "
+                 "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                 "while not os.path.getsize(sys.argv[2]) if os.path.exists(sys.argv[2]) else True: time.sleep(0.05)")
+        return [sys.executable, "-c", start, child, str(pid_file), marker], pid_file
+
+    def test_a_command_that_passes_leaves_nothing_running(self):
+        # A process left over could hold a port, write files, or serve stale code to a later check (#344, ADR 0126).
+        run, pid_file = self.background_check("leftover", "not-declared")
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "starts-one", "run": run}]))
+        result = self.gate()
+        self.assertIn("PASS starts-one [app]", result.stdout)
+        pid = int(pid_file.read_text())
+        if not self.gone(pid):
+            os.kill(pid, 9)
+            self.fail("what the command left running outlived it")
+
+    def test_a_declared_daemon_is_kept_for_the_run_and_stopped_at_its_end(self):
+        run, pid_file = self.background_check("daemon", "keyturn-test-daemon")
+        stray, stray_file = self.background_check("stray", "not-declared")
+        both = [sys.executable, "-c", "import subprocess, sys; [subprocess.run(json) for json in "
+                "(sys.argv[1:7], sys.argv[7:])]", *run, *stray]
+        # A later check sees the daemon still running, and the undeclared process gone.
+        later = [sys.executable, "-c", "import os, sys; os.kill(int(open(sys.argv[1]).read()), 0)", str(pid_file)]
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [
+            {"name": "starts-two", "run": both}, {"name": "daemon-alive", "run": later}],
+            daemons=[{"name": "a test daemon", "matches": "keyturn-test-daemon"}]))
+        result = self.gate()
+        self.assertIn("PASS starts-two [app]", result.stdout)
+        self.assertIn("PASS daemon-alive [app]", result.stdout)
+        for pid in (int(pid_file.read_text()), int(stray_file.read_text())):
+            if not self.gone(pid):
+                os.kill(pid, 9)
+                self.fail(f"{pid} outlived the run")
+
+    def test_a_daemons_field_of_the_wrong_form_stops_the_gate(self):
+        for daemons in ("x", [{"name": "x"}], [{"name": "x", "matches": "("}]):
+            with self.subTest(daemons=daemons):
+                self.write_profile(dict(PROFILE, daemons=daemons))
+                result = self.gate()
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("profile fake: daemons:", result.stderr)
 
     def test_a_part_whose_folder_is_not_there_says_so(self):
         shutil.rmtree(self.root / "app")

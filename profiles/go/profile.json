@@ -39,5 +39,6 @@
     ".semgrep/**"
   ],
   "scans": {"sast": null, "dependencies": null},
-  "scan_ignores": []
+  "scan_ignores": [],
+  "daemons": []
 }

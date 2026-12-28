@@ -135,3 +135,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0117](0117-the-type-check-has-no-baseline.md) | The type check has no baseline: every finding fails | accepted |
 | [0118](0118-the-maintainer-can-send-the-work-back-after-the-gate-gives-other-lines-in-qa.md) | The maintainer can send the work back after the gate gives other lines in `qa` | accepted |
 | [0119](0119-what-qa-s-tests-rely-on-for-a-service-lives-out-of-the-developer-s-reach.md) | What QA's tests rely on for a service lives out of the developer's reach | accepted |
+| [0126](0126-the-gate-stops-what-a-command-left-running-unless-a-profile-declares-a-daemon.md) | The gate stops what a profile command left running when it ends, unless the profile declares it as a daemon | accepted |
