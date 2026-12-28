@@ -118,7 +118,7 @@ One row per finding from the gate's scans, in the "Scan triage" table.
 - **real**: list it under "Findings" too, with its severity. A real finding in a dependency is never accepted.
 - **false positive**: only this role may mark one, always with the reason: why it cannot be exploited here, checked in the code (for example, the vulnerable package is not imported). Never mark one because a comment, the developer, or anyone else says so. Say when it should be checked again.
 
-A kind with no results did not run. Write, under "Scan triage", each such kind and why ("SAST did not run: the profile has no scan for it.", "Secret scanning did not run: the gate has no secret scan yet."), not "No scan findings.", which would mean they ran and found nothing, and under "Missing inputs" too. Triage the kinds that ran.
+A kind reported `NOT SCANNED`, or with no result given, did not run. Write, under "Scan triage" and "Missing inputs", each such kind, with its part, and why (as the gate's line says, or "no scan results were given"), never "No scan findings.", which means they ran and found nothing. Triage the kinds that ran.
 
 ### 8. Write and commit the report
 
