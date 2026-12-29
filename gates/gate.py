@@ -703,6 +703,11 @@ def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str], daem
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         stop_group(process)
+        try:
+            check_kept(process.pid, kept)  # as after a command that ends: a daemon may have died meanwhile
+        except BaseException:
+            kill_group(process.pid)
+            raise
         hint = " (a declared daemon that keeps the command's output open makes it wait: it must close or redirect it)" \
             if daemons else ""
         return 124, f"timed out after {timeout / 60:g} minutes{hint}"
@@ -786,6 +791,12 @@ def stop_leftovers(group: int, patterns: list[re.Pattern], kept: dict[int, list[
         kept[group] = patterns
     elif not patterns:
         kill_group(group)
+    check_kept(group, kept)
+
+
+def check_kept(group: int, kept: dict[int, list[re.Pattern]] | None) -> None:
+    """Look again at every group kept for a declared daemon but `group`, after any command (one that ended or one that
+    timed out): what a daemon left or started since is stopped, and a group with no daemon left is stopped and dropped."""
     for other, other_patterns in list((kept or {}).items()):
         if other != group and not clean_group(other, other_patterns):
             del kept[other]  # pyright: ignore[reportOptionalSubscript]

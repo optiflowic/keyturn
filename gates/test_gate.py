@@ -57,6 +57,19 @@ DESIGN = """# Design
 ADR = "# 0001. Allow one noqa\n\n- Status: accepted\n- Date: 2026-11-21\n- Allows: # noqa: F401\n"
 
 
+
+def process_state(test: unittest.TestCase, pid: int) -> str:
+    """`ps`'s state of a process, or "" when there is no such process. A failed query is never taken for a process that
+    stopped: `ps` exits 1 with nothing on stderr for a process that is not there, and anything else fails the test."""
+    if shutil.which("ps") is None:
+        test.skipTest("ps is not installed, so whether a process stopped cannot be seen")
+    query = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    if query.returncode == 0:
+        return query.stdout.strip()
+    if query.returncode == 1 and not query.stdout.strip() and not query.stderr.strip():
+        return ""
+    test.fail(f"ps failed for {pid} (exit {query.returncode}): {query.stderr.strip()}")
+
 class GateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -201,7 +214,7 @@ class GateTest(unittest.TestCase):
     def gone(self, pid: int) -> bool:
         for _ in range(50):
             # Gone, or a zombie that nothing has reaped yet.
-            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            state = process_state(self, pid)
             if not state or state.startswith("Z"):
                 return True
             time.sleep(0.1)
@@ -1841,7 +1854,7 @@ class LeftoversTest(unittest.TestCase):
 
     def alive(self, pid: int) -> bool:
         for _ in range(50):
-            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            state = process_state(self, pid)
             if not state or state.startswith("Z"):
                 return False
             time.sleep(0.1)
@@ -1875,6 +1888,28 @@ class LeftoversTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(kept, {})
         self.assertFalse(self.alive(int(pid_file.read_text())), "a daemon kept with no way to list its group")
+
+    def test_what_a_kept_daemon_starts_later_is_stopped_after_a_command_that_times_out(self):
+        stray_file = self.folder / "late.pid"
+        late = (f"time.sleep(1); subprocess.Popen([sys.executable, '-c', "
+                f"\"import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)\", "
+                f"{str(stray_file)!r}]); time.sleep(60)")
+        command, pid_file = self.start("daemon", "keyturn-test-daemon", late)
+        self.addCleanup(self.kill, pid_file, stray_file)
+        kept: dict = {}
+        daemons = [{"name": "d", "matches": "keyturn-test-daemon"}]
+        self.assertEqual(self.gate.run(command, self.folder, 30, dict(os.environ), daemons, kept)[0], 0)
+        self.assertEqual(len(kept), 1)
+        deadline = time.time() + 10
+        while time.time() < deadline and not (stray_file.exists() and stray_file.stat().st_size):
+            time.sleep(0.05)
+        code, _ = self.gate.run([sys.executable, "-c", "import time; time.sleep(30)"], self.folder, 1, dict(os.environ),
+                                daemons, kept)
+        self.assertEqual(code, 124)
+        self.assertFalse(self.alive(int(stray_file.read_text())), "what the daemon started outlived a timed-out command")
+        self.assertTrue(self.alive(int(pid_file.read_text())))
+        self.gate.stop_kept(kept)
+        self.assertEqual(kept, {})
 
     def test_what_a_kept_daemon_starts_later_is_stopped_after_the_next_command(self):
         stray_file = self.folder / "late.pid"
