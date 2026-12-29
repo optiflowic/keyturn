@@ -41,7 +41,7 @@ The third stage changes the unit of work from one large delivery to small tasks,
 - The approved requirements are split into tasks, each with its own branch and pull request, kept in a backlog, so that one open question does not stop the others.
 - The tasks are built in sprints. A sprint ends with a sprint review, where the client sees what works and gives feedback. The client accepts a release (the merged tasks it covers), not each pull request.
 - The project chooses its team at the start, with a designer when the look needs one, and the client approves the look before the screens are built.
-- keyturn fixes only its promises, and the rest is chosen for each request. Proposing a stack that has no profile waits for phase 9.
+- keyturn fixes only its promises, and the rest is chosen for each request. A stack is chosen on its fit, whether or not keyturn has a profile for it (ADR 0124); profiles made for each project, so that no stack goes without one, wait for phase 9.
 - The deliverable comes with a guide for the people who maintain it.
 
 This list is where the stage is going, not a rule yet. Until ADRs of this stage replace them, the accepted rules hold: the client accepts each task before its pull request is merged ([ADR 0042](../adr/0042-pm-merges-on-machine-checked-conditions.md), [ADR 0046](../adr/0046-acceptance-record-conditions-check-and-merge-script.md)), and tasks run one at a time ([ADR 0031](../adr/0031-documents-fixed-once-implement-starts.md), [ADR 0034](../adr/0034-new-task-waits-for-unmerged-task-branches.md)).
