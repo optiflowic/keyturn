@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-28
+- Supersedes: [0096](0096-three-stages-between-the-mvp-and-the-numbered-phases.md), only its consequence that proposing a stack without a profile waits for phase 9
 
 ## Context
 
