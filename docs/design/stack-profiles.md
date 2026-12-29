@@ -21,6 +21,8 @@ A profile names no fixed version of its runtime or its tools. Every version is t
 
 ## Planned profiles
 
+This is keyturn's roadmap, never a reason to choose a stack ([ADR 0124](../adr/0124-a-part-s-stack-is-chosen-without-regard-to-keyturn-s-profiles.md)).
+
 | Area | Profiles |
 |---|---|
 | Frontend | React (SPA), Next.js, React Router v7+ |

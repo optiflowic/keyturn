@@ -1,6 +1,6 @@
 # 0096. Three stages come between the MVP and the numbered phases: stabilization, security, then working as a team
 
-- Status: accepted
+- Status: accepted; the consequence that proposing a stack without a profile waits for phase 9 superseded by [0124](0124-a-part-s-stack-is-chosen-without-regard-to-keyturn-s-profiles.md), which lets a stack be chosen on its fit, whether or not keyturn has a profile for it
 - Date: 2026-12-20
 - Supersedes: [0025](0025-mvp-first.md), only that what is left after the MVP is built in the order of the numbered phases
 
