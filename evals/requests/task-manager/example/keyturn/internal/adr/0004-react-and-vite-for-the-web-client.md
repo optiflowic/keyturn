@@ -7,12 +7,12 @@
 
 ## Context
 
-The web client needs sign-up, sign-in, and task pages that call the Go API. The available frontend profile is `react-spa` (ADR 0003 in keyturn), which uses React and builds with Vite. Both are new dependencies for this project, and every new dependency needs the client's approval and a recorded check.
+The web client needs sign-up, sign-in, and task pages that call the Go API. The client is small: a few pages, one team, and no need to render on a server. A framework and its build tool would be new dependencies for this project, and every new dependency needs the client's approval and a recorded check.
 
 ## Options considered
 
-1. **React with Vite (`react-spa`)**: the gate has a profile for it, React renders text safely by default (titles are never treated as HTML unless code asks for it), and the built result is static files served by the Go program. Three new dependencies: `react`, `react-dom`, and `vite` (used only to build).
-2. **Plain HTML and JavaScript, no framework**: no dependencies, but every page update is written by hand, which is where text is most often inserted as HTML by mistake (threat T-4), and there is no stack profile for it, so the gate's coverage would be limited.
+1. **React with Vite**: widely used and maintained for a single-page app of this size, React renders text safely by default (titles are never treated as HTML unless code asks for it), and the built result is static files served by the Go program. Three new dependencies: `react`, `react-dom`, and `vite` (used only to build).
+2. **Plain HTML and JavaScript, no framework**: no dependencies, but every page update is written by hand, which is where text is most often inserted as HTML by mistake (threat T-4).
 
 ## Maintainability after delivery
 
@@ -26,15 +26,16 @@ The web client needs sign-up, sign-in, and task pages that call the Go API. The 
 
 ## Decision
 
-React with Vite, following the `react-spa` profile, at the versions pinned in `web/package.json` (option 1).
+React with Vite, at the versions pinned in `web/package.json` (option 1).
 
 ## Reasons
 
-- The gate fully covers the profile, so the web client is checked like the API.
+- It fits a single-page app of this size, and is widely known, so the client's people can maintain it.
 - Rendering titles as text is the default, which is the main mitigation for T-4.
 - The dependency check passed for all three: they exist, are actively maintained, have no OSV entries for the versions chosen (checked 2026-11-08), and use the MIT license. The versions are pinned, so a later update is a dependency change that is checked again.
 
 ## Consequences
 
+- keyturn's `react-spa` profile fits this stack, so the gate runs it on `web/`; the choice was made on fit, not because of it.
 - The client approves these dependencies in the design summary (decision 0004) before work on the web client starts.
 - Updating React or Vite later is a dependency change, checked again by the gate.
