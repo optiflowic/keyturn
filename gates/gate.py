@@ -27,6 +27,9 @@ with an empty home folder, and with caches in a folder of keyturn's own (~/.cach
 tool that is another one there than for the caller is a setup error (ADR 0089).
 
 Then one VERSIONS line per part: the versions of the tools its checks ran, as its profile reads them (recorded, never judged).
+When a profile command ends, what it left running in its process group is stopped, except the processes the profile
+declares in "daemons", which are stopped at the end of the run (ADR 0126).
+
 Then one NOT SCANNED line per part whose profile has no check for a kind of security scan (sast, dependencies), and
 one for the secret scan, which is the gate's own for every stack and not there yet, also in the log under "not_scanned",
 and on the last line: a known gap, never a pass, which does not change the exit code (ADR 0104).
@@ -110,7 +113,7 @@ ROLE_PATHS = {
 EVIDENCE = "keyturn/client/evidence/{task}/*.png"
 
 PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions", "caches", "pinned", "install_scripts",
-                  "source_files", "suppressions", "protected", "scans", "scan_ignores"}
+                  "source_files", "suppressions", "protected", "scans", "scan_ignores", "daemons"}
 # The kinds of security scan every profile answers for (ADR 0104): each names the check that runs it, or null when the
 # profile has none, which the gate reports as a gap, never as a pass. The secret scan is not one of them: it is the
 # gate's own, one for every stack (#270), and until it is there the gate reports it as a gap too.
@@ -415,7 +418,18 @@ def profile_problems(name: str, profile: object) -> list[str]:
         value = profile[key]
         if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
             problems.append(f"{where}: {key}: must be a list of text values")
+    daemons = profile["daemons"]
+    if not isinstance(daemons, list) or not all(
+            isinstance(daemon, dict) and set(daemon) == {"name", "matches"} and all(
+                isinstance(daemon[key], str) and daemon[key] for key in ("name", "matches")) for daemon in daemons):
+        problems.append(f"{where}: daemons: must be a list of {{\"name\", \"matches\"}}: what the process is, and a pattern "
+                        "of its command line; [] when the profile's tools leave nothing running")
     if not problems:
+        for daemon in profile["daemons"]:
+            try:
+                re.compile(daemon["matches"])
+            except re.error as error:
+                problems.append(f"{where}: daemons: {json.dumps(daemon['matches'])}: {error}")
         for pattern in profile["suppressions"]:
             try:
                 re.compile(pattern)
@@ -672,8 +686,11 @@ def in_qa(path: str, qa: list[str]) -> bool:
     return any(matches(path, pattern) for pattern in qa)
 
 
-def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
-    """Run a profile's command; return its exit code and the end of its output."""
+def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str], daemons: list[dict] | None = None,
+        kept: dict[int, list[re.Pattern]] | None = None) -> tuple[int, str]:
+    """Run a profile's command; return its exit code and the end of its output. What it left running is stopped when it
+    ends (ADR 0126), except the processes `daemons` (the profile's declaration) names, whose groups go into `kept`, the
+    run's own record, to be stopped when its worktrees are removed. Without `kept`, nothing is kept."""
     if not cwd.is_dir():
         return 127, "the part's folder is not there at this commit"
     try:
@@ -686,10 +703,23 @@ def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> t
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         stop_group(process)
-        return 124, f"timed out after {timeout / 60:g} minutes"
+        try:
+            check_kept(process.pid, kept)  # as after a command that ends: a daemon may have died meanwhile
+        except BaseException:
+            kill_group(process.pid)
+            raise
+        hint = " (a declared daemon that keeps the command's output open makes it wait: it must close or redirect it)" \
+            if daemons else ""
+        return 124, f"timed out after {timeout / 60:g} minutes{hint}"
     except BaseException:
         # Interrupted (Ctrl-C, or CI cancelling the job): the group is not ours to leave running.
         stop_group(process)
+        raise
+    try:
+        stop_leftovers(process.pid, [re.compile(daemon["matches"]) for daemon in daemons or []] if kept is not None else [],
+                       kept)
+    except BaseException:
+        kill_group(process.pid)  # interrupted while cleaning up: nothing of this command is kept
         raise
     output = (stdout + stderr).strip().splitlines()
     return process.returncode, "\n".join(output[-20:])
@@ -707,12 +737,94 @@ def stop_group(process: subprocess.Popen) -> None:
         pass  # a process that left the group still holds the pipes; the gate does not wait for it
 
 
-def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str]) -> tuple[int | None, str]:
+def kill_group(group: int) -> None:
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # nothing is left in it
+
+
+def group_members(group: int) -> list[tuple[int, str]] | None:
+    """The live processes still in a process group (zombies left out), with their command lines; None when they cannot
+    be listed."""
+    try:
+        listing = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,pgid=,stat=,args="], capture_output=True, text=True,
+                                 env=ENV)
+    except OSError:
+        return None
+    if listing.returncode != 0:
+        return None
+    members = []
+    for line in listing.stdout.splitlines():
+        fields = line.split(None, 3)
+        if len(fields) >= 3 and fields[0].isdigit() and fields[1] == str(group) and not fields[2].startswith("Z"):
+            members.append((int(fields[0]), fields[3] if len(fields) == 4 else ""))
+    return members
+
+
+def clean_group(group: int, patterns: list[re.Pattern]) -> bool:
+    """Stop every process of a group that matches none of a profile's daemons; True when the group still holds a daemon
+    and nothing else. When the processes cannot be listed, when no daemon is left, or when other processes keep
+    appearing, the whole group is stopped and the answer is False: a daemon is lost, never a leftover kept."""
+    for _ in range(3):  # again, for a process started while the first ones were stopped
+        members = group_members(group)
+        if members is None or not any(pattern.search(args) for _, args in members for pattern in patterns):
+            kill_group(group)
+            return False
+        strays = [pid for pid, args in members if not any(pattern.search(args) for pattern in patterns)]
+        if not strays:
+            return True
+        for pid in strays:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+    kill_group(group)
+    return False
+
+
+def stop_leftovers(group: int, patterns: list[re.Pattern], kept: dict[int, list[re.Pattern]] | None) -> None:
+    """Stop what a command that ended left in its process group (ADR 0126): all of it, or, when the profile declares
+    daemons, every process that is none of them, keeping a group that holds one in `kept`. Then look again at every
+    group already kept, so that what a daemon started since does not outlive the command either."""
+    if patterns and kept is not None and clean_group(group, patterns):
+        kept[group] = patterns
+    elif not patterns:
+        kill_group(group)
+    check_kept(group, kept)
+
+
+def check_kept(group: int, kept: dict[int, list[re.Pattern]] | None) -> None:
+    """Look again at every group kept for a declared daemon but `group`, after any command (one that ended or one that
+    timed out): what a daemon left or started since is stopped, and a group with no daemon left is stopped and dropped."""
+    for other, other_patterns in list((kept or {}).items()):
+        if other != group and not clean_group(other, other_patterns):
+            del kept[other]  # pyright: ignore[reportOptionalSubscript]
+
+
+def stop_kept(kept: dict[int, list[re.Pattern]]) -> None:
+    """Stop the kept daemons' groups, with the signals that would interrupt it held until it is done. Only a group that
+    still holds a declared daemon is stopped, so that a group id taken again by another process since is never hit;
+    what a dead daemon left in it was stopped after the last command already."""
+    held = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    signal.pthread_sigmask(signal.SIG_BLOCK, held)
+    try:
+        for group, patterns in list(kept.items()):
+            members = group_members(group)
+            if members is None or any(pattern.search(args) for _, args in members for pattern in patterns):
+                kill_group(group)
+            del kept[group]
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
+
+
+def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str],
+                kept: dict[int, list[re.Pattern]] | None = None) -> tuple[int | None, str]:
     """The number of tests in the part's folder of a checkout, or None and why it could not be counted."""
     folder = tree / part.path
     if not folder.is_dir():
         return 0, "the folder is not there"
-    code, output = run(part.profile["count_tests"], folder, timeout, env)
+    code, output = run(part.profile["count_tests"], folder, timeout, env, part.profile["daemons"], kept)
     last = output.splitlines()[-1].strip() if output else ""
     if code != 0 or not re.fullmatch(r"[0-9]+", last):
         return None, f"count_tests failed (exit {code}): {output or 'no output'}"
@@ -740,8 +852,11 @@ class Trees:
             self.homes[key] = temp / f"{name}-home"
             self.homes[key].mkdir()
         self.prepared: dict[tuple[str, str], str] = {}
+        # The groups of the declared daemons its commands started: this run's own, stopped when it is removed (ADR 0126).
+        self.kept: dict[int, list[re.Pattern]] = {}
 
     def remove(self) -> None:
+        stop_kept(self.kept)  # the declared daemons run in these worktrees; none outlives them
         for path in self.paths.values():
             subprocess.run(["git", "-C", str(self.root), "worktree", "remove", "--force", str(path)], capture_output=True, env=ENV)
 
@@ -759,7 +874,7 @@ class Trees:
                 problem = f"{part.path} leads outside the repository (a symbolic link?); only the committed folder is checked"
             elif folder.is_dir():
                 for command in part.profile["setup"]:
-                    code, output = run(command, folder, self.timeout, self.env(name, part))
+                    code, output = run(command, folder, self.timeout, self.env(name, part), part.profile["daemons"], self.kept)
                     if code != 0:
                         problem = f"setup failed (exit {code}): {output or 'no output'}"
                         break
@@ -771,7 +886,7 @@ def count_in(trees: Trees, name: str, part: Part) -> tuple[int | None, str]:
     problem = trees.prepare(name, part)
     if problem:
         return None, problem
-    return count_tests(part, trees.paths[name], trees.timeout, trees.env(name, part))
+    return count_tests(part, trees.paths[name], trees.timeout, trees.env(name, part), trees.kept)
 
 
 def check_test_count(trees: Trees, parts: list[Part]) -> list[Result]:
@@ -795,7 +910,8 @@ def check_profile(trees: Trees, parts: list[Part]) -> list[Result]:
             if problem:
                 results.append(Result(check["name"], part.path, False, [f"not run: {problem}"]))
                 continue
-            code, output = run(check["run"], trees.paths["head"] / part.path, trees.timeout, trees.env("head", part))
+            code, output = run(check["run"], trees.paths["head"] / part.path, trees.timeout, trees.env("head", part),
+                               part.profile["daemons"], trees.kept)
             details = [] if code == 0 else [f"exit {code}: {output or 'no output'}"]
             results.append(Result(check["name"], part.path, code == 0, details))
     return results
@@ -864,13 +980,24 @@ def read_lock(part: Part, command: list[str], text: str, timeout: float) -> tupl
     home folder too), or None and why it failed."""
     with tempfile.TemporaryDirectory(prefix="keyturn-lock-") as folder:
         try:
-            result = subprocess.run(command, cwd=folder, input=text, capture_output=True, text=True, timeout=timeout,
-                                    env=command_env(part, Path(folder)))
-        except (OSError, subprocess.TimeoutExpired) as error:
+            # In a session of its own, stopped whole when it ends, like every profile command (ADR 0126).
+            process = subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True, env=command_env(part, Path(folder)),
+                                       start_new_session=True)
+        except OSError as error:
             return None, str(error)
-    if result.returncode != 0:
-        return None, (result.stdout + result.stderr).strip() or f"exit {result.returncode}"
-    return result.stdout, ""
+        try:
+            stdout, stderr = process.communicate(input=text, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_group(process)
+            return None, f"timed out after {timeout / 60:g} minutes"
+        except BaseException:
+            stop_group(process)
+            raise
+        kill_group(process.pid)
+    if process.returncode != 0:
+        return None, (stdout + stderr).strip() or f"exit {process.returncode}"
+    return stdout, ""
 
 
 def pinned_versions(part: Part, text: str, timeout: float) -> tuple[dict[str, str] | None, str]:
@@ -930,7 +1057,7 @@ def unmarked_scripts(trees: Trees, part: Part) -> list[str]:
     if problem:
         return [f"installed packages not compared with the lock file: {problem}"]
     code, output = run(part.profile["install_scripts"]["installed"], trees.paths["head"] / part.path, trees.timeout,
-                       trees.env("head", part))
+                       trees.env("head", part), part.profile["daemons"], trees.kept)
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     if code != 0:
         return [f"installed packages not compared with the lock file (exit {code}): {output or 'no output'}"]
@@ -1008,7 +1135,7 @@ def read_versions(trees: Trees, parts: list[Part]) -> list[dict]:
             lines = [f"not read: {problem}"]
         else:
             code, output = run(part.profile["versions"], trees.paths["head"] / part.path, trees.timeout,
-                       trees.env("head", part))
+                               trees.env("head", part), part.profile["daemons"], trees.kept)
             lines = [line.strip() for line in output.splitlines() if line.strip()]
             if code != 0 or not lines:
                 lines = [f"not read (exit {code}): {'; '.join(lines) or 'no output'}"]
@@ -1310,6 +1437,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             versions = read_versions(trees, parts)
             gaps = scan_gaps(parts)
             try:
+                stop_kept(trees.kept)  # the rerun starts its own daemons, never with the first run's (ADR 0065, 0126)
                 mark_qa_only(root, head, Path(temp), trees, parts, qa, profile_results)
             except Exception:  # any problem here only leaves the lines unmarked
                 # The mark only adds to a failure: when it cannot be found, the lines stay unmarked and the exit code

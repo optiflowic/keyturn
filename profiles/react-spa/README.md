@@ -29,6 +29,8 @@ A check that fails only because of QA's folders is marked on its line, `FAIL <ch
 
 The gate also records the versions of Node.js, npm, Vite, Vitest, ESLint, TypeScript, and Prettier that ran, in its output and its log ([ADR 0037](../../docs/adr/0037-gate-records-tool-versions.md)). It does not pin them: they are the ones the project's lock file names.
 
+Its tools leave nothing running after a command, so it declares no `daemons`: the gate stops whatever a command left behind when it ends ([ADR 0126](../../docs/adr/0126-the-gate-stops-what-a-command-left-running-unless-a-profile-declares-a-daemon.md)).
+
 ## Tools
 
 Install them before the gate runs; it stops with exit code 2 and says how when one is missing.

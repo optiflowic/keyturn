@@ -27,6 +27,8 @@ The gate also records the versions of Go and `golangci-lint` that ran (`go versi
 
 The gate looks for the `golangci-lint` config in the part's folder, then in each folder above it up to the repository root, and passes the first one it finds with `--config`. Without one, it passes `--no-config`, and `golangci-lint` runs its default linters: a config outside the repository (in a folder above it, or in the home folder) is never used. The config is the standards role's (`conventions`): every limit and rule `conventions` sets for Go goes there.
 
+Its tools leave nothing running after a command, so it declares no `daemons`: the gate stops whatever a command left behind when it ends ([ADR 0126](../../docs/adr/0126-the-gate-stops-what-a-command-left-running-unless-a-profile-declares-a-daemon.md)).
+
 ## Tools
 
 Install them before the gate runs; it stops with exit code 2 and says how when one is missing.

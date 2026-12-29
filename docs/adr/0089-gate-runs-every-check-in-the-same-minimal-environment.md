@@ -1,6 +1,6 @@
 # 0089. The gate runs every check in the same minimal environment on every machine, with caches of its own
 
-- Status: accepted; the list of profile fields superseded by [0104](0104-security-scans-in-the-profiles-and-the-gate.md) (adds `scans` and `scan_ignores`)
+- Status: accepted; the list of profile fields superseded by [0104](0104-security-scans-in-the-profiles-and-the-gate.md) (adds `scans` and `scan_ignores`) and [0126](0126-the-gate-stops-what-a-command-left-running-unless-a-profile-declares-a-daemon.md) (adds `daemons`)
 - Date: 2026-12-19
 - Supersedes: in [0028](0028-gate-interface.md), that a profile command runs with the person's environment, and the list of profile fields (also `caches`, and a `version` for each tool)
 
