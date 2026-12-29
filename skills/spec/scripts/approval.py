@@ -284,8 +284,8 @@ def shown_lines(text: str) -> list[str]:
             if "-->" not in line:
                 continue
             line, in_comment = line.split("-->", 1)[1], False
-        elif FENCE_RE.match(line):
-            fence = FENCE_RE.match(line).group(1)
+        elif fence_match := FENCE_RE.match(line):
+            fence = fence_match.group(1)
             continue
         line = re.sub(r"<!--.*?-->", "", line)
         if "<!--" in line and any("-->" in later for later in lines[index + 1:]):

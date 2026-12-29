@@ -8,9 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 import time
 import unittest
 from pathlib import Path
+from typing import cast
 
 GATE = Path(__file__).with_name("gate.py")
 
@@ -32,6 +34,7 @@ PROFILE = {
     "protected": [".lintrc"],
     "scans": {"sast": None, "dependencies": None},
     "scan_ignores": [".scanignore"],
+    "daemons": [],
 }
 
 DESIGN = """# Design
@@ -53,6 +56,19 @@ DESIGN = """# Design
 
 ADR = "# 0001. Allow one noqa\n\n- Status: accepted\n- Date: 2026-11-21\n- Allows: # noqa: F401\n"
 
+
+
+def process_state(test: unittest.TestCase, pid: int) -> str:
+    """`ps`'s state of a process, or "" when there is no such process. A failed query is never taken for a process that
+    stopped: `ps` exits 1 with nothing on stderr for a process that is not there, and anything else fails the test."""
+    if shutil.which("ps") is None:
+        test.skipTest("ps is not installed, so whether a process stopped cannot be seen")
+    query = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    if query.returncode == 0:
+        return query.stdout.strip()
+    if query.returncode == 1 and not query.stdout.strip() and not query.stderr.strip():
+        return ""
+    test.fail(f"ps failed for {pid} (exit {query.returncode}): {query.stderr.strip()}")
 
 class GateTest(unittest.TestCase):
     def setUp(self):
@@ -194,6 +210,73 @@ class GateTest(unittest.TestCase):
         else:
             os.kill(pid, 9)
             self.fail("the command's child outlived the timeout")
+
+    def gone(self, pid: int) -> bool:
+        for _ in range(50):
+            # Gone, or a zombie that nothing has reaped yet.
+            state = process_state(self, pid)
+            if not state or state.startswith("Z"):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def assert_gone(self, pid_file: Path, what: str) -> None:
+        pid = int(pid_file.read_text())
+        if not self.gone(pid):
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+            self.fail(f"{what} outlived it")
+
+    def starts(self, name: str, marker: str, exit_code: int = 0) -> tuple[str, Path]:
+        """Python code that starts a background process (its output closed, `marker` in its command line), waits up to
+        10 seconds until it has written its pid, and exits with `exit_code`; and the pid's file."""
+        pid_file = Path(self.tmp.name) / f"{name}.pid"
+        child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+        code = (f"subprocess.Popen([sys.executable, '-c', {child!r}, {str(pid_file)!r}, {marker!r}], "
+                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                f"deadline = time.time() + 10\n"
+                f"while time.time() < deadline and not (os.path.exists({str(pid_file)!r}) and os.path.getsize({str(pid_file)!r})):\n"
+                "    time.sleep(0.05)\n")
+        return code + f"sys.exit({exit_code})\n" if exit_code else code, pid_file
+
+    def check(self, name: str, *codes: str) -> dict:
+        return {"name": name, "run": [sys.executable, "-c", "import os, subprocess, sys, time\n" + "".join(codes)]}
+
+    def test_a_command_that_ends_leaves_nothing_running(self):
+        # A process left over could hold a port, write files, or serve stale code to a later check (#344, ADR 0126),
+        # whether the command passed or failed.
+        passes, passed_file = self.starts("after-pass", "not-declared")
+        fails, failed_file = self.starts("after-fail", "not-declared", exit_code=1)
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [self.check("passes", passes), self.check("fails", fails)]))
+        result = self.gate()
+        self.assertIn("PASS passes [app]", result.stdout)
+        self.assertIn("FAIL fails [app]: exit 1", result.stdout)
+        self.assert_gone(passed_file, "what a passing command left running")
+        self.assert_gone(failed_file, "what a failing command left running")
+
+    def test_a_declared_daemon_is_kept_for_the_run_and_stopped_at_its_end(self):
+        daemon, daemon_file = self.starts("daemon", "keyturn-test-daemon")
+        stray, stray_file = self.starts("stray", "not-declared")
+        # A later check sees the daemon still running.
+        alive = f"os.kill(int(open({str(daemon_file)!r}).read()), 0)\n"
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [
+            self.check("starts-two", daemon, stray), self.check("daemon-alive", alive)],
+            daemons=[{"name": "a test daemon", "matches": "keyturn-test-daemon"}]))
+        result = self.gate()
+        self.assertIn("PASS starts-two [app]", result.stdout)
+        self.assertIn("PASS daemon-alive [app]", result.stdout)
+        self.assert_gone(stray_file, "an undeclared process")
+        self.assert_gone(daemon_file, "the declared daemon, after the run,")
+
+    def test_a_daemons_field_of_the_wrong_form_stops_the_gate(self):
+        for daemons in ("x", [{"name": "x"}], [{"name": "x", "matches": "("}]):
+            with self.subTest(daemons=daemons):
+                self.write_profile(dict(PROFILE, daemons=daemons))
+                result = self.gate()
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("profile fake: daemons:", result.stderr)
 
     def test_a_part_whose_folder_is_not_there_says_so(self):
         shutil.rmtree(self.root / "app")
@@ -1332,6 +1415,13 @@ class GateTest(unittest.TestCase):
 class TaskRangeTest(unittest.TestCase):
     """The gate finds a task's base and the other roles' commits itself, as in CI (ADR 0043)."""
 
+    # The attributes GateTest's setUp sets, which the borrowed helpers use.
+    tmp: tempfile.TemporaryDirectory
+    root: Path
+    profiles: Path
+    env: dict[str, str]
+    base: str
+
     # The repository and its helpers are GateTest's; its tests are not run again here.
     tearDown, write_profile, git, put, commit, gate, assert_fails = (
         GateTest.tearDown, GateTest.write_profile, GateTest.git, GateTest.put, GateTest.commit, GateTest.gate,
@@ -1340,7 +1430,7 @@ class TaskRangeTest(unittest.TestCase):
     STEPS = ("spec", "design", "conventions", "implement", "qa", "security-review", "review", "deliver")
 
     def setUp(self):
-        GateTest.setUp(self)
+        GateTest.setUp(cast(GateTest, self))  # GateTest's setup, without inheriting its tests
         self.git("switch", "-q", "-c", "task/t1")
         self.lines: list[str] = []
         self.done: set[str] = set()
@@ -1658,12 +1748,15 @@ class ShippedProfiles(unittest.TestCase):
     """Every profile in keyturn's profiles/ is one the gate accepts, and has the README the roles read."""
 
     def test_every_shipped_profile_is_valid(self):
+        import importlib.machinery
         import importlib.util
-        spec = importlib.util.spec_from_file_location("gate_module", GATE)
+        loader = importlib.machinery.SourceFileLoader("gate_module", str(GATE))
+        spec = importlib.util.spec_from_loader("gate_module", loader)
+        assert spec is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module  # its dataclasses look their module up there
         try:
-            spec.loader.exec_module(module)
+            loader.exec_module(module)
         finally:
             del sys.modules[spec.name]
         folders = sorted(p for p in (GATE.parent.parent / "profiles").iterdir() if p.is_dir())
@@ -1738,3 +1831,103 @@ class ShippedProfiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LeftoversTest(unittest.TestCase):
+    """The cleanup of what a profile command left running, called directly (ADR 0126)."""
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("gate_leftovers", str(GATE))
+        spec = importlib.util.spec_from_loader("gate_leftovers", loader)
+        assert spec is not None
+        self.gate = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = self.gate  # its dataclasses look their module up there
+        try:
+            loader.exec_module(self.gate)
+        finally:
+            del sys.modules[spec.name]
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name)
+
+    def alive(self, pid: int) -> bool:
+        for _ in range(50):
+            state = process_state(self, pid)
+            if not state or state.startswith("Z"):
+                return False
+            time.sleep(0.1)
+        return True
+
+    def start(self, name: str, marker: str, child_code: str = "time.sleep(60)") -> tuple[list[str], Path]:
+        pid_file = self.folder / f"{name}.pid"
+        child = f"import os, subprocess, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); {child_code}"
+        code = (f"import os, subprocess, sys, time\n"
+                f"subprocess.Popen([sys.executable, '-c', {child!r}, {str(pid_file)!r}, {marker!r}], "
+                "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                "deadline = time.time() + 10\n"
+                f"while time.time() < deadline and not (os.path.exists({str(pid_file)!r}) and os.path.getsize({str(pid_file)!r})):\n"
+                "    time.sleep(0.05)\n")
+        return [sys.executable, "-c", code], pid_file
+
+    def kill(self, *pid_files: Path) -> None:
+        for pid_file in pid_files:
+            try:
+                os.kill(int(pid_file.read_text()), 9)
+            except (OSError, ValueError):
+                pass
+
+    def test_when_ps_fails_the_whole_group_is_stopped(self):
+        command, pid_file = self.start("daemon", "keyturn-test-daemon")
+        self.addCleanup(self.kill, pid_file)
+        kept: dict = {}
+        with mock.patch.object(self.gate, "group_members", return_value=None):
+            code, _ = self.gate.run(command, self.folder, 30, dict(os.environ),
+                                    [{"name": "d", "matches": "keyturn-test-daemon"}], kept)
+        self.assertEqual(code, 0)
+        self.assertEqual(kept, {})
+        self.assertFalse(self.alive(int(pid_file.read_text())), "a daemon kept with no way to list its group")
+
+    def test_what_a_kept_daemon_starts_later_is_stopped_after_a_command_that_times_out(self):
+        stray_file = self.folder / "late.pid"
+        late = (f"time.sleep(1); subprocess.Popen([sys.executable, '-c', "
+                f"\"import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)\", "
+                f"{str(stray_file)!r}]); time.sleep(60)")
+        command, pid_file = self.start("daemon", "keyturn-test-daemon", late)
+        self.addCleanup(self.kill, pid_file, stray_file)
+        kept: dict = {}
+        daemons = [{"name": "d", "matches": "keyturn-test-daemon"}]
+        self.assertEqual(self.gate.run(command, self.folder, 30, dict(os.environ), daemons, kept)[0], 0)
+        self.assertEqual(len(kept), 1)
+        deadline = time.time() + 10
+        while time.time() < deadline and not (stray_file.exists() and stray_file.stat().st_size):
+            time.sleep(0.05)
+        code, _ = self.gate.run([sys.executable, "-c", "import time; time.sleep(30)"], self.folder, 1, dict(os.environ),
+                                daemons, kept)
+        self.assertEqual(code, 124)
+        self.assertFalse(self.alive(int(stray_file.read_text())), "what the daemon started outlived a timed-out command")
+        self.assertTrue(self.alive(int(pid_file.read_text())))
+        self.gate.stop_kept(kept)
+        self.assertEqual(kept, {})
+
+    def test_what_a_kept_daemon_starts_later_is_stopped_after_the_next_command(self):
+        stray_file = self.folder / "late.pid"
+        late = (f"time.sleep(1); subprocess.Popen([sys.executable, '-c', "
+                f"\"import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)\", "
+                f"{str(stray_file)!r}]); time.sleep(60)")
+        command, pid_file = self.start("daemon", "keyturn-test-daemon", late)
+        self.addCleanup(self.kill, pid_file, stray_file)
+        kept: dict = {}
+        daemons = [{"name": "d", "matches": "keyturn-test-daemon"}]
+        self.assertEqual(self.gate.run(command, self.folder, 30, dict(os.environ), daemons, kept)[0], 0)
+        self.assertEqual(len(kept), 1)
+        deadline = time.time() + 10
+        while time.time() < deadline and not (stray_file.exists() and stray_file.stat().st_size):
+            time.sleep(0.05)
+        self.gate.run([sys.executable, "-c", "pass"], self.folder, 30, dict(os.environ), daemons, kept)
+        self.assertFalse(self.alive(int(stray_file.read_text())), "what the daemon started later outlived the next command")
+        self.assertTrue(self.alive(int(pid_file.read_text())))
+        self.gate.stop_kept(kept)
+        self.assertFalse(self.alive(int(pid_file.read_text())))
+        self.assertEqual(kept, {})

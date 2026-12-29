@@ -43,6 +43,10 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # the type checker's only: nothing is imported when the script runs
+    from typing_extensions import TypeGuard
 
 WINDOWS = {"five_hour": "5-hour", "seven_day": "7-day"}
 DEFAULT_SOFT = "80"
@@ -103,7 +107,7 @@ def utc(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
 
 
-def is_number(value: object) -> bool:
+def is_number(value: object) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 

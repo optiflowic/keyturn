@@ -29,6 +29,8 @@ A check that fails only because of QA's folders is marked on its line, `FAIL <ch
 
 The gate also records the versions of Node.js, npm, Vite, Vitest, ESLint, TypeScript, and Prettier that ran, in its output and its log ([ADR 0037](../../docs/adr/0037-gate-records-tool-versions.md)). It does not pin them: they are the ones the project's lock file names.
 
+Its tools leave nothing running after a command, so it declares no `daemons`: the gate stops whatever a command left behind when it ends ([ADR 0126](../../docs/adr/0126-the-gate-stops-what-a-command-left-running-unless-a-profile-declares-a-daemon.md)).
+
 ## Tools
 
 Install them before the gate runs; it stops with exit code 2 and says how when one is missing.
@@ -66,7 +68,7 @@ A package that runs scripts on install has `"hasInstallScript": true` in its ent
 
 `vite.config.ts` is the developer's: it builds the application, and the design names it under "Areas the work may change" when the work needs it (for example, a development server's proxy). It is not read by the tests.
 
-Every file named under `protected` in `profile.json` may change only in the standards role's commits, wherever it is in the repository: the ESLint configs (`eslint.config.*`, `.eslintrc*`, `.eslintignore`), the Prettier configs (`.prettierrc*`, `prettier.config.*`, `.prettierignore`), `tsconfig*.json` and `jsconfig*.json`, the Vitest files (`vitest.config.*`, `vitest.workspace.*`, `vitest.setup.*`), `.npmrc` (which could point npm at another registry), `eslint-suppressions.json`, and Semgrep rule files (`.semgrep.yml`, `.semgrep.yaml`, `.semgrep/`). Every `.gitignore` is protected by the gate itself. The gate does not run Semgrep during the MVP: a rule only Semgrep can express is not enforced yet, and is listed in `conventions.md` as waiting.
+Every file named under `protected` in `profile.json` may change only in the standards role's commits, wherever it is in the repository: the ESLint configs (`eslint.config.*`, `.eslintrc*`, `.eslintignore`), the Prettier configs (`.prettierrc*`, `prettier.config.*`, `.prettierignore`), `tsconfig*.json` and `jsconfig*.json`, the Vitest files (`vitest.config.*`, `vitest.workspace.*`, `vitest.setup.*`), `.npmrc` (which could point npm at another registry), `eslint-suppressions.json`, and Semgrep rule files (`.semgrep.yml`, `.semgrep.yaml`, `.semgrep/`). Every `.gitignore` is protected by the gate itself. The gate does not run Semgrep: a rule only Semgrep can express is not enforced yet, and is listed in `conventions.md` as waiting.
 
 ## Styling
 

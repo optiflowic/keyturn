@@ -84,8 +84,8 @@ One row per finding from the gate's scans (SAST, dependency, secret scanning).
 - Triage is real or false positive. Only the security role may mark a false positive, and the reason is required.
 - A real finding is also listed under "Findings" above, with its severity.
 Leave "No scan findings." only when the scans ran and found nothing.
-When a scan did not run (for example, before the project has a gate), write which scans did not run and why instead,
-such as "SAST, dependency scanning, and secret scanning did not run: the project has no gate yet.", and list them under "Missing inputs" too.
+When a kind of scan did not run (the gate reports it `NOT SCANNED`, or no scan results were given), write which kinds did not run, with their part, and why instead,
+such as "SAST did not run for `web/`: its profile has no scan for it." or "Secret scanning did not run: the gate has no secret scan yet.", and list them under "Missing inputs" too.
 In either case, delete the table. If only some scans ran, keep a row for each of their findings and name the scans that did not run.
 -->
 
