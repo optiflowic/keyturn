@@ -49,7 +49,7 @@ Below, `project_config.py` and `approval.py` mean the full paths of the scripts 
 
 ### 1. Check that the requirements are approved
 
-First, when your work is staged from a squash that stopped before its commit (`references/running-the-gate.md`, item 3), commit it as step 8 says, before any other step: a later one could change or remove it.
+First, run on your own (not by `deliver`), when your work is staged from a squash that stopped before its commit (`references/running-the-gate.md`, item 3), commit it as step 8 says, before any other step. With `deliver`, you start only from a clean tree: it discarded that work, and says so.
 
 Run `project_config.py check`. If it reports any problem, stop and report every line it printed; go on only after the file is fixed as the `project-config` skill says. Read `english_only` and `client_language` with `project_config.py get`.
 
