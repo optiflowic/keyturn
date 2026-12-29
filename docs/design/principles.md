@@ -21,6 +21,6 @@
 10. **Autonomy never bypasses the gates**
     Agents may run unattended, but they cannot merge or release anything that has not passed the gates.
 11. **Agents cannot change the rules they are judged by**
-    The developer cannot weaken gates, conventions, or tests to make its own work pass. Conventions change only between tasks, and loosening one needs an ADR and the maintainer's decision ([ADR 0128](../adr/0128-conventions-researched-from-primary-sources-and-grown.md)). See [Guardrails](guardrails.md).
+    The developer cannot weaken gates, conventions, or tests to make its own work pass. Conventions change only before a task's `implement` starts, and loosening one needs an ADR and the maintainer's decision ([ADR 0128](../adr/0128-conventions-researched-from-primary-sources-and-grown.md)). See [Guardrails](guardrails.md).
 12. **Work can always be resumed**
     Whatever stops a task (usage limits, a crash, a question to the client, the rework limit), it can be resumed at any time from where it stopped. See [Resuming Work](resuming-work.md).

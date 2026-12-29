@@ -27,7 +27,7 @@ Option 3, by the maintainer's decision (#130).
 - **One ADR per delivery for the changes.** What a delivery's `conventions` added, changed, or removed, and the candidates it declined with why, go in one ADR. A delivery that changed nothing makes no ADR: the date of the research and "no change" are written in `conventions.md`.
 - **Each line points back.** Each line of the conventions names its ADR or its source.
 - **Research again supersedes.** A changed result is a new ADR that supersedes the earlier one, which is never edited.
-- **Development tools.** A development tool (one that only checks, formats, or tests the code, and is not part of the deliverable) recorded in the project's ADR needs no client agreement; the client sees it for information. Dependencies that ship in the deliverable keep ADR 0015's rules. The scanners' pins are approved by the maintainer (ADR 0120, rewritten in #339).
+- **Development tools.** A development tool (one that only checks, formats, or tests the code, and is not part of the deliverable) recorded in the project's ADR needs no client agreement, unless the client asked to be consulted on it ([ADR 0074](0074-decisions-the-client-asked-to-be-consulted-on-need-agreement.md)); otherwise the client sees it for information. Dependencies that ship in the deliverable keep ADR 0015's rules. The scanners' pins are approved by the maintainer (ADR 0120, rewritten in #339).
 
 ## Reasons
 
