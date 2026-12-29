@@ -72,7 +72,8 @@ No role deploys the deliverable during this stage (that is phase 12, #220), so t
    - In the MVP: pushing the task branch, the pull request, the reviews on it, the gate in CI, and the PM's merge on machine-checked conditions. Issues, the Project board, labels, and a GitHub App for agents (so that the client's approval of the pull request can be a required review) are enhancements after it. Splitting a delivery into tasks and the backlog come earlier, in [Working as a team](#working-as-a-team).
 8. **Client portal**: build it with keyturn, on top of the GitHub integration
    - Done when: the client can approve requirements, answer questions, and do acceptance checks from the portal alone.
-9. **More profiles**, one at a time
+9. **Project profiles and conventions**: every project gets its own stack profile and coding conventions, whatever its stack, researched from primary sources, recorded in its ADRs, and grown between tasks; keyturn's `go` and `react-spa` leave once profiles made this way catch as much ([ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md), [ADR 0128](../adr/0128-conventions-researched-from-primary-sources-and-grown.md), [ADR 0129](../adr/0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md))
+   - Done when: a request for a stack keyturn has no profile for runs to a delivery report with a profile drafted, probed, and approved for the project (#135), and profiles made this way for Go and a React single-page app catch every bypass that `go` and `react-spa` catch (#354).
 10. **Codex adapter**
     - Done when: the same evaluation requests run on Codex as on Claude Code.
 11. **Existing-repository mode**: onboarding, then the first real issue on an existing repository

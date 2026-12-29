@@ -64,10 +64,11 @@ The security role reviews the deliverable from an attacker's point of view, in a
 
 The standards role defines the coding conventions for a project and makes them checkable.
 
-- Starts from the stack profile's defaults and adapts them to the project's design and size.
+- Today, starts from the stack profile's defaults and adapts them to the project's design and size.
 - **Anything that can be checked mechanically becomes a tool rule**: formatter, linter settings, complexity and function-length limits, dependency boundaries between modules, and custom static-analysis rules (e.g., Semgrep) for project-specific patterns. These run in the gate.
 - Only what cannot be checked mechanically (naming quality, whether a comment explains why, whether the structure matches the design) goes into `conventions.md` as a checklist for the reviewer.
 - Conventions change only through a recorded decision. The developer cannot change them.
+- Once phase 9 builds it ([ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md)), the role writes the project's own profile and conventions instead of starting from keyturn's: from primary sources, each rule with its source and date; a client's or team's existing conventions first, and keyturn's guarantees before those; researched again when the stack's versions changed or the research is old; and grown between tasks from the candidates the deliveries find ([ADR 0128](../adr/0128-conventions-researched-from-primary-sources-and-grown.md)). Its choices go in the project's ADRs: a compared choice is an ADR, a common practice one line with its source, and the changes of a delivery one ADR ([ADR 0129](../adr/0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md)).
 
 ## Requirements must cover misuse
 

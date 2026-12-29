@@ -50,11 +50,19 @@ In [`design/language.md`](design/language.md#standalone-use).
 
 ## Stack Profiles
 
-[`design/stack-profiles.md`](design/stack-profiles.md): what a stack profile defines, and the planned profiles.
+[`design/stack-profiles.md`](design/stack-profiles.md): what a stack profile defines, how every project gets its own, and the two profiles keyturn still has.
 
 ### Planned profiles
 
-In [`design/stack-profiles.md`](design/stack-profiles.md#planned-profiles).
+Replaced by [Profiles per project](design/stack-profiles.md#profiles-per-project): keyturn no longer plans a list of its own profiles ([ADR 0127](adr/0127-every-project-gets-its-own-profile-and-conventions.md)).
+
+### Profiles per project
+
+In [`design/stack-profiles.md`](design/stack-profiles.md#profiles-per-project).
+
+### The two profiles in keyturn
+
+In [`design/stack-profiles.md`](design/stack-profiles.md#the-two-profiles-in-keyturn).
 
 ## Modes
 

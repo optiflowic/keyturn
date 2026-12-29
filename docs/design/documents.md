@@ -60,6 +60,7 @@ keyturn/
     evidence/ # the screenshots QA takes of the pages, one folder per task, shown in the test report (ADR 0069, ADR 0070)
   internal/   # agent-to-agent documents
     adr/      # architecture decision records
+    profiles/ # each part's own stack profile, once phase 9 builds it (ADR 0127)
     state/    # one state file per task (see Resuming Work)
 ```
 
@@ -75,4 +76,5 @@ Every meaningful decision is recorded as an ADR, so that the same question is no
 - **Change by superseding.** An accepted decision is changed only by a new ADR that explains what changed and links to the one it replaces. ADRs are never edited after acceptance, except to mark them superseded.
 - ADRs that need the client's agreement (e.g., a choice that affects cost, scope, or how the client works) are summarized in plain language in `design-summary.md`.
 - The reviewer flags changes that contradict an accepted ADR.
+- Once phase 9 builds it, a project's profile and conventions are recorded this way too: a choice made by comparing options is an ADR, a common practice the official sources recommend is one line of the conventions with its source and date, and the changes of one delivery are one ADR, with the candidates it declined ([ADR 0129](../adr/0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md)).
 - keyturn's own development follows the same rule: its decisions are recorded as ADRs in `docs/adr/`.

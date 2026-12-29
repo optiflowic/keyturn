@@ -1,6 +1,6 @@
 # 0015. Which tools and libraries need the client's approval depends on their kind
 
-- Status: accepted
+- Status: accepted; "Development tools the stack profile names", approved by the profile, superseded by [0129](0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md) once a project has its own profile
 - Date: 2026-11-11
 
 ## Context
