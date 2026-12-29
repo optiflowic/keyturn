@@ -117,13 +117,15 @@ class PermissionSettings(unittest.TestCase):
     def test_only_the_github_scripts_and_the_role_launcher_are_allowed_by_their_full_path(self):
         # ADR 0052: auto mode judges every command no allow rule matches, and denied task_branch.py (#155). Each rule
         # names one script by the plugin's path, with no wildcard in the path, so a script of the same name elsewhere
-        # does not match. ADR 0108 adds the script that starts a role in a separate process.
+        # does not match. ADR 0108 adds the script that starts a role in a separate process, and ADR 0125 the check of
+        # the credential settings, which takes no argument, so its rule allows the command alone.
         self.assertEqual(self.settings["permissions"]["allow"], [
             f"Bash(python3 {PLUGIN}/github/scripts/{script} *)"
             for script in ("task_branch.py", "post_findings.py", "merge.py")]
-            + [f"Bash(python3 {PLUGIN}/adapters/claude/scripts/run_role.py *)"])
+            + [f"Bash(python3 {PLUGIN}/adapters/claude/scripts/run_role.py *)",
+               f"Bash(python3 {PLUGIN}/adapters/claude/scripts/check_settings.py)"])
         for rule in self.settings["permissions"]["allow"]:
-            path = rule[len("Bash(python3 "):-len(" *)")]
+            path = rule[len("Bash(python3 "):-1].removesuffix(" *")
             self.assertNotIn("*", path)
             self.assertTrue((ROOT / path.replace(PLUGIN + "/", "")).is_file(), path)
 
@@ -139,6 +141,8 @@ class PermissionSettings(unittest.TestCase):
             self.assertTrue(allowed(f"python3 {sample}/github/scripts/{script} delivery-1"), script)
             self.assertFalse(allowed(f"python3 /tmp/keyturn/github/scripts/{script} delivery-1"), script)
         self.assertTrue(allowed(f"python3 {sample}/adapters/claude/scripts/run_role.py review --prompt-file /tmp/p"))
+        self.assertTrue(allowed(f"python3 {sample}/adapters/claude/scripts/check_settings.py"))
+        self.assertFalse(allowed(f"python3 {sample}/adapters/claude/scripts/check_settings.py; cat ~/.aws/config"))
         self.assertFalse(allowed(f"python3 {sample}/adapters/claude/scripts/usage.py release"))
         self.assertFalse(allowed(f"python3 {sample}/gates/gate.sh --task delivery-1"))
         # The rules match the text: the same script by a path with ".." does not match, so deliver writes the resolved path.

@@ -21,7 +21,7 @@ What the review before a pull request checks ([ADR 0019](adr/0019-pre-pull-reque
 - [ ] When a client document of a worked example changed, every hash `approvals.md` records for the version or delivery the example now holds changed too: the source SHA-256 to the file's, and the translation SHA-256 to a new value, since a translation of the old text cannot match the new one. Rows of earlier versions keep their hashes.
 - [ ] A procedure in [`docs/trying-locally.md`](trying-locally.md), followed step by step as written, reaches the state it is meant to try (for example, a file is committed before a step that reads the committed file), and every check it asks for passes on a correct run, including the exceptions the skill allows and what the procedure's own earlier steps leave behind (for example, a branch a script it runs pushed).
 
-## Skills: `skills/**/SKILL.md`
+## Skills: `skills/**/SKILL.md`, `skills/**/references/**`
 
 - [ ] If the work stops after any step and is started again, nothing is recorded twice, nothing is lost (what a later run looks for to find the work is still there after every later version of the document), every command still works on what was already recorded (a `git commit` of a file that is already committed has nothing to commit, and fails), and every check the skill runs still passes on what was already recorded, such as a decision the client has since agreed to ([Resuming Work](design/resuming-work.md)).
 - [ ] Every way an answer can come in (for example, an answer to a card that stands for agreeing to a decision) moves each status it affects, and none is left waiting.
