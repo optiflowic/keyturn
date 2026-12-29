@@ -22,7 +22,7 @@ But a profile and its conventions hold many small rules. An ADR for each would b
 
 Option 3, by the maintainer's decision (#130).
 
-- **A compared choice is an ADR**: what was researched, the options, the sources and their dates, and the reason. When the profile and conventions are made, one ADR compares the options for the profile (its tools, the environment, the forms of suppression and how tests are counted) and holds every rule taken from a source that is not official (ADR 0128), each with its reason.
+- **A compared choice is an ADR**: what was researched, the options, the sources and their dates, and the reason. When the profile and conventions are made, one ADR compares the options for the profile (its tools, the environment, the forms of suppression and how tests are counted) and holds every rule taken from a source that is not official (ADR 0128), each with its reason. A rule taken from the client's or team's existing conventions names them as its source, and is in that ADR too.
 - **A common practice is one line.** A rule the official sources recommend, with no real alternative, is one line of the conventions' table with its source and date, not an ADR of its own.
 - **One ADR per delivery for the changes.** What a delivery's `conventions` added, changed, or removed, and the candidates it declined with why, go in one ADR. A delivery that changed nothing makes no ADR: the date of the research and "no change" are written in `conventions.md`.
 - **Each line points back.** Each line of the conventions names its ADR or its source.
@@ -38,4 +38,4 @@ Option 3, by the maintainer's decision (#130).
 ## Consequences
 
 - None of this runs yet. Today, a development tool is approved by keyturn's `go` and `react-spa` profiles, as ADR 0015 says. #134 and #135 build the comparison ADR, the lines, and the information to the client; #357 and #358 the ADR per delivery and the superseding.
-- The project's ADR index grows by about one ADR per delivery that changes its conventions.
+- The project's ADR index grows by at most one ADR per delivery for its conventions, and none for a delivery that changes nothing.

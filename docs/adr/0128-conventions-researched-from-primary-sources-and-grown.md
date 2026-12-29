@@ -32,7 +32,7 @@ Option 3, by the maintainer's decision (#130).
 ## Reasons
 
 - A rule with a primary source and a date can be checked again, and research again keeps the rules at the versions the project uses.
-- 180 days lets most stacks' release cycles (a release every six months to a year) be checked at least once, without research at every delivery.
+- 180 days is a chosen default: often enough that a project which keeps its versions for long is still checked twice a year, rarely enough that most deliveries need no research. A project can change it.
 - Major and minor versions are where practice changes; counting patches would research again for every bug fix.
 - Growing from findings turns a mistake found once into a rule, without the developer ever changing a rule it is judged by.
 - Putting keyturn's guarantees first keeps "verified" meaning the same thing for every project; telling the client without asking keeps the number of questions down ("Client attention budget" in `docs/design/documents.md`).

@@ -27,8 +27,8 @@ What constrains the answer:
 Option 3, by the maintainer's decision (#130).
 
 - **Three layers of "verified".** The principles (fixed, in keyturn). The checks that are the same for every stack, the gate's base (fixed, in keyturn). What each stack needs: the project's profile.
-- **No stack is special.** keyturn names no language or framework as its own. Whether a profile exists is never a reason to choose a stack (ADR 0124). A name may appear as an example.
-- **Where a project keeps them.** Each part's profile is in `keyturn/internal/profiles/<name>/`, a `profile.json` that the gate reads and a `README.md` that the roles read, as keyturn's `profiles/<name>/` are today; `parts` in `keyturn/config.json` names it. The conventions stay in `keyturn/internal/conventions.md`, and the tools' config files where the tools read them. All are protected paths. How the gate reads the profile, and which parts of [ADR 0028](0028-gate-interface.md) that replaces, is #132's ADR.
+- **No stack is special.** Once this is built, keyturn names no language or framework as its own. Whether a profile exists is never a reason to choose a stack (ADR 0124). A name may appear as an example.
+- **Where a project keeps them.** Each part's profile is in `keyturn/internal/profiles/<name>/`, a `profile.json` that the gate reads and a `README.md` that the roles read, as keyturn's `profiles/<name>/` are today; `parts` in `keyturn/config.json` names it. The conventions stay in `keyturn/internal/conventions.md`, and the tools' config files where the tools read them. All are protected paths, once #132 builds it. How the gate reads the profile, and which parts of [ADR 0028](0028-gate-interface.md) that replaces, is #132's ADR.
 - **How they are made.** `conventions` researches and writes them, and grows them in later deliveries ([ADR 0128](0128-conventions-researched-from-primary-sources-and-grown.md)), and records its choices in the project's ADRs ([ADR 0129](0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md)). A context that did not write the profile probes it for the ways around its checks, with a checklist that names no language (#353, #135).
 - **The environment and the tools** are chosen once per project, with the client on one card ("Leave it to keyturn (recommended)" or "Choose myself"), and fixed once `implement` starts (#133, #134).
 - **The scanners' pins** in a project's profile are approved by the maintainer, and the client is informed. How, and how the gate installs them, is ADR 0120, rewritten for this policy in #339.
@@ -36,7 +36,7 @@ Option 3, by the maintainer's decision (#130).
 
 ## Reasons
 
-- No stack waits for keyturn, and none is easier to choose because keyturn already has its profile.
+- Once it is built, no stack waits for keyturn, and none is easier to choose because keyturn already has its profile.
 - Each project's profile follows the versions it uses, researched when it is made and again when they change, instead of a profile in keyturn that all projects share and that lags behind.
 - The guarantees that matter most do not depend on the profile: they are the gate's base, the same for every stack.
 - Option 2 would keep two ways of making a profile, and the same pull toward the two stacks that ADR 0124 removed from the choice.

@@ -18,7 +18,7 @@
 
 - Quality gates are not implemented as hooks (safety guardrails are; see [Guardrails](guardrails.md)). Plugin hooks are always active once the plugin is enabled, which would interfere with standalone use and manual work. The pipeline skill (`deliver`) calls `gates/gate.sh` explicitly, and so does CI.
 - `gate.sh` is a plain CLI that does not depend on Claude Code or Codex.
-- It reads the stack profile to decide which checks to run. Today that is one of keyturn's own profiles; once phase 9 builds it, the project's own, read at the reference commit (#132, [ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md)).
+- It reads the stack profile to decide which checks to run. Today that is one of keyturn's own profiles; once phase 9 builds it, the project's own, read from a commit the developer cannot change, never from the head (#132, [ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md)).
 - It checks whether external tools are installed and explains how to install them if not.
 - How it is called, what it returns, which checks it runs, and the profile format are in [ADR 0028](../adr/0028-gate-interface.md): it runs on a Git range (`--base`, `--head`), prints one line per check, and exits 0 when every check passed, 1 when one failed, and 2 when it could not run.
 - Every check runs in the same minimal environment on every machine and in CI: only named variables are passed on, the home folder is empty, and the caches are keyturn's own ([ADR 0089](../adr/0089-gate-runs-every-check-in-the-same-minimal-environment.md)). The services a test needs come as the project's design says, never from what happens to run on the machine ([ADR 0090](../adr/0090-design-says-how-tests-get-their-services.md)).

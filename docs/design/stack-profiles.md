@@ -1,6 +1,6 @@
 # Stack Profiles
 
-A stack profile defines what "verified" means for one tech stack. Gates read the profile instead of hard-coding tools. keyturn treats no stack specially: every project gets its own profile, whatever its stack, and keyturn holds only the checks that are the same for every stack and the way to make and grow a project's profile, not content per language ([ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md); built in phase 9, see [Profiles per project](#profiles-per-project)).
+A stack profile defines what "verified" means for one tech stack. Gates read the profile instead of hard-coding tools. By the maintainer's decision, keyturn treats no stack specially: once phase 9 builds it, every project gets its own profile, whatever its stack, and keyturn holds only the checks that are the same for every stack and the way to make and grow a project's profile, not content per language ([ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md), [Profiles per project](#profiles-per-project)). Until then, keyturn has two profiles of its own ([The two profiles in keyturn](#the-two-profiles-in-keyturn)).
 
 Each profile defines:
 
