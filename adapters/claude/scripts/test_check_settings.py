@@ -154,6 +154,19 @@ class CheckSettingsTest(unittest.TestCase):
         finally:
             os.chdir(cwd)
 
+    def test_outside_a_repository_or_without_git_it_cannot_check(self):
+        cwd = os.getcwd()
+        try:
+            os.chdir(self.root)
+            with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.temp)}), \
+                    self.assertRaises(check_settings.CannotCheck):
+                check_settings.project_root()
+            with mock.patch.object(check_settings.subprocess, "run", side_effect=FileNotFoundError(2, "No such file")), \
+                    self.assertRaises(check_settings.CannotCheck):
+                check_settings.project_root()
+        finally:
+            os.chdir(cwd)
+
     def test_a_deny_that_is_not_a_list_of_rules_cannot_be_checked(self):
         for permissions in ({"deny": {rule: True for rule in REQUIRED}}, ["x"], {"deny": [1]}):
             (self.root / ".claude" / "settings.local.json").write_text(

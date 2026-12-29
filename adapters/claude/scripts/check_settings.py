@@ -19,7 +19,7 @@ Exit codes:
   0  both are in place (or only the environment is skipped, with its reason on stdout)
   1  something is missing: one line on stdout for each, starting with `missing:`
   2  the check could not run: a settings file it cannot read as Claude Code does, keyturn's own files missing, or
-     a folder other than the repository's root
+     a folder other than the repository's root (or no repository, or no Git)
 """
 
 from __future__ import annotations
@@ -77,9 +77,11 @@ def project_root() -> Path:
     cwd = Path.cwd()
     try:
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
-    except OSError:
-        return cwd
-    if top.returncode == 0 and top.stdout.strip() and Path(top.stdout.strip()).resolve() != cwd.resolve():
+    except OSError as error:
+        raise CannotCheck(f"git cannot start, so the repository's root is not known: {error.strerror or error}") from None
+    if top.returncode != 0 or not top.stdout.strip():
+        raise CannotCheck(f"{cwd} is not in a Git repository: run it from the repository's root")
+    if Path(top.stdout.strip()).resolve() != cwd.resolve():
         raise CannotCheck(f"run it from the repository's root, {top.stdout.strip()}, not from {cwd}")
     return cwd
 

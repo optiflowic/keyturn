@@ -7,7 +7,7 @@
 
 ## Context
 
-[ADR 0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md) keeps the person's credentials from the agents in two ways. Deny rules in the person's settings stop the file tools. `adapters/claude/environment-settings.json`, passed with `claude --settings`, keeps the processes from finding them. Nothing checked that either was in place. A session started without them runs as before, and every delivery report says that it was not checked (#258).
+[ADR 0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md) keeps the person's credentials from the agents in two ways. Deny rules in the person's settings stop the file tools. `adapters/claude/environment-settings.json`, passed with `claude --settings`, keeps the processes from finding the AWS ones; it does not stop another cloud's SDK from finding its files, as ADR 0088 says. Nothing checked that either was in place. A session started without them runs as before, and every delivery report says that it was not checked (#258).
 
 The maintainer decided that the check never has a role read a credential file. If the rule were missing, the read would succeed and show the value. A script checks the settings instead.
 
@@ -32,12 +32,13 @@ Option 2, by the maintainer's decision.
 ## Reasons
 
 - It meets the maintainer's limit: no credential is opened, by the script or by a role.
-- The check reads what Claude Code reads, so a session the rules do not protect stops before any role runs.
-- A miss stops the task and names what to add; it never lets a task go on that the settings do not cover.
+- The check reads what Claude Code reads, so a session whose settings files lack the rules stops before any role runs, except in the cases Consequences lists where Claude Code does not apply what the files say.
+- A miss it finds stops the task and names what to add.
 
 ## Consequences
 
 - A rule given only in a `--settings` file, or written in a form the script does not read as covering, makes the check fail. The person moves it to the user or project settings, as the adapter's README already says.
 - Nothing records that a check passed: the report relies on the procedure. A task started before this version and resumed after it ran its first steps unchecked, and its report does not say so.
-- Where it can pass although Claude Code would not apply the rules: a session started with `claude --setting-sources` that leaves out the user or project settings, and a settings file Claude Code drops as invalid but the script reads.
+- Where it can pass although Claude Code would not apply the rules: a session started with `claude --setting-sources` that leaves out the user or project settings, a settings file Claude Code drops as invalid but the script reads, and `allowManagedPermissionRulesOnly` set by managed settings the script does not read (an MDM profile, the Windows registry, or settings the server manages): it reads only the managed settings file.
+- A session on Amazon Bedrock skips the environment, and the report says so only when the last check, before the documents, was skipped: a task resumed after it in a session that is not on Bedrock leaves no trace of the skip, since nothing records a check.
 - The check cannot see whether Claude Code applies a rule (for example, a rule a later version reads differently). Only the sandbox (#119) removes that dependence.
