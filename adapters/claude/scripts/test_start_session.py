@@ -96,7 +96,8 @@ class StartSessionTest(unittest.TestCase):
         self.assertEqual(self.questions, [])  # nothing asked again
         # --ask-again asks about every host, with the answer now, and the new answer replaces it.
         self.answers = [False] + [True] * (len(hosts) - 1)
-        self.prepare(ask_again=True)
+        settings = self.prepare(ask_again=True)
+        self.assertNotIn(hosts[0], settings["sandbox"]["network"]["allowedDomains"])  # declined now: not reachable
         self.assertEqual(len(self.questions), len(hosts))
         self.assertTrue(self.questions[0].endswith("(now: allowed)"))
         self.assertTrue(all(question.endswith("(now: declined)") for question in self.questions[1:]))
@@ -150,7 +151,7 @@ class StartSessionTest(unittest.TestCase):
 
     def test_the_profiles_cache_variables_point_under_the_gate_s_cache(self):
         self.commit_config([{"path": "api", "profile": "go"}])
-        self.answers = [True, True]
+        self.answers = [True, True, True]
         env = self.prepare()["env"]
         session = self.home / ".cache" / "keyturn-gate" / "session" / start_session.project_key(self.root)
         self.assertEqual(env["GOCACHE"], str((session / "go-build").resolve()))

@@ -303,7 +303,11 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
             if inside(kept, folder) or inside(folder, kept):
                 problems.append(f"{kept}, which holds the usage records or the sandbox's answers, and {folder}, where "
                                 "sandboxed commands may write, overlap: keep them apart (ADR 0137)")
-    rules = [rule for _, data in files if data for rule in deny_rules(Path("settings"), data)]
+    managed_only = any(path == managed and data and data.get("allowManagedPermissionRulesOnly") is True
+                       for path, data in files)
+    # With allowManagedPermissionRulesOnly, Claude Code ignores every other file's rules, as missing_rules() reads them.
+    rules = [rule for path, data in files if data and (path == managed or not managed_only)
+             for rule in deny_rules(Path("settings"), data)]
     for folder in {records, (home / ".keyturn").resolve()}:
         relative = f"~/{folder.relative_to(home.resolve())}" if inside(folder, home.resolve()) else "/" + str(folder)
         wanted = f"Edit({relative}/**)"

@@ -11,7 +11,7 @@ The roles also run the profile's tools outside the gate: `go build` and `go test
 
 ## Options considered
 
-1. **The start script sets the profiles' cache variables for the session**: for each profile that `keyturn/config.json` names at HEAD, each variable in its `caches` points to a folder under `<gate's cache folder>/session/<project's key>/`, which the session may already write (the key is the one of the project's sandbox file, ADR 0133). Nothing more is writable. The agents' caches are apart from the gate's, so a command run by an agent cannot change what the gate's checks find in their caches.
+1. **The start script sets the profiles' cache variables for the session**: for each profile that `keyturn/config.json` names at HEAD, each variable in its `caches` points to a folder under `<gate's cache folder>/session/<project's key>/`, which the session may already write (the key is the one of the project's sandbox file, ADR 0133). Nothing more is writable. The agents' tools use caches apart from the gate's by default; it is a separation of where the tools write, not an enforced one: a command can still write anywhere in the gate's cache folder, whose contents the gate does not trust ([ADR 0138](0138-the-gate-checks-out-the-base-and-the-head-in-shared-clones.md)).
 2. **Allow the tools' usual cache folders** (`~/Library/Caches/go-build`, `~/go/pkg/mod`, `~/.npm`): the tools need no setting, but each profile's folders differ by system, the sandbox grows by folders that other projects on the machine share, and a command in the sandbox could leave in them what the person's own builds later use.
 3. **Let each role set the variables itself** (for example to `$TMPDIR`): no setting, but each role and each profile repeats it, and a role that forgets it fails in the sandbox only.
 
@@ -22,9 +22,9 @@ Option 1, by the maintainer's decision, with one folder for each project: the st
 ## Reasons
 
 - It adds no writable folder to the sandbox: the gate's cache folder is writable already.
-- It keeps the gate's caches apart from the agents': the gate's checks get a small fixed environment, not the session's ([ADR 0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md)), with the gate's own cache folders.
+- The agents' tools do not use the gate's caches by default: the gate's checks get a small fixed environment, not the session's ([ADR 0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md)), with the gate's own cache folders. A command that writes to them on purpose is not stopped; the gate does not trust what it finds there (ADR 0138).
 - It reads the variables from the profiles, so a new profile needs no change to the script.
-- It keeps each project's caches apart: one shared folder would let a project's session use what another project's agents wrote (a Go module, a build output), which no check of that project looked at.
+- Each project's tools use their own caches: one shared folder would have a project's session use, by default, what another project's agents wrote (a Go module, a build output), which no check of that project looked at. Like the gate's, the folders are not kept from a command that writes to them on purpose.
 
 ## Consequences
 

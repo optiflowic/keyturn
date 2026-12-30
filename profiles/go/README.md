@@ -44,6 +44,7 @@ The hosts this profile's tools reach, inside the agents' sandbox ([ADR 0133](../
 
 - `proxy.golang.org`: Go's module proxy, for `go mod download`, `go build`, and `go test`.
 - `sum.golang.org`: Go's checksum database, which the go command checks each new module against.
+- `storage.googleapis.com`: where `proxy.golang.org` redirects a larger module's archive (seen for `github.com/klauspost/compress@v1.18.0`; a smaller one, such as `golang.org/x/text@v0.21.0`, comes from the proxy itself). It is Google Cloud Storage: allowing it allows every bucket there.
 
 ## Installing packages
 

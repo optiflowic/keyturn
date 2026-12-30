@@ -65,7 +65,8 @@ class CheckSettingsTest(unittest.TestCase):
 
     def run_check(self, env=None):
         environment = {key: value for key, value in os.environ.items()
-                       if key not in ENV and key not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK")}
+                       if key not in ENV and key not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK",
+                                                         check_settings.SESSION_VARIABLE)}
         if env is None or "KEYTURN_USAGE_FILE" not in env:
             environment.pop("KEYTURN_USAGE_FILE", None)
         environment["TMPDIR"] = str(self.tmpdir)
@@ -138,6 +139,23 @@ class CheckSettingsTest(unittest.TestCase):
         code, out, _ = self.run_check(env)
         self.assertEqual(code, 1)
         self.assertIn(f"{(self.home / '.keyturn').resolve()}, which holds", out)
+
+    def test_with_managed_rules_only_the_records_folder_rule_must_be_a_managed_one(self):
+        records = self.temp / "records"
+        records.mkdir()
+        managed = self.temp / "managed-settings.json"
+        managed.write_text(json.dumps({"allowManagedPermissionRulesOnly": True, "permissions": {"deny": REQUIRED}}),
+                           encoding="utf-8")
+        self.write(self.root / ".claude" / "settings.local.json", [f"Edit(/{records.resolve()}/**)"])
+        env = dict(ENV, KEYTURN_USAGE_FILE=str(records / "usage.json"))
+        with mock.patch.dict(check_settings.MANAGED, {check_settings.platform.system(): managed}):
+            code, out, _ = self.run_check(env)
+            self.assertEqual(code, 1)
+            self.assertIn(f"no Edit deny rule covers {records.resolve()}", out)
+            managed.write_text(json.dumps({"allowManagedPermissionRulesOnly": True,
+                                           "permissions": {"deny": REQUIRED + [f"Edit(/{records.resolve()}/**)"]}}), encoding="utf-8")
+            code, out, err = self.run_check(env)
+            self.assertNotIn("no Edit deny rule covers", out, out + err)
 
     def test_a_session_not_started_with_the_script(self):
         self.in_place()
