@@ -1158,22 +1158,22 @@ def binary_files(root: Path, revisions: list[str]) -> tuple[list[str], int]:
     files = {entry.split("\t", 2)[2].lstrip("\n") for entry in output.split("\0")
              if entry.strip("\n").startswith("-\t-\t")} - {""}
     fields = git(root, "log", *common, "--raw", "--no-abbrev", *revisions, "--").split("\0")
-    blobs: dict[str, str] = {}
+    blobs: dict[str, list[str]] = {}
     for index in range(0, len(fields) - 1, 2):
         meta, name = fields[index].strip("\n").split(), fields[index + 1]
         if len(meta) == 5 and meta[0].startswith(":") and not meta[1].startswith("160"):  # not a submodule
-            blobs.setdefault(meta[3], name)
+            blobs.setdefault(meta[3], []).append(name)  # one blob can be at several paths: each is named
     if blobs:
         batch = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"], capture_output=True, env=ENV,
                                input="".join(f"{sha}\n" for sha in blobs).encode())
         if batch.returncode != 0:
             raise SetupError([f"git cat-file --batch: {batch.stderr.decode('utf-8', errors='replace').strip()}"])
         data, at = batch.stdout, 0
-        for sha, name in blobs.items():
+        for sha, names in blobs.items():
             end = data.index(b"\n", at)
             size = int(data[at:end].split()[2])
             if b"\0" in data[end + 1:end + 1 + min(size, 8000)]:
-                files.add(name)
+                files.update(names)
             at = end + 1 + size + 1
     files = sorted(files)
     evidence = [name for name in files if name.startswith("keyturn/client/evidence/")

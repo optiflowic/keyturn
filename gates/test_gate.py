@@ -1559,10 +1559,11 @@ class SecretScanTest(unittest.TestCase):
 
     def test_a_local_attribute_does_not_hide_a_binary_file(self):
         (self.root / "app/src/blob.txt").write_bytes(b"text\0more")
+        (self.root / "app/src/copy.txt").write_bytes(b"text\0more")  # the same blob at a second path
         (self.root / ".git/info").mkdir(exist_ok=True)
         (self.root / ".git/info/attributes").write_text("*.txt diff\n", encoding="utf-8")
         self.commit("a file with a NUL byte")
-        self.assertIn("NOT SCANNED: secrets in 1 binary files: app/src/blob.txt", self.gate().stdout)
+        self.assertIn("NOT SCANNED: secrets in 2 binary files: app/src/blob.txt, app/src/copy.txt", self.gate().stdout)
 
     def test_the_history_scan_passes_a_clean_history(self):
         result = subprocess.run([sys.executable, str(GATE), "--secrets-history"], cwd=self.root, env=self.env,
