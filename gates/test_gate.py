@@ -719,6 +719,17 @@ class GateTest(unittest.TestCase):
         qa = self.commit("QA's test")
         self.assert_fails(self.gate("--others", f"qa:{qa}"), "FAIL lint [app] (QA's folders only): exit 1")
 
+    def test_the_rerun_removes_qa_s_files_from_the_disk_and_the_index(self):
+        # Fails while Git lists any of QA's files, or one is on the disk: passes again only when both are gone (ADR 0140).
+        code = ("import pathlib, subprocess, sys\n"
+                "listed = subprocess.run(['git', 'ls-files', '--', 'qa'], capture_output=True, text=True, check=True).stdout\n"
+                "sys.exit(1 if listed.strip() or any(pathlib.Path('qa').rglob('*.txt')) else 0)")
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [sys.executable, "-c", code]}],
+                                tools=PROFILE["tools"] + [{"command": "git", "install": "x", "version": ["git", "--version"]}]))
+        self.put("app/qa/test_qa2.txt", "")
+        qa = self.commit("QA's test")
+        self.assert_fails(self.gate("--others", f"qa:{qa}"), "FAIL lint [app] (QA's folders only): exit 1")
+
     # Checkouts in shared clones (ADR 0138)
 
     def git_folder(self) -> dict[str, bytes]:

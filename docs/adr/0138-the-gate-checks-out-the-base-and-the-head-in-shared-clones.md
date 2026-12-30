@@ -1,6 +1,6 @@
 # 0138. The gate checks out the base and the head in shared clones in a temporary folder, not in worktrees
 
-- Status: accepted
+- Status: accepted; that the gate runs only the clone and the checkout in a clone superseded by [0140](0140-the-rerun-without-qa-s-files-removes-them-with-git-rm-before-any-check.md) (the rerun's clone also runs `git rm`, before any check runs there)
 - Date: 2026-12-30
 - Supersedes: in [0028](0028-gate-interface.md), "Call": that the base and the head are each checked out in a temporary worktree (each is checked out in a shared clone in a temporary folder); in [0065](0065-gate-marks-failures-only-in-qa-s-folders.md), [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md), and [0126](0126-the-gate-stops-what-a-command-left-running-unless-a-profile-declares-a-daemon.md): that the trees the gate checks out are worktrees (they are shared clones; nothing else in them changes)
 

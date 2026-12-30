@@ -849,10 +849,14 @@ def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str],
     return int(last), ""
 
 
+# What the gate turns off for the Git commands it runs in a clone: its hooks, and a monitor that would start a program.
+GIT_OFF = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
+
 def check_out(root: Path, commit: str, folder: Path) -> None:
     """Check the commit out, detached, in a new shared clone of the repository in `folder` (ADR 0138). Nothing is written in
-    the repository itself. These are the only Git commands the gate runs in a clone, both before any check runs there, and
-    with hooks off: a check can then write to the clone's own Git folder (its hooks, or a setting that runs a program),
+    the repository itself. These, and the rerun's `git rm` (ADR 0140), are the only Git commands the gate runs in a clone,
+    all before any check runs there, and with hooks off: a check can then write to the clone's own Git folder (its hooks, or a setting that runs a program),
     and nothing the gate runs afterwards reads it."""
     # A checkout that cannot read a file still exits 0, and the clone cannot fetch what the repository lacks (a partial
     # clone's missing files): the checks would then run on a tree with files missing.
@@ -861,9 +865,8 @@ def check_out(root: Path, commit: str, folder: Path) -> None:
     if missing:
         raise SetupError([f"the repository lacks {len(missing)} of the objects of {commit[:12]} (a partial clone?): fetch "
                           "them, or clone it without --filter, and run the gate again"])
-    off = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
-    git(root, *off, "clone", "--shared", "--no-checkout", "--quiet", "--", str(root), str(folder))
-    git(folder, *off, "checkout", "--detach", "--quiet", commit)
+    git(root, *GIT_OFF, "clone", "--shared", "--no-checkout", "--quiet", "--", str(root), str(folder))
+    git(folder, *GIT_OFF, "checkout", "--detach", "--quiet", commit)
 
 
 class Trees:
@@ -1262,7 +1265,9 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
         return
     again = Trees(root, None, head, temp, trees.timeout, names=("without-qa",))
     try:
-        remove_files(again.paths["head"], removed)
+        # The clone's last Git command, before any check runs there, with hooks off (ADR 0140).
+        git(again.paths["head"], *GIT_OFF, "--literal-pathspecs", "rm", "-q", "-f", "--pathspec-from-file=-",
+            "--pathspec-file-nul", input_text="\0".join(removed) + "\0")
         for part in parts:  # as check_install_scripts and check_test_count did at the head
             if part.profile["install_scripts"] is not None:
                 unmarked_scripts(again, part)
@@ -1273,21 +1278,6 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
         again.remove()
     for result in failing:
         result.qa_only = (result.check, result.part) in passed
-
-
-def remove_files(tree: Path, paths: list[str]) -> None:
-    """Remove the files (as Git tracks them) from a checkout, and the folders they leave empty, as `git rm` would, without
-    running Git in the clone (ADR 0138). A symbolic link is removed itself, never what it points to."""
-    for path in paths:
-        target = tree / path
-        if target.is_dir() and not target.is_symlink():  # a submodule's empty folder
-            target.rmdir()
-        elif target.is_symlink() or target.exists():
-            target.unlink()
-        parent = target.parent
-        while parent != tree and parent.is_dir() and not any(parent.iterdir()):
-            parent.rmdir()
-            parent = parent.parent
 
 
 def in_part(part: Part, name: str) -> str:
