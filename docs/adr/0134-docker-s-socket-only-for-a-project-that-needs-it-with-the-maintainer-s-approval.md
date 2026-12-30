@@ -1,6 +1,6 @@
 # 0134. Docker's socket is opened only for a project whose design uses containers, with the maintainer's approval
 
-- Status: accepted
+- Status: accepted; that the maintainer may run such a task in a virtual machine, and the README's recommendation of one, superseded by [0142](0142-on-linux-a-project-whose-tests-start-containers-is-not-supported-for-now.md) (on Linux, a virtual machine included, such a project is not supported for now)
 - Date: 2026-12-30
 
 ## Context

@@ -8,5 +8,45 @@
     "AWS_SESSION_TOKEN": "",
     "CLAUDE_CODE_FORK_SUBAGENT": "0"
   },
-  "autoMemoryEnabled": false
+  "autoMemoryEnabled": false,
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "release-assets.githubusercontent.com",
+        "api.anthropic.com"
+      ]
+    },
+    "filesystem": {
+      "denyRead": [
+        "~/.aws",
+        "~/.ssh",
+        "~/.config/gh",
+        "~/.config/gcloud",
+        "~/.azure",
+        "~/.kube",
+        "~/.docker/config.json",
+        "~/.netrc",
+        "~/.git-credentials",
+        "~/.config/git/credentials",
+        "~/.npmrc",
+        "~/.yarnrc.yml",
+        "~/.pypirc",
+        "~/.cargo/credentials",
+        "~/.cargo/credentials.toml",
+        "~/.gem/credentials",
+        "~/.gnupg",
+        "~/.okta",
+        "~/.vault-token",
+        "~/.terraformrc",
+        "~/.terraform.d/credentials.tfrc.json",
+        "~/.claude/.credentials.json"
+      ]
+    }
+  }
 }

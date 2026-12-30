@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Start a Claude Code session that runs keyturn, in the sandbox (ADR 0132). The same command starts a task and resumes one.
+
+  GH_TOKEN=<the agents' token> python3 <path to the keyturn plugin>/adapters/claude/scripts/start_session.py [--ask-again] [-- <claude options>]
+
+Run it in a terminal of your own, from the root of the project's repository. It:
+
+- stops, with one line that says how to fix it, where the sandbox cannot run (a platform Claude Code's sandbox does not
+  support, or Linux without bubblewrap and socat), where `claude` is missing or older than the sandbox settings need, where
+  `GH_TOKEN` is not set (it never prints its value), and where a settings file would weaken the sandbox or a credential deny
+  rule is missing (the same checks as check_settings.py, before the session starts);
+- asks you, yes or no, about each host the project's profiles say their tools need, and about Docker's socket when the
+  task's state file records your decision to open it (ADR 0133, ADR 0134); it keeps the answers in the project's sandbox
+  file under ~/.keyturn/sandbox/, which no agent can write (ADR 0137), and asks only about what it has no answer for
+  (`--ask-again` asks again about every host and the socket, and shows your answer now);
+- writes the session's settings file under ~/.keyturn/sessions/ from environment-settings.json, the approved hosts and
+  socket, the gate's cache folder as this machine resolves it (ADR 0138), the project's profiles' cache variables set to
+  the project's own folders under it (ADR 0141), an empty `gh` configuration folder (ADR 0136), and, on macOS, the system's certificate file
+  for `gh` (ADR 0133);
+- then runs `claude --settings <that file>`, with the options after `--` (for example `--plugin-dir <path>`), and the
+  environment it was started with, `GH_TOKEN` included.
+
+Exit codes: it becomes `claude` when it starts it; 2 when it stops before that.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_settings  # noqa: E402
+
+# The oldest Claude Code whose sandbox has every setting the session's file uses (sandbox.credentials, ADR 0136).
+MIN_CLAUDE = (2, 1, 341)
+CERT_FILE = "/etc/ssl/cert.pem"
+# What the script says, in each language it speaks: English, and Japanese when the environment's language is Japanese.
+# Add a language by adding its table, with every key of the English one. Written by hand: no translation tool or AI.
+MESSAGES: dict[str, dict[str, str]] = {
+    "en": {
+        "host_question": "Let the agents' commands connect to {host}? The {profile} tools need it to download what the "
+                         "project uses. If you say no, those downloads fail, and the task stops.",
+        "docker_question": "If you say yes, the agents can control almost everything on this Mac, including the usage "
+                           "records and this project's answers. Let the agents' commands use Docker ({socket})? Task "
+                           "{task}'s tests need it to start containers. If you say no, the task stays stopped.",
+        "now_allowed": " (now: allowed)",
+        "now_declined": " (now: declined)",
+        "yes_no": "[y/n]",
+        "no_terminal": "a question needs your answer, and this is not a terminal: run it in a terminal of your own ({question})",
+        "no_answer": "no answer was given: start again, and answer y or n",
+        "wsl1": "WSL 1 has no sandbox: move the distribution to WSL 2 (wsl --set-version <distribution> 2)",
+        "linux_tools": "the sandbox needs {tools} on Linux: install them (for example, sudo apt-get install bubblewrap socat)",
+        "no_sandbox_exec": "this macOS has no /usr/bin/sandbox-exec, which the sandbox uses",
+        "platform": "Claude Code's sandbox does not run on {system}: use macOS, Linux, or WSL 2",
+        "no_claude": "claude is not on PATH: install Claude Code",
+        "claude_silent": "claude --version did not answer ({error}): check the Claude Code installation",
+        "claude_no_version": "claude --version printed no version ({out}): check the Claude Code installation",
+        "claude_old": "Claude Code {version} is too old for the sandbox's settings: update it to {minimum} or later (claude update)",
+        "file_unreadable": "{error}: move the file away, and start again",
+        "file_damaged": "{path} is damaged ({what}): move it away, and start again",
+        "file_other": "{path} is for another repository ({other}): move it away, and start again",
+        "docker_linux": "task {task} records your decision to let the agents use Docker, but on Linux keyturn cannot allow "
+                        "it for now: Docker stays closed, and the task stays stopped (ADR 0142)",
+        "docker_missing": "task {task} records your decision to let the agents use Docker, but Docker was not found: start "
+                          "Docker (or set DOCKER_HOST to unix://<socket>), and start again",
+        "no_environment": "{file} is missing: install the keyturn plugin again",
+        "no_token": "GH_TOKEN is not set: start it as GH_TOKEN=<the agents' token> python3 ... (github/README.md, "
+                    "One-time setup, step 5)",
+        "settings": "the settings would weaken the sandbox, so the session does not start: {problems}",
+        "cannot_check": "the settings cannot be checked: {error}",
+        "settings_option": "--settings is the script's own: leave it out of the options after --",
+        "started": "the sandbox's settings are in {path}",
+    },
+    "ja": {
+        "host_question": "エージェントのコマンドが {host} に接続するのを許しますか？ 許すと、{profile} の道具が、プロジェクト"
+                         "の使う部品をそこからダウンロードできます。断ると、そのダウンロードが失敗して、タスクが止まります。",
+        "docker_question": "許すと、エージェントがこの Mac のほとんどすべてを操作できるようになります（使用量の記録や、この"
+                           "プロジェクトの答えも含みます）。エージェントのコマンドが Docker（{socket}）を使うのを許しますか？ "
+                           "タスク {task} のテストが、コンテナを動かすのに使います。断ると、タスクは止まったままです。",
+        "now_allowed": "（今は許可）",
+        "now_declined": "（今は不許可）",
+        "yes_no": "[y/n]",
+        "no_terminal": "答えの要る質問がありますが、ここは端末ではありません。自分の端末で動かしてください（{question}）",
+        "no_answer": "答えがありませんでした。始め直して、y か n で答えてください",
+        "wsl1": "WSL 1 では sandbox が動きません。WSL 2 に移してください（wsl --set-version <ディストリビューション> 2）",
+        "linux_tools": "Linux の sandbox には {tools} が要ります。入れてください（例: sudo apt-get install bubblewrap socat）",
+        "no_sandbox_exec": "この macOS には、sandbox が使う /usr/bin/sandbox-exec がありません",
+        "platform": "{system} では Claude Code の sandbox が動きません。macOS、Linux、WSL 2 のどれかで動かしてください",
+        "no_claude": "claude が PATH にありません。Claude Code を入れてください",
+        "claude_silent": "claude --version が答えません（{error}）。Claude Code の入り方を確かめてください",
+        "claude_no_version": "claude --version が版を出しません（{out}）。Claude Code の入り方を確かめてください",
+        "claude_old": "Claude Code {version} は古く、sandbox の設定に足りません。{minimum} 以降にしてください（claude update）",
+        "file_unreadable": "{error}。このファイルをよそに移してから、始め直してください",
+        "file_damaged": "{path} が壊れています（{what}）。よそに移してから、始め直してください",
+        "file_other": "{path} は別のリポジトリ（{other}）のものです。よそに移してから、始め直してください",
+        "docker_linux": "タスク {task} には Docker を使わせる決定がありますが、Linux では今は許せません。Docker は閉じた"
+                        "ままで、タスクは止まったままです（ADR 0142）",
+        "docker_missing": "タスク {task} には Docker を使わせる決定がありますが、Docker が見つかりません。Docker を起動して"
+                          "から（または DOCKER_HOST を unix://<ソケット> にしてから）、始め直してください",
+        "no_environment": "{file} がありません。keyturn のプラグインを入れ直してください",
+        "no_token": "GH_TOKEN がありません。GH_TOKEN=<エージェントのトークン> python3 ... のように始めてください"
+                    "（github/README.md の One-time setup、手順 5）",
+        "settings": "設定が sandbox を弱めるので、始めません（詳しくは英語で）: {problems}",
+        "cannot_check": "設定を確かめられません（詳しくは英語で）: {error}",
+        "settings_option": "--settings はこのスクリプトが付けます。-- の後のオプションから外してください",
+        "started": "sandbox の設定は {path} にあります",
+    },
+}
+
+
+def language() -> str:
+    """The language of the environment, as POSIX orders its variables: LC_ALL, then LC_MESSAGES, then LANG."""
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        value = os.environ.get(name, "")
+        if value:
+            code = value.split(".", 1)[0].split("_", 1)[0].lower()
+            return code if code in MESSAGES else "en"
+    return "en"
+
+
+def say(key: str, **values: object) -> str:
+    return MESSAGES[language()][key].format(**values)
+
+
+class Stop(Exception):
+    """The session cannot start: one line that says what to do."""
+
+
+def platform_problem() -> str | None:
+    """Why Claude Code's sandbox cannot run here, as a line that says how to fix it, or None."""
+    system = platform.system()
+    if system == "Darwin":
+        return None if Path("/usr/bin/sandbox-exec").exists() else say("no_sandbox_exec")
+    if system == "Linux":
+        try:
+            version = Path("/proc/version").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            version = ""
+        if "Microsoft" in version and "microsoft-standard" not in version.lower():
+            return say("wsl1")
+        missing = [tool for tool in ("bwrap", "socat") if shutil.which(tool) is None]
+        if missing:
+            return say("linux_tools", tools=" & ".join(missing))
+        return None
+    return say("platform", system=system or "?")
+
+
+def claude_problem() -> str | None:
+    if shutil.which("claude") is None:
+        return say("no_claude")
+    try:
+        out = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return say("claude_silent", error=error)
+    found = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    if found is None:
+        return say("claude_no_version", out=repr(out.strip()[:80]))
+    version = tuple(int(part) for part in found.groups())
+    if version < MIN_CLAUDE:
+        return say("claude_old", version=".".join(map(str, version)), minimum=".".join(map(str, MIN_CLAUDE)))
+    return None
+
+
+def project_key(root: Path) -> str:
+    return check_settings.project_key(root)
+
+
+def keyturn_folder() -> Path:
+    return Path.home() / ".keyturn"
+
+
+def read_sandbox_file(path: Path, root: Path) -> dict:
+    try:
+        data = check_settings.read_json(path) or {}
+    except check_settings.CannotCheck as error:
+        raise Stop(say("file_unreadable", error=error)) from None
+    if not isinstance(data.get("hosts", {}), dict):
+        raise Stop(say("file_damaged", path=path, what="hosts"))
+    if not isinstance(data.get("docker_socket", {}), dict):
+        data.pop("docker_socket")  # asked again, if the task records the decision
+    if data and data.get("repository") != str(root.resolve()):
+        raise Stop(say("file_other", path=path, other=data.get("repository")))
+    data["repository"] = str(root.resolve())
+    hosts = data.setdefault("hosts", {})
+    for key in ("approved", "declined"):
+        if not isinstance(hosts.setdefault(key, []), list):
+            raise Stop(say("file_damaged", path=path, what=f"hosts.{key}"))
+    return data
+
+
+def write_private(path: Path, data: dict) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".new")
+    if temp.exists():
+        temp.unlink()
+    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    temp.replace(path)
+
+
+def docker_socket() -> str | None:
+    """The local socket Docker's client uses, or None."""
+    host = os.environ.get("DOCKER_HOST", "")
+    if not host and shutil.which("docker"):
+        try:
+            host = subprocess.run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                                  capture_output=True, text=True, timeout=30).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            host = ""
+    return host[len("unix://"):] if host.startswith("unix:///") else None
+
+
+def ask(question: str) -> bool:
+    if not sys.stdin.isatty():
+        raise Stop(say("no_terminal", question=question))
+    while True:
+        try:
+            answer = input(f"{question} {say('yes_no')} ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            raise Stop(say("no_answer")) from None
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+
+
+def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
+    hosts = sandbox["hosts"]
+    for host, profile in check_settings.profile_hosts(root):
+        now = "approved" if host in hosts["approved"] else "declined" if host in hosts["declined"] else None
+        if now and not ask_again:
+            continue
+        note = say("now_allowed") if now == "approved" else say("now_declined") if now else ""
+        yes = ask(say("host_question", host=host, profile=profile) + note)
+        for key in ("approved", "declined"):
+            hosts[key] = [name for name in hosts[key] if name != host]
+        hosts["approved" if yes else "declined"].append(host)
+    task = check_settings.current_task(root)
+    if task is None or not check_settings.socket_approved(root, task):
+        # An answer for another task, or one whose decision is gone, opens nothing (ADR 0134).
+        sandbox.pop("docker_socket", None)
+        return
+    if platform.system() != "Darwin":
+        sandbox.pop("docker_socket", None)
+        print(f"start_session: {say('docker_linux', task=task)}", file=sys.stderr)
+        return
+    socket = docker_socket()
+    if socket is None:
+        raise Stop(say("docker_missing", task=task))
+    current = sandbox.get("docker_socket") or {}
+    known = current.get("path") == socket and current.get("task") == task and isinstance(current.get("approved"), bool)
+    if known and not ask_again:
+        return
+    note = (say("now_allowed") if current["approved"] else say("now_declined")) if known else ""
+    sandbox["docker_socket"] = {"path": socket, "task": task,
+                                "approved": ask(say("docker_question", socket=socket, task=task) + note)}
+
+
+def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] | None = None, key: str = "") -> dict:
+    data = check_settings.read_json(check_settings.ENVIRONMENT)
+    if data is None:
+        raise Stop(say("no_environment", file=check_settings.ENVIRONMENT))
+    env = data.setdefault("env", {})
+    if check_settings.uses_bedrock():
+        env = data["env"] = {name: value for name, value in env.items() if not name.startswith("AWS_")}
+    if platform.system() == "Darwin":
+        env["SSL_CERT_FILE"] = CERT_FILE
+    env["GH_CONFIG_DIR"] = tempfile.mkdtemp(prefix="keyturn-gh-")
+    env[check_settings.SESSION_VARIABLE] = str(settings_path)
+    box = data.setdefault("sandbox", {})
+    network = box.setdefault("network", {})
+    network["allowedDomains"] = list(network.get("allowedDomains", [])) + [
+        host for host in sandbox["hosts"]["approved"] if host not in network.get("allowedDomains", [])]
+    socket = sandbox.get("docker_socket") or {}
+    if socket.get("approved"):
+        network["allowUnixSockets"] = [socket["path"]]
+        env["DOCKER_HOST"] = f"unix://{socket['path']}"  # Docker's own context file is hidden (ADR 0136)
+    cache = check_settings.gate_cache_folder()
+    cache.mkdir(parents=True, exist_ok=True)
+    cache = cache.resolve()  # the sandbox matches the path as the system resolves it (on macOS, /tmp is /private/tmp)
+    box.setdefault("filesystem", {})["allowWrite"] = [str(cache)]
+    for variable, folder in (caches or {}).items():
+        if variable in env or variable == "HOME":
+            continue  # a profile never changes what the session itself sets
+        # Apart from the gate's own folders, which the gate's checks use (ADR 0141).
+        # One folder for each project, so that no project's session uses what another project's agents wrote (ADR 0141).
+        folder_path = check_settings.session_cache(cache, key, folder)
+        folder_path.mkdir(parents=True, exist_ok=True)
+        env[variable] = str(folder_path)
+    return data
+
+
+def prepare(root: Path, ask_again: bool) -> Path:
+    for problem in (platform_problem(), claude_problem()):
+        if problem:
+            raise Stop(problem)
+    if not os.environ.get("GH_TOKEN"):
+        raise Stop(say("no_token"))
+    key = project_key(root)
+    sandbox_path = keyturn_folder() / "sandbox" / f"{key}.json"
+    sandbox = read_sandbox_file(sandbox_path, root)
+    approve(sandbox, root, ask_again)
+    write_private(sandbox_path, sandbox)
+    settings_path = keyturn_folder() / "sessions" / f"{key}.{os.getpid()}.settings.json"  # one per session
+    settings = session_settings(sandbox, settings_path, check_settings.profile_caches(root), key)
+    problems = [f"deny rule {rule} is missing from permissions.deny of your user or project settings"
+                for rule in check_settings.missing_rules(root, Path.home())]
+    problems += check_settings.static_problems(root, Path.home(), settings, settings_path)
+    if problems:
+        raise Stop(say("settings", problems="; ".join(problems)))
+    write_private(settings_path, settings)
+    return settings_path
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Start a keyturn session in the sandbox (ADR 0132).")
+    parser.add_argument("--ask-again", action="store_true", help="ask again about every host and the socket, showing the answer now")
+    parser.add_argument("claude_options", nargs="*", help="options for claude, after --")
+    args = parser.parse_args(argv)
+    if any(option == "--settings" or option.startswith("--settings=") for option in args.claude_options):
+        print(f"start_session: {say('settings_option')}", file=sys.stderr)
+        return 2
+    try:
+        root = check_settings.project_root()
+        settings_path = prepare(root, args.ask_again)
+    except Stop as error:
+        print(f"start_session: {error}", file=sys.stderr)
+        return 2
+    except check_settings.CannotCheck as error:
+        print(f"start_session: {say('cannot_check', error=error)}", file=sys.stderr)
+        return 2
+    print(f"start_session: {say('started', path=settings_path)}", file=sys.stderr)
+    command = ["claude", "--settings", str(settings_path), *args.claude_options]
+    os.execvp(command[0], command)
+    return 2  # never reached
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

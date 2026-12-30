@@ -147,15 +147,16 @@ class PermissionSettings(unittest.TestCase):
         self.assertFalse(allowed(f"python3 {sample}/gates/gate.sh --task delivery-1"))
         # The rules match the text: the same script by a path with ".." does not match, so deliver writes the resolved path.
         self.assertFalse(allowed(f"python3 {sample}/skills/deliver/../../github/scripts/task_branch.py push delivery-1"))
-        self.assertEqual(sorted(deny), [f"Edit(/{sample}/**)", f"Write(/{sample}/**)"])
+        self.assertEqual(sorted(deny), [f"Edit(/{sample}/**)"])  # Edit covers the Write tool too (ADR 0143)
         self.assertTrue(all(rule.split("(", 1)[1].startswith("//") for rule in deny))
 
     def test_edits_under_the_plugin_folder_are_denied(self):
         # ADR 0052: an allowed script is only as safe as the script, so the file tools (and the shell writes Claude Code
         # checks against these rules) cannot change it. "/" before the path makes it absolute ("//...").
+        # ADR 0143: the Edit rule alone covers the Write tool, and a Write(path) rule matches nothing.
         deny = self.settings["permissions"]["deny"]
-        for tool in ("Edit", "Write"):
-            self.assertIn(f"{tool}(/{PLUGIN}/**)", deny)
+        self.assertIn(f"Edit(/{PLUGIN}/**)", deny)
+        self.assertFalse([rule for rule in deny if rule.startswith("Write(")])
 
     def test_forks_are_denied(self):
         # ADR 0105: a fork inherits the whole conversation, the maintainer's messages and a translation's original
@@ -235,7 +236,7 @@ class EnvironmentSettings(unittest.TestCase):
     def test_the_aws_sdks_find_no_credentials_and_no_configuration(self):
         # ADR 0088: every process a session starts gets these, so an AWS SDK in a test finds no credentials, no
         # profile, and no instance metadata service, and fails as in CI instead of using the person's (#244).
-        self.assertEqual(set(self.settings), {"env", "autoMemoryEnabled"})
+        self.assertEqual(set(self.settings), {"env", "autoMemoryEnabled", "sandbox"})
         self.assertEqual(self.settings["env"], {
             "AWS_CONFIG_FILE": "/dev/null",
             "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",

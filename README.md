@@ -79,13 +79,13 @@ Deliverables are not limited to applications. Anything that can be specified, bu
 | The code | 🤖 The code review | In a context of its own. |
 | Each new dependency | 🤖 The design | That it exists, is maintained, has no known vulnerability, and has a license that fits. |
 | SAST, dependency and secret scanning | 🚧 Not built yet | The [Security](docs/design/phases.md#security) stage. |
-| Running the agents in a sandbox | 🚧 Not built yet | |
+| What the agents' commands can write and reach | ✅ Claude Code's sandbox, in strict mode | Only the project, the temporary folder, and the hosts you allowed. In the words of Claude Code's documentation, "Bash sandboxing isn't a security boundary. Anyone who can choose the commands Claude runs, for example through a malicious repository, can get around it." The file tools and hooks run outside it, held by the permission rules only, and Docker's socket, when a project needs it, gives most of it up: see "The sandbox" in [`adapters/claude/README.md`](adapters/claude/README.md#the-sandbox). |
 | Skipped tests and coverage | 🚧 Not built yet | |
 | Tools other than Claude Code | 🚧 Not built yet | Adapters come later. |
 
 ## 🚀 Getting started
 
-You need Claude Code, `gh`, Git, Python 3.9 or later, and the tools of your project's profile. The project is a GitHub repository.
+You need Claude Code, `gh`, Git, Python 3.9 or later, and the tools of your project's profile, on macOS, Linux (with `bubblewrap` and `socat`), or WSL 2, where Claude Code's sandbox runs. The project is a GitHub repository.
 
 1. Install keyturn as a Claude Code plugin:
 
@@ -95,7 +95,7 @@ You need Claude Code, `gh`, Git, Python 3.9 or later, and the tools of your proj
    ```
 
 2. Set up the project's repository once, as [`github/README.md`](github/README.md) says ("One-time setup"), with a token for the agents.
-3. Start Claude Code in the project's clone with that token and the recommended settings, as "Credentials" and "Permission settings" in [`adapters/claude/README.md`](adapters/claude/README.md) say.
+3. Install the recommended permission rules ("Permission settings" in [`adapters/claude/README.md`](adapters/claude/README.md)), then start each session in the project's clone with the start script, which starts Claude Code in the sandbox: `GH_TOKEN=<the agents' token> python3 <path to the keyturn plugin>/adapters/claude/scripts/start_session.py` ("The sandbox" there).
 4. Ask for your first delivery, in your own language, for example: `/keyturn:deliver A small task manager where each person sees only their own tasks.`
 5. When it stops to wait for you, give your answer and continue with `/keyturn:resume <task>`.
 

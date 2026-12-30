@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check that the credential settings of ADR 0088 are in place for the session that runs keyturn (ADR 0125).
+"""Check that the credential settings of ADR 0088, and the sandbox of ADR 0132, are in place for the session that runs
+keyturn (ADR 0125).
 
   check_settings.py
 
@@ -11,6 +12,13 @@ gives its commands, and the settings files Claude Code reads.
   is not used then (adapters/claude/README.md, "Credentials").
 - The deny rules: every `Read` and `Edit` rule of a location under the home folder in `permission-settings.json` is in
   `permissions.deny` of a settings file Claude Code reads (managed, user, project, or local), or a rule there covers it.
+- The sandbox (ADR 0132 to 0134, 0136 to 0138): the session was started with `start_session.py`, whose settings file has
+  the sandbox on in strict mode, keyturn's hosts, every credential location of the deny rules in `denyRead`, and the
+  gate's cache folder as the only folder it adds to `allowWrite`; no settings file weakens it (an excluded command, a
+  weaker isolation, the credential preset `none`, every Unix socket, a folder or host added outside that file); a socket
+  is open only when the task's "History" records the maintainer's decision; the usage records' folder is outside every
+  folder sandboxed commands may write, and an `Edit` deny rule covers it; and a write there from this command is refused,
+  so the sandbox is on. With Docker's socket open, it prints `docker socket: open`.
 
 It never opens a credential file, and never asks for one to be read: a missing rule would let the read succeed and
 show the value (the maintainer's decision on #258).
@@ -24,16 +32,43 @@ Exit codes:
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ADAPTER = Path(__file__).resolve().parent.parent
 ENVIRONMENT = ADAPTER / "environment-settings.json"
 PERMISSIONS = ADAPTER / "permission-settings.json"
+# The variable the session's settings file sets to its own path (start_session.py).
+SESSION_VARIABLE = "KEYTURN_SANDBOX_SETTINGS"
+# The decision that opens Docker's socket, on a resume line of the task's "History" (ADR 0134).
+SOCKET_DECISION = "Docker's socket opened, by the maintainer's decision"
+# What weakens the sandbox in any settings file: (keys, the value that weakens it, or None for any value that is set).
+WEAKENING = [
+    (("excludedCommands",), None), (("enableWeakerNetworkIsolation",), True), (("enableWeakerNestedSandbox",), True),
+    (("allowNestedUserNamespaces",), True), (("allowAppleEvents",), True), (("credentials", "preset"), "none"),
+    (("filesystem", "disabled"), True), (("filesystem", "allowRead"), None), (("network", "allowAllUnixSockets"), True),
+    (("network", "httpProxyPort"), None), (("network", "socksProxyPort"), None),
+]
+# What only the session's file may set: added folders, hosts, and sockets.
+SESSION_ONLY = [("filesystem", "allowWrite"), ("network", "allowedDomains"), ("network", "allowUnixSockets")]
+# What the session's file sets, and what a managed file would override.
+STRICT = [(("enabled",), True), (("failIfUnavailable",), True), (("allowUnsandboxedCommands",), False),
+          (("network", "strictAllowlist"), True)]
+# Where sandboxed commands may write besides the working directory, $TMPDIR, and allowWrite (Claude Code's documentation,
+# 2026-12-30, ADR 0137).
+TOOL_WRITABLE = ("/tmp/claude", "~/.npm/_logs")
+HOSTS_HEADING = "## Network hosts"
+HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 MANAGED = {
     "Darwin": Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
     "Linux": Path("/etc/claude-code/managed-settings.json"),
@@ -61,6 +96,258 @@ def read_json(path: Path) -> dict | None:
     if not isinstance(data, dict):
         raise CannotCheck(f"{path} is not a JSON object")
     return data
+
+
+def uses_bedrock() -> bool:
+    return os.environ.get("CLAUDE_CODE_USE_BEDROCK", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def gate_cache_folder() -> Path:
+    """The gate's cache folder, as the gate itself resolves it (ADR 0138)."""
+    source = ADAPTER.parent.parent / "gates" / "gate.py"
+    if not source.is_file():
+        raise CannotCheck("keyturn's gates/gate.py is missing")
+    loader = importlib.machinery.SourceFileLoader("keyturn_gate", str(source))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise CannotCheck("keyturn's gates/gate.py cannot be loaded")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up there
+    try:
+        loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module.cache_folder()
+
+
+def current_task(root: Path) -> str | None:
+    branch = subprocess.run(["git", "-C", str(root), "branch", "--show-current"], capture_output=True, text=True)
+    name = branch.stdout.strip()
+    return name[len("task/"):] if branch.returncode == 0 and name.startswith("task/") else None
+
+
+def socket_approved(root: Path, task: str) -> bool:
+    """Whether the task's state file at HEAD has the maintainer's decision to open Docker's socket in its "History"."""
+    shown = subprocess.run(["git", "-C", str(root), "show", f"HEAD:keyturn/internal/state/{task}.md"],
+                           capture_output=True, text=True)
+    if shown.returncode != 0:
+        return False
+    history = shown.stdout.split("\n## History", 1)
+    return len(history) == 2 and any(line.startswith("- ") and SOCKET_DECISION in line
+                                     for line in history[1].split("\n## ", 1)[0].splitlines())
+
+
+def records_folder(home: Path) -> Path:
+    """The usage records' folder (ADR 0137): ~/.keyturn, or that of KEYTURN_USAGE_FILE."""
+    named = os.environ.get("KEYTURN_USAGE_FILE")
+    return Path(named).parent if named else home / ".keyturn"
+
+
+def value_at(data: object, keys: tuple) -> object:
+    for key in keys:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    return data
+
+
+def list_at(data: object, keys: tuple) -> list:
+    value = value_at(data, keys)
+    return value if isinstance(value, list) else []
+
+
+def expand(path: str, home: Path, root: Path) -> Path:
+    if path.startswith("~/"):
+        return (home / path[2:]).resolve()
+    if path.startswith("//"):
+        return Path(path[1:]).resolve()
+    return Path(path).resolve() if path.startswith("/") else (root / path).resolve()
+
+
+def inside(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
+
+
+def project_key(root: Path) -> str:
+    """The name of the project's sandbox file under ~/.keyturn/sandbox/, from its root (ADR 0133)."""
+    return hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+
+
+def session_cache(cache: Path, key: str, folder: str) -> Path:
+    """Where a profile's cache goes in a project's sessions: <gate's cache>/session/<project's key>/<folder> (ADR 0141)."""
+    return cache / "session" / key / folder
+
+
+def git_show(root: Path, path: str) -> str | None:
+    result = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True, text=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def project_profiles(root: Path) -> list[str]:
+    """The profile names of the parts in keyturn/config.json at HEAD."""
+    text = git_show(root, "keyturn/config.json")
+    try:
+        data = json.loads(text) if text else {}
+    except ValueError:
+        raise CannotCheck("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
+    parts = data.get("parts", []) if isinstance(data, dict) else []
+    parts = parts if isinstance(parts, list) else []
+    return sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)
+                   and re.fullmatch(r"[a-z0-9][a-z0-9-]*", part["profile"])})
+
+
+def profile_hosts(root: Path) -> list[tuple[str, str]]:
+    """(host, profile) for each host the project's parts' profiles name under "Network hosts", read at HEAD (ADR 0133).
+    Until a project has its own profiles (#133, #134), these are keyturn's own profiles' READMEs."""
+    plugin = ADAPTER.parent.parent
+    found: list[tuple[str, str]] = []
+    for name in project_profiles(root):
+        readme = plugin / "profiles" / name / "README.md"
+        if not readme.is_file():
+            continue  # a project's own profile: its hosts are decided with its tools (#133, #134)
+        found += [(host, name) for host in readme_hosts(readme.read_text(encoding="utf-8")) if (host, name) not in found]
+    return found
+
+
+def profile_caches(root: Path) -> dict[str, str]:
+    """The cache variables (name: folder) of the project's parts' profiles, read at HEAD, so that the tools the agents run
+    in the sandbox keep their caches where sandboxed commands may write (ADR 0141)."""
+    plugin = ADAPTER.parent.parent
+    caches: dict[str, str] = {}
+    for name in project_profiles(root):
+        data = read_json(plugin / "profiles" / name / "profile.json")
+        found = data.get("caches") if isinstance(data, dict) else None
+        for variable, folder in (found.items() if isinstance(found, dict) else []):
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(folder)):
+                caches[variable] = str(folder)
+    return caches
+
+
+def readme_hosts(text: str) -> list[str]:
+    """The hosts listed (`- \\`host\\`: ...`) in a profile README's "Network hosts" section."""
+    hosts, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == HOSTS_HEADING
+            continue
+        found = re.match(r"- `([^`]+)`", line) if inside else None
+        if found and HOST_RE.fullmatch(found.group(1)):
+            hosts.append(found.group(1))
+    return hosts
+
+
+def static_problems(root: Path, home: Path, session: dict, session_path: Path) -> list:
+    """What in the session's settings file, or in another settings file, keeps the sandbox from being as ADR 0132 says."""
+    problems = []
+    box = session.get("sandbox") if isinstance(session.get("sandbox"), dict) else {}
+    for keys, wanted in STRICT:
+        if value_at(box, keys) is not wanted:
+            problems.append(f"the session's settings do not set sandbox.{'.'.join(keys)} to {json.dumps(wanted)}")
+    shipped = read_json(ENVIRONMENT) or {}
+    domains = list_at(box, ("network", "allowedDomains"))
+    for host in list_at(shipped, ("sandbox", "network", "allowedDomains")):
+        if host not in domains:
+            problems.append(f"the session's settings do not allow keyturn's host {host}")
+    answers = read_json(home / ".keyturn" / "sandbox" / f"{project_key(root)}.json") or {}
+    declined = list_at(answers, ("hosts", "declined"))
+    for host, profile in profile_hosts(root):
+        if host not in domains and host not in declined:
+            problems.append(f"the profile {profile}, which keyturn/config.json names, needs {host}, which you have not "
+                            "answered for (ADR 0133)")
+    env = session.get("env")
+    for variable, folder in profile_caches(root).items():
+        wanted = str(session_cache(gate_cache_folder().resolve(), project_key(root), folder))
+        if not isinstance(env, dict) or env.get(variable) != wanted:
+            problems.append(f"the session does not set {variable} to {wanted}, the project's own cache (ADR 0141)")
+    hidden = [expand(str(path), home, root) for path in list_at(box, ("filesystem", "denyRead"))]
+    for rule in required_rules():
+        if rule.startswith("Read(~/"):
+            path = expand(rule[5:-1].removesuffix("/**"), home, root)
+            if not any(inside(path, folder) for folder in hidden):
+                problems.append(f"sandbox.filesystem.denyRead does not hide {rule[5:-1].removesuffix('/**')}")
+    writable = [expand(str(path), home, root) for path in list_at(box, ("filesystem", "allowWrite"))]
+    if writable != [gate_cache_folder().resolve()]:
+        problems.append(f"sandbox.filesystem.allowWrite must be the gate's cache folder alone, {gate_cache_folder()}")
+    sockets = value_at(box, ("network", "allowUnixSockets")) or []
+    if sockets:
+        task = current_task(root)
+        if task is None or not socket_approved(root, task):
+            problems.append("a Unix socket is open, and the task's History has no decision of the maintainer's to open it")
+    files = [(path, read_json(path)) for path in settings_files(root, home)]
+    for path, data in [(session_path, session), *files]:
+        other = value_at(data, ("sandbox",)) if data else None
+        if not isinstance(other, dict):
+            continue
+        for keys, weak in WEAKENING:
+            value = value_at(other, keys)
+            if value is not None and value != [] and (weak is None or value == weak):
+                problems.append(f"{path} sets sandbox.{'.'.join(keys)}, which weakens the sandbox: remove it")
+        if path != session_path:
+            for keys in SESSION_ONLY:
+                if value_at(other, keys):
+                    problems.append(f"{path} sets sandbox.{'.'.join(keys)}: only the session's settings file may add them")
+    managed = MANAGED.get(platform.system())
+    for path, data in files:
+        if path == managed and isinstance(value_at(data, ("sandbox",)), dict):
+            for keys, wanted in STRICT:
+                value = value_at(data, ("sandbox", *keys))
+                if value is not None and value is not wanted:
+                    problems.append(f"{path} sets sandbox.{'.'.join(keys)} to {json.dumps(value)}, over the session's settings")
+    records = records_folder(home).resolve()
+    tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    may_write = [root.resolve(), *writable, *(expand(path, home, root) for path in TOOL_WRITABLE), Path(tmp).resolve()]
+    if hasattr(os, "getuid"):
+        may_write.append(Path(f"/tmp/claude-{os.getuid()}").resolve())  # the folder the sandbox uses, as tried
+    for kept in sorted({records, (home / ".keyturn").resolve()}):
+        for folder in may_write:
+            if inside(kept, folder) or inside(folder, kept):
+                problems.append(f"{kept}, which holds the usage records or the sandbox's answers, and {folder}, where "
+                                "sandboxed commands may write, overlap: keep them apart (ADR 0137)")
+    managed_only = any(path == managed and data and data.get("allowManagedPermissionRulesOnly") is True
+                       for path, data in files)
+    # With allowManagedPermissionRulesOnly, Claude Code ignores every other file's rules, as missing_rules() reads them.
+    rules = [rule for path, data in files if data and (path == managed or not managed_only)
+             for rule in deny_rules(Path("settings"), data)]
+    for folder in {records, (home / ".keyturn").resolve()}:
+        relative = f"~/{folder.relative_to(home.resolve())}" if inside(folder, home.resolve()) else "/" + str(folder)
+        wanted = f"Edit({relative}/**)"
+        if not any(covers(rule, wanted, home) for rule in rules):
+            problems.append(f"no Edit deny rule covers {folder}: add {wanted} to permissions.deny (ADR 0137)")
+    if not inside(session_path.resolve(), (home / ".keyturn").resolve()):
+        problems.append(f"the session's settings file {session_path} is not under ~/.keyturn/, out of the agents' reach")
+    return problems
+
+
+def write_refused(folder: Path) -> bool:
+    """Whether this command may not create a file in the folder: in the sandbox, it may not (ADR 0137)."""
+    probe = folder / f".keyturn-sandbox-probe-{os.getpid()}"
+    try:
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except OSError as error:
+        return error.errno in (errno.EPERM, errno.EACCES, errno.EROFS)
+    probe.unlink()
+    return False
+
+
+def sandbox_problems(root: Path, home: Path) -> tuple[list, bool, list]:
+    """What keeps the session's sandbox from being as ADR 0132 says, whether Docker's socket is open, and the hosts its
+    commands may reach, which the delivery report lists (ADR 0133)."""
+    named = os.environ.get(SESSION_VARIABLE)
+    if not named:
+        return ["the session was not started with start_session.py, so it has no sandbox settings of keyturn's"], False, []
+    path = Path(named)
+    session = read_json(path)
+    if session is None:
+        raise CannotCheck(f"{path}, the session's settings file, is missing: start the session again with start_session.py")
+    problems = static_problems(root, home, session, path)
+    folder = records_folder(home)
+    if not folder.is_dir():
+        raise CannotCheck(f"{folder} is missing: start the session with start_session.py")
+    if not write_refused(folder):
+        problems.append(f"a command of this session could write in {folder}: the sandbox is not on")
+    hosts = value_at(session, ("sandbox", "network", "allowedDomains"))
+    return (problems, bool(value_at(session, ("sandbox", "network", "allowUnixSockets"))),
+            [str(host) for host in hosts] if isinstance(hosts, list) else [])
 
 
 def settings_files(root: Path, home: Path) -> list:
@@ -150,8 +437,8 @@ def missing_rules(root: Path, home: Path) -> list:
 
 def environment() -> tuple[list, str | None]:
     """The variables that do not have the value the file sets, or why the environment is not checked."""
-    if os.environ.get("CLAUDE_CODE_USE_BEDROCK", "").strip().lower() in ("1", "true", "yes", "on"):
-        return [], "Claude Code runs through Amazon Bedrock, so environment-settings.json is not used (README, Credentials)"
+    if uses_bedrock():
+        return [], "Claude Code runs through Amazon Bedrock, so the session runs without environment-settings.json's AWS variables, and the environment is not checked (README, Credentials)"
     data = read_json(ENVIRONMENT)
     if data is None:
         raise CannotCheck(f"{ENVIRONMENT} is missing")
@@ -169,19 +456,26 @@ def main(argv: list | None = None) -> int:
         return 2
     try:
         wrong, skipped = environment()
-        rules = missing_rules(project_root(), Path.home())
+        root = project_root()
+        rules = missing_rules(root, Path.home())
+        sandbox, socket, hosts = sandbox_problems(root, Path.home())
     except CannotCheck as error:
         print(f"check_settings: {error}", file=sys.stderr)
         return 2
     for line in wrong:
-        print(f"missing: environment: {line}: start the session with --settings {ENVIRONMENT}")
+        print(f"missing: environment: {line}: start the session again with start_session.py")
     for rule in rules:
         print(f"missing: deny rule {rule}, in permissions.deny of your user or project settings")
+    for problem in sandbox:
+        print(f"missing: sandbox: {problem}; then start the session again with start_session.py")
     if skipped:
         print(f"environment not checked: {skipped}")
-    if wrong or rules:
+    if wrong or rules or sandbox:
         return 1
-    print("ok: the credential deny rules are in place" + ("" if skipped else ", and the environment settings too"))
+    print("ok: the credential deny rules and the sandbox are in place" + ("" if skipped else ", and the environment settings too"))
+    print("sandbox hosts: " + ", ".join(hosts))
+    if socket:
+        print("docker socket: open")
     return 0
 
 

@@ -3,6 +3,8 @@
 No test reads a credential file, and none is made: the check reads only settings files and the environment.
 """
 
+from __future__ import annotations
+
 import io
 import json
 import os
@@ -19,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_settings  # noqa: E402
 
-ENV = json.loads(check_settings.ENVIRONMENT.read_text(encoding="utf-8"))["env"]
+SHIPPED = json.loads(check_settings.ENVIRONMENT.read_text(encoding="utf-8"))
+ENV = SHIPPED["env"]
 REQUIRED = check_settings.required_rules()
 
 
@@ -33,14 +36,42 @@ class CheckSettingsTest(unittest.TestCase):
         self.managed = mock.patch.dict(check_settings.MANAGED, {}, clear=True)
         self.managed.start()
         self.addCleanup(self.managed.stop)
+        self.cache = self.home / ".cache" / "keyturn-gate"
+        self.tmpdir = self.temp / "tmp"
+        self.tmpdir.mkdir()
+        self.session_path = self.home / ".keyturn" / "sessions" / "project.settings.json"
+        self.session_path.parent.mkdir(parents=True)
+        self.write_session()
+        self.refused = True
+        self.task: str | None = None
+        self.approved = False
+        for name, value in (("gate_cache_folder", lambda: self.cache), ("write_refused", lambda folder: self.refused),
+                            ("current_task", lambda root: self.task), ("socket_approved", lambda root, task: self.approved)):
+            patcher = mock.patch.object(check_settings, name, side_effect=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def session(self) -> dict:
+        """The session's settings, as start_session.py writes them."""
+        data = json.loads(json.dumps(SHIPPED))
+        data["sandbox"]["filesystem"]["allowWrite"] = [str(self.cache)]
+        return data
+
+    def write_session(self, data: dict | None = None) -> None:
+        self.session_path.write_text(json.dumps(self.session() if data is None else data), encoding="utf-8")
 
     def write(self, path, deny):
         path.write_text(json.dumps({"permissions": {"deny": deny}}), encoding="utf-8")
 
     def run_check(self, env=None):
         environment = {key: value for key, value in os.environ.items()
-                       if key not in ENV and key not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK")}
+                       if key not in ENV and key not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK",
+                                                         check_settings.SESSION_VARIABLE)}
+        if env is None or "KEYTURN_USAGE_FILE" not in env:
+            environment.pop("KEYTURN_USAGE_FILE", None)
+        environment["TMPDIR"] = str(self.tmpdir)
         environment.update(ENV if env is None else env)
+        environment.setdefault(check_settings.SESSION_VARIABLE, str(self.session_path))
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, environment, clear=True), \
                 mock.patch.object(Path, "home", return_value=self.home), \
@@ -51,9 +82,161 @@ class CheckSettingsTest(unittest.TestCase):
     def test_the_rules_are_the_credential_ones_and_each_read_has_an_edit(self):
         self.assertIn("Read(~/.aws/**)", REQUIRED)
         self.assertIn("Edit(~/.ssh/**)", REQUIRED)
+        self.assertIn("Edit(~/.keyturn/**)", REQUIRED)  # the usage records and the sandbox's files (ADR 0137)
         reads = {rule[5:] for rule in REQUIRED if rule.startswith("Read(")}
-        edits = {rule[5:] for rule in REQUIRED if rule.startswith("Edit(")}
+        edits = {rule[5:] for rule in REQUIRED if rule.startswith("Edit(")} - {"~/.keyturn/**)"}
         self.assertEqual(reads, edits)
+
+    def test_the_shipped_settings_hide_every_location_the_deny_rules_name(self):
+        hidden = SHIPPED["sandbox"]["filesystem"]["denyRead"]
+        reads = [rule[5:-1].removesuffix("/**") for rule in REQUIRED if rule.startswith("Read(")]
+        self.assertEqual(sorted(hidden), sorted(reads))
+        self.assertNotIn("excludedCommands", SHIPPED["sandbox"])
+
+    # The sandbox (ADR 0132)
+
+    def in_place(self) -> None:
+        self.write(self.root / ".claude" / "settings.local.json", REQUIRED)
+
+    def sandbox_lines(self) -> list[str]:
+        code, out, err = self.run_check()
+        self.assertEqual(code, 1, out + err)
+        return [line for line in out.splitlines() if line.startswith("missing: sandbox:")]
+
+    def test_the_project_s_profiles_need_their_hosts_and_caches_in_the_session(self):
+        # A part added after the session started (conventions writes `parts`): the session must start again (ADR 0133, 0141).
+        self.in_place()
+        with mock.patch.object(check_settings, "profile_hosts", return_value=[("proxy.golang.org", "go")]), \
+                mock.patch.object(check_settings, "profile_caches", return_value={"GOCACHE": "go-build"}):
+            lines = self.sandbox_lines()
+            self.assertTrue(any("needs proxy.golang.org" in line for line in lines), lines)
+            self.assertTrue(any("does not set GOCACHE" in line for line in lines), lines)
+            data = self.session()
+            data["sandbox"]["network"]["allowedDomains"].append("proxy.golang.org")
+            data.setdefault("env", {})["GOCACHE"] = str(self.cache.resolve() / "session" / check_settings.project_key(self.root) / "go-build")
+            self.write_session(data)
+            code, out, err = self.run_check()
+            self.assertEqual(code, 0, out + err)
+            # A host the maintainer declined does not stop it again.
+            data["sandbox"]["network"]["allowedDomains"].remove("proxy.golang.org")
+            self.write_session(data)
+            answers = self.home / ".keyturn" / "sandbox" / f"{check_settings.project_key(self.root)}.json"
+            answers.parent.mkdir(parents=True)
+            answers.write_text(json.dumps({"hosts": {"approved": [], "declined": ["proxy.golang.org"]}}), encoding="utf-8")
+            code, out, err = self.run_check()
+            self.assertEqual(code, 0, out + err)
+
+    def test_the_keyturn_folder_stays_apart_even_with_the_records_elsewhere(self):
+        self.in_place()
+        records = self.temp / "records"
+        records.mkdir()
+        rules = REQUIRED + [f"Edit(/{records}/**)"]
+        self.write(self.root / ".claude" / "settings.local.json", rules)
+        data = self.session()
+        data["sandbox"]["filesystem"]["allowWrite"].append(str(self.home))
+        self.write_session(data)
+        env = dict(ENV, KEYTURN_USAGE_FILE=str(records / "usage.json"))
+        code, out, _ = self.run_check(env)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{(self.home / '.keyturn').resolve()}, which holds", out)
+
+    def test_with_managed_rules_only_the_records_folder_rule_must_be_a_managed_one(self):
+        records = self.temp / "records"
+        records.mkdir()
+        managed = self.temp / "managed-settings.json"
+        managed.write_text(json.dumps({"allowManagedPermissionRulesOnly": True, "permissions": {"deny": REQUIRED}}),
+                           encoding="utf-8")
+        self.write(self.root / ".claude" / "settings.local.json", [f"Edit(/{records.resolve()}/**)"])
+        env = dict(ENV, KEYTURN_USAGE_FILE=str(records / "usage.json"))
+        with mock.patch.dict(check_settings.MANAGED, {check_settings.platform.system(): managed}):
+            code, out, _ = self.run_check(env)
+            self.assertEqual(code, 1)
+            self.assertIn(f"no Edit deny rule covers {records.resolve()}", out)
+            managed.write_text(json.dumps({"allowManagedPermissionRulesOnly": True,
+                                           "permissions": {"deny": REQUIRED + [f"Edit(/{records.resolve()}/**)"]}}), encoding="utf-8")
+            code, out, err = self.run_check(env)
+            self.assertNotIn("no Edit deny rule covers", out, out + err)
+
+    def test_a_session_not_started_with_the_script(self):
+        self.in_place()
+        code, out, _ = self.run_check(dict(ENV, **{check_settings.SESSION_VARIABLE: ""}))
+        self.assertEqual(code, 1)
+        self.assertIn("was not started with start_session.py", out)
+
+    def test_a_write_to_the_records_that_is_not_refused_means_no_sandbox(self):
+        self.in_place()
+        self.refused = False
+        self.assertTrue(any("the sandbox is not on" in line for line in self.sandbox_lines()))
+
+    def test_each_strict_setting_and_keyturn_s_hosts_are_needed(self):
+        self.in_place()
+        for keys in (("enabled",), ("failIfUnavailable",), ("allowUnsandboxedCommands",), ("network", "strictAllowlist")):
+            data = self.session()
+            box = data["sandbox"]
+            for key in keys[:-1]:
+                box = box[key]
+            del box[keys[-1]]
+            self.write_session(data)
+            self.assertTrue(any(f"sandbox.{'.'.join(keys)}" in line for line in self.sandbox_lines()), keys)
+        data = self.session()
+        data["sandbox"]["network"]["allowedDomains"].remove("api.github.com")
+        self.write_session(data)
+        self.assertTrue(any("keyturn's host api.github.com" in line for line in self.sandbox_lines()))
+
+    def test_a_hidden_location_missing_and_another_folder_to_write(self):
+        self.in_place()
+        data = self.session()
+        data["sandbox"]["filesystem"]["denyRead"].remove("~/.config/gh")
+        data["sandbox"]["filesystem"]["allowWrite"].append("~/.cache")
+        self.write_session(data)
+        lines = self.sandbox_lines()
+        self.assertTrue(any("does not hide ~/.config/gh" in line for line in lines))
+        self.assertTrue(any("allowWrite must be the gate's cache folder alone" in line for line in lines))
+
+    def test_any_settings_file_that_weakens_the_sandbox(self):
+        self.in_place()
+        for sandbox in ({"excludedCommands": ["docker *"]}, {"enableWeakerNetworkIsolation": True},
+                        {"credentials": {"preset": "none"}}, {"network": {"allowAllUnixSockets": True}},
+                        {"filesystem": {"allowRead": ["~/.ssh"]}}, {"filesystem": {"disabled": True}},
+                        {"filesystem": {"allowWrite": ["~/.keyturn"]}}, {"network": {"allowedDomains": ["example.com"]}}):
+            (self.home / ".claude" / "settings.json").write_text(json.dumps({"sandbox": sandbox}), encoding="utf-8")
+            self.assertTrue(any("settings.json sets sandbox." in line for line in self.sandbox_lines()), sandbox)
+
+    def test_a_managed_file_that_turns_it_off(self):
+        self.in_place()
+        managed = self.temp / "managed.json"
+        managed.write_text(json.dumps({"sandbox": {"allowUnsandboxedCommands": True}}), encoding="utf-8")
+        with mock.patch.dict(check_settings.MANAGED, {check_settings.platform.system(): managed}):
+            self.assertTrue(any("over the session's settings" in line for line in self.sandbox_lines()))
+
+    def test_a_socket_only_with_the_maintainer_s_decision(self):
+        self.in_place()
+        data = self.session()
+        data["sandbox"]["network"]["allowUnixSockets"] = ["/var/run/docker.sock"]
+        self.write_session(data)
+        self.assertTrue(any("no decision of the maintainer's" in line for line in self.sandbox_lines()))
+        self.task, self.approved = "t1", True
+        code, out, err = self.run_check()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("docker socket: open", out)
+        hosts = ", ".join(data["sandbox"]["network"]["allowedDomains"])
+        self.assertIn(f"sandbox hosts: {hosts}\n", out)
+
+    def test_the_records_folder_must_be_apart_from_where_commands_write_and_have_a_deny_rule(self):
+        self.in_place()
+        for named in (self.tmpdir / "usage.json", self.root / "keyturn-usage" / "usage.json"):
+            named.parent.mkdir(exist_ok=True)
+            code, out, _ = self.run_check(dict(ENV, KEYTURN_USAGE_FILE=str(named)))
+            self.assertEqual(code, 1)
+            self.assertIn("overlap", out)
+        self.write(self.root / ".claude" / "settings.local.json", [r for r in REQUIRED if r != "Edit(~/.keyturn/**)"])
+        code, out, _ = self.run_check()
+        self.assertIn("no Edit deny rule covers", out)
+
+    def test_static_problems_for_the_start_script_need_no_session(self):
+        self.in_place()
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmpdir)}), mock.patch.object(Path, "home", return_value=self.home):
+            self.assertEqual(check_settings.static_problems(self.root, self.home, self.session(), self.session_path), [])
 
     def test_both_in_place(self):
         self.write(self.root / ".claude" / "settings.local.json", REQUIRED)
