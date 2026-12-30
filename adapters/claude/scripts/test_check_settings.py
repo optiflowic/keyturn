@@ -66,7 +66,8 @@ class CheckSettingsTest(unittest.TestCase):
     def run_check(self, env=None):
         environment = {key: value for key, value in os.environ.items()
                        if key not in ENV and key not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK")}
-        environment.pop("KEYTURN_USAGE_FILE", None)
+        if env is None or "KEYTURN_USAGE_FILE" not in env:
+            environment.pop("KEYTURN_USAGE_FILE", None)
         environment["TMPDIR"] = str(self.tmpdir)
         environment.update(ENV if env is None else env)
         environment.setdefault(check_settings.SESSION_VARIABLE, str(self.session_path))
@@ -100,6 +101,43 @@ class CheckSettingsTest(unittest.TestCase):
         code, out, err = self.run_check()
         self.assertEqual(code, 1, out + err)
         return [line for line in out.splitlines() if line.startswith("missing: sandbox:")]
+
+    def test_the_project_s_profiles_need_their_hosts_and_caches_in_the_session(self):
+        # A part added after the session started (conventions writes `parts`): the session must start again (ADR 0133, 0141).
+        self.in_place()
+        with mock.patch.object(check_settings, "profile_hosts", return_value=[("proxy.golang.org", "go")]), \
+                mock.patch.object(check_settings, "profile_caches", return_value={"GOCACHE": "go-build"}):
+            lines = self.sandbox_lines()
+            self.assertTrue(any("needs proxy.golang.org" in line for line in lines), lines)
+            self.assertTrue(any("does not set GOCACHE" in line for line in lines), lines)
+            data = self.session()
+            data["sandbox"]["network"]["allowedDomains"].append("proxy.golang.org")
+            data.setdefault("env", {})["GOCACHE"] = str(self.cache / "session" / "go-build")
+            self.write_session(data)
+            code, out, err = self.run_check()
+            self.assertEqual(code, 0, out + err)
+            # A host the maintainer declined does not stop it again.
+            data["sandbox"]["network"]["allowedDomains"].remove("proxy.golang.org")
+            self.write_session(data)
+            answers = self.home / ".keyturn" / "sandbox" / f"{check_settings.project_key(self.root)}.json"
+            answers.parent.mkdir(parents=True)
+            answers.write_text(json.dumps({"hosts": {"approved": [], "declined": ["proxy.golang.org"]}}), encoding="utf-8")
+            code, out, err = self.run_check()
+            self.assertEqual(code, 0, out + err)
+
+    def test_the_keyturn_folder_stays_apart_even_with_the_records_elsewhere(self):
+        self.in_place()
+        records = self.temp / "records"
+        records.mkdir()
+        rules = REQUIRED + [f"Edit(/{records}/**)"]
+        self.write(self.root / ".claude" / "settings.local.json", rules)
+        data = self.session()
+        data["sandbox"]["filesystem"]["allowWrite"].append(str(self.home))
+        self.write_session(data)
+        env = dict(ENV, KEYTURN_USAGE_FILE=str(records / "usage.json"))
+        code, out, _ = self.run_check(env)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{(self.home / '.keyturn').resolve()}, which holds", out)
 
     def test_a_session_not_started_with_the_script(self):
         self.in_place()

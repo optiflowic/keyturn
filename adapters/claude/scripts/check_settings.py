@@ -33,6 +33,7 @@ Exit codes:
 from __future__ import annotations
 
 import errno
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -41,6 +42,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ADAPTER = Path(__file__).resolve().parent.parent
@@ -65,6 +67,8 @@ STRICT = [(("enabled",), True), (("failIfUnavailable",), True), (("allowUnsandbo
 # Where sandboxed commands may write besides the working directory, $TMPDIR, and allowWrite (Claude Code's documentation,
 # 2026-12-30, ADR 0137).
 TOOL_WRITABLE = ("/tmp/claude", "~/.npm/_logs")
+HOSTS_HEADING = "## Network hosts"
+HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 MANAGED = {
     "Darwin": Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
     "Linux": Path("/etc/claude-code/managed-settings.json"),
@@ -164,6 +168,69 @@ def inside(path: Path, folder: Path) -> bool:
     return path == folder or folder in path.parents
 
 
+def project_key(root: Path) -> str:
+    """The name of the project's sandbox file under ~/.keyturn/sandbox/, from its root (ADR 0133)."""
+    return hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+
+
+def git_show(root: Path, path: str) -> str | None:
+    result = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True, text=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def project_profiles(root: Path) -> list[str]:
+    """The profile names of the parts in keyturn/config.json at HEAD."""
+    text = git_show(root, "keyturn/config.json")
+    try:
+        data = json.loads(text) if text else {}
+    except ValueError:
+        raise CannotCheck("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
+    parts = data.get("parts", []) if isinstance(data, dict) else []
+    parts = parts if isinstance(parts, list) else []
+    return sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)
+                   and re.fullmatch(r"[a-z0-9][a-z0-9-]*", part["profile"])})
+
+
+def profile_hosts(root: Path) -> list[tuple[str, str]]:
+    """(host, profile) for each host the project's parts' profiles name under "Network hosts", read at HEAD (ADR 0133).
+    Until a project has its own profiles (#133, #134), these are keyturn's own profiles' READMEs."""
+    plugin = ADAPTER.parent.parent
+    found: list[tuple[str, str]] = []
+    for name in project_profiles(root):
+        readme = plugin / "profiles" / name / "README.md"
+        if not readme.is_file():
+            continue  # a project's own profile: its hosts are decided with its tools (#133, #134)
+        found += [(host, name) for host in readme_hosts(readme.read_text(encoding="utf-8")) if (host, name) not in found]
+    return found
+
+
+def profile_caches(root: Path) -> dict[str, str]:
+    """The cache variables (name: folder) of the project's parts' profiles, read at HEAD, so that the tools the agents run
+    in the sandbox keep their caches where sandboxed commands may write (ADR 0141)."""
+    plugin = ADAPTER.parent.parent
+    caches: dict[str, str] = {}
+    for name in project_profiles(root):
+        data = read_json(plugin / "profiles" / name / "profile.json")
+        found = data.get("caches") if isinstance(data, dict) else None
+        for variable, folder in (found.items() if isinstance(found, dict) else []):
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(folder)):
+                caches[variable] = str(folder)
+    return caches
+
+
+def readme_hosts(text: str) -> list[str]:
+    """The hosts listed (`- \\`host\\`: ...`) in a profile README's "Network hosts" section."""
+    hosts, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == HOSTS_HEADING
+            continue
+        found = re.match(r"- `([^`]+)`", line) if inside else None
+        if found and HOST_RE.fullmatch(found.group(1)):
+            hosts.append(found.group(1))
+    return hosts
+
+
 def static_problems(root: Path, home: Path, session: dict, session_path: Path) -> list:
     """What in the session's settings file, or in another settings file, keeps the sandbox from being as ADR 0132 says."""
     problems = []
@@ -176,6 +243,16 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
     for host in list_at(shipped, ("sandbox", "network", "allowedDomains")):
         if host not in domains:
             problems.append(f"the session's settings do not allow keyturn's host {host}")
+    answers = read_json(home / ".keyturn" / "sandbox" / f"{project_key(root)}.json") or {}
+    declined = list_at(answers, ("hosts", "declined"))
+    for host, profile in profile_hosts(root):
+        if host not in domains and host not in declined:
+            problems.append(f"the profile {profile}, which keyturn/config.json names, needs {host}, which you have not "
+                            "answered for (ADR 0133)")
+    env = session.get("env")
+    for variable in profile_caches(root):
+        if not isinstance(env, dict) or variable not in env:
+            problems.append(f"the session does not set {variable}, a cache of the project's profiles (ADR 0141)")
     hidden = [expand(str(path), home, root) for path in list_at(box, ("filesystem", "denyRead"))]
     for rule in required_rules():
         if rule.startswith("Read(~/"):
@@ -211,13 +288,15 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
                 if value is not None and value is not wanted:
                     problems.append(f"{path} sets sandbox.{'.'.join(keys)} to {json.dumps(value)}, over the session's settings")
     records = records_folder(home).resolve()
-    tmp = os.environ.get("TMPDIR")
-    may_write = [root.resolve(), *writable, *(expand(path, home, root) for path in TOOL_WRITABLE)]
-    may_write += [Path(tmp).resolve()] if tmp else []
-    for folder in may_write:
-        if inside(records, folder) or inside(folder, records):
-            problems.append(f"the usage records' folder {records} and {folder}, where sandboxed commands may write, "
-                            "overlap: keep them apart (ADR 0137)")
+    tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    may_write = [root.resolve(), *writable, *(expand(path, home, root) for path in TOOL_WRITABLE), Path(tmp).resolve()]
+    if hasattr(os, "getuid"):
+        may_write.append(Path(f"/tmp/claude-{os.getuid()}").resolve())  # the folder the sandbox uses, as tried
+    for kept in sorted({records, (home / ".keyturn").resolve()}):
+        for folder in may_write:
+            if inside(kept, folder) or inside(folder, kept):
+                problems.append(f"{kept}, which holds the usage records or the sandbox's answers, and {folder}, where "
+                                "sandboxed commands may write, overlap: keep them apart (ADR 0137)")
     rules = [rule for _, data in files if data for rule in deny_rules(Path("settings"), data)]
     for folder in {records, (home / ".keyturn").resolve()}:
         relative = f"~/{folder.relative_to(home.resolve())}" if inside(folder, home.resolve()) else "/" + str(folder)
@@ -349,7 +428,7 @@ def missing_rules(root: Path, home: Path) -> list:
 def environment() -> tuple[list, str | None]:
     """The variables that do not have the value the file sets, or why the environment is not checked."""
     if uses_bedrock():
-        return [], "Claude Code runs through Amazon Bedrock, so environment-settings.json is not used (README, Credentials)"
+        return [], "Claude Code runs through Amazon Bedrock, so the session runs without environment-settings.json's AWS variables, and the environment is not checked (README, Credentials)"
     data = read_json(ENVIRONMENT)
     if data is None:
         raise CannotCheck(f"{ENVIRONMENT} is missing")
@@ -374,7 +453,7 @@ def main(argv: list | None = None) -> int:
         print(f"check_settings: {error}", file=sys.stderr)
         return 2
     for line in wrong:
-        print(f"missing: environment: {line}: start the session with --settings {ENVIRONMENT}")
+        print(f"missing: environment: {line}: start the session again with start_session.py")
     for rule in rules:
         print(f"missing: deny rule {rule}, in permissions.deny of your user or project settings")
     for problem in sandbox:

@@ -44,9 +44,7 @@ import check_settings  # noqa: E402
 # The oldest Claude Code whose sandbox has every setting the session's file uses (sandbox.credentials, ADR 0136).
 MIN_CLAUDE = (2, 1, 341)
 CERT_FILE = "/etc/ssl/cert.pem"
-HOSTS_HEADING = "## Network hosts"
-HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
-SOCKET_QUESTION = ("The design's tests start containers, which need Docker's socket ({socket}) opened to the sandbox; "
+SOCKET_QUESTION = ("Task {task}'s History records your decision to open Docker's socket. The design's tests start containers, which need Docker's socket ({socket}) opened to the sandbox; "
                    "the sandbox then does almost nothing: a command can control Docker, and through it the machine, "
                    "including the usage records and the project's sandbox file (ADR 0134). Open it?")
 
@@ -91,7 +89,7 @@ def claude_problem() -> str | None:
 
 
 def project_key(root: Path) -> str:
-    return hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+    return check_settings.project_key(root)
 
 
 def keyturn_folder() -> Path:
@@ -99,7 +97,14 @@ def keyturn_folder() -> Path:
 
 
 def read_sandbox_file(path: Path, root: Path) -> dict:
-    data = check_settings.read_json(path) or {}
+    try:
+        data = check_settings.read_json(path) or {}
+    except check_settings.CannotCheck as error:
+        raise Stop(f"{error}: move the file away, and start again") from None
+    if not isinstance(data.get("hosts", {}), dict):
+        raise Stop(f"{path}: hosts is not an object: move the file away, and start again")
+    if not isinstance(data.get("docker_socket", {}), dict):
+        data.pop("docker_socket")  # asked again, if the task records the decision
     if data and data.get("repository") != str(root.resolve()):
         raise Stop(f"{path} is for {data.get('repository')!r}, not this repository: move it away, and start again")
     data["repository"] = str(root.resolve())
@@ -119,64 +124,6 @@ def write_private(path: Path, data: dict) -> None:
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     temp.replace(path)
-
-
-def git_show(root: Path, path: str) -> str | None:
-    result = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True, text=True)
-    return result.stdout if result.returncode == 0 else None
-
-
-def project_profiles(root: Path) -> list[str]:
-    """The profile names of the parts in keyturn/config.json at HEAD."""
-    text = git_show(root, "keyturn/config.json")
-    try:
-        data = json.loads(text) if text else {}
-    except ValueError:
-        raise Stop("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
-    parts = data.get("parts", []) if isinstance(data, dict) else []
-    parts = parts if isinstance(parts, list) else []
-    return sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)
-                   and re.fullmatch(r"[a-z0-9][a-z0-9-]*", part["profile"])})
-
-
-def profile_hosts(root: Path) -> list[tuple[str, str]]:
-    """(host, profile) for each host the project's parts' profiles name under "Network hosts", read at HEAD (ADR 0133).
-    Until a project has its own profiles (#133, #134), these are keyturn's own profiles' READMEs."""
-    plugin = Path(__file__).resolve().parents[3]
-    found: list[tuple[str, str]] = []
-    for name in project_profiles(root):
-        readme = plugin / "profiles" / name / "README.md"
-        if not readme.is_file():
-            continue  # a project's own profile: its hosts are decided with its tools (#133, #134)
-        found += [(host, name) for host in readme_hosts(readme.read_text(encoding="utf-8")) if (host, name) not in found]
-    return found
-
-
-def profile_caches(root: Path) -> dict[str, str]:
-    """The cache variables (name: folder) of the project's parts' profiles, read at HEAD, so that the tools the agents run
-    in the sandbox keep their caches where sandboxed commands may write (ADR 0141)."""
-    plugin = Path(__file__).resolve().parents[3]
-    caches: dict[str, str] = {}
-    for name in project_profiles(root):
-        data = check_settings.read_json(plugin / "profiles" / name / "profile.json")
-        found = data.get("caches") if isinstance(data, dict) else None
-        for variable, folder in (found.items() if isinstance(found, dict) else []):
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(folder)):
-                caches[variable] = str(folder)
-    return caches
-
-
-def readme_hosts(text: str) -> list[str]:
-    """The hosts listed (`- \\`host\\`: ...`) in a profile README's "Network hosts" section."""
-    hosts, inside = [], False
-    for line in text.splitlines():
-        if line.startswith("## "):
-            inside = line.strip() == HOSTS_HEADING
-            continue
-        found = re.match(r"- `([^`]+)`", line) if inside else None
-        if found and HOST_RE.fullmatch(found.group(1)):
-            hosts.append(found.group(1))
-    return hosts
 
 
 def docker_socket() -> str | None:
@@ -209,7 +156,7 @@ def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
     hosts = sandbox["hosts"]
     if ask_again:
         hosts["declined"] = []
-    for host, profile in profile_hosts(root):
+    for host, profile in check_settings.profile_hosts(root):
         if host in hosts["approved"] or host in hosts["declined"]:
             continue
         yes = ask(f"The profile {profile} says its tools reach {host}. Allow the sandboxed commands to reach it?")
@@ -220,14 +167,17 @@ def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
         sandbox.pop("docker_socket", None)
         return
     if platform.system() != "Darwin":
-        raise Stop("opening one socket is a macOS setting; on Linux, run this project in a virtual machine (ADR 0134)")
+        sandbox.pop("docker_socket", None)
+        print(f"start_session: task {task} records your decision to open Docker's socket, but opening one socket is a "
+              "macOS setting: the socket stays closed, and the task stops before conventions again (ADR 0134)", file=sys.stderr)
+        return
     socket = docker_socket()
     if socket is None:
         raise Stop("the task records your decision to open Docker's socket, but no local socket was found: start Docker (or set DOCKER_HOST to unix://<socket>), and start again")
     current = sandbox.get("docker_socket") or {}
     if current.get("path") == socket and current.get("task") == task and (current.get("approved") or not ask_again):
         return
-    sandbox["docker_socket"] = {"path": socket, "task": task, "approved": ask(SOCKET_QUESTION.format(socket=socket))}
+    sandbox["docker_socket"] = {"path": socket, "task": task, "approved": ask(SOCKET_QUESTION.format(socket=socket, task=task))}
 
 
 def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] | None = None) -> dict:
@@ -248,11 +198,14 @@ def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] 
     socket = sandbox.get("docker_socket") or {}
     if socket.get("approved"):
         network["allowUnixSockets"] = [socket["path"]]
+        env["DOCKER_HOST"] = f"unix://{socket['path']}"  # Docker's own context file is hidden (ADR 0136)
     cache = check_settings.gate_cache_folder()
     cache.mkdir(parents=True, exist_ok=True)
     cache = cache.resolve()  # the sandbox matches the path as the system resolves it (on macOS, /tmp is /private/tmp)
     box.setdefault("filesystem", {})["allowWrite"] = [str(cache)]
     for variable, folder in (caches or {}).items():
+        if variable in env or variable == "HOME":
+            continue  # a profile never changes what the session itself sets
         # Apart from the gate's own folders, which the gate's checks use (ADR 0141).
         (cache / "session" / folder).mkdir(parents=True, exist_ok=True)
         env[variable] = str(cache / "session" / folder)
@@ -270,8 +223,8 @@ def prepare(root: Path, ask_again: bool) -> Path:
     sandbox = read_sandbox_file(sandbox_path, root)
     approve(sandbox, root, ask_again)
     write_private(sandbox_path, sandbox)
-    settings_path = keyturn_folder() / "sessions" / f"{key}.settings.json"
-    settings = session_settings(sandbox, settings_path, profile_caches(root))
+    settings_path = keyturn_folder() / "sessions" / f"{key}.{os.getpid()}.settings.json"  # one per session
+    settings = session_settings(sandbox, settings_path, check_settings.profile_caches(root))
     problems = [f"deny rule {rule} is missing from permissions.deny of your user or project settings"
                 for rule in check_settings.missing_rules(root, Path.home())]
     problems += check_settings.static_problems(root, Path.home(), settings, settings_path)
@@ -286,6 +239,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--ask-again", action="store_true", help="ask again about the hosts and the socket you declined")
     parser.add_argument("claude_options", nargs="*", help="options for claude, after --")
     args = parser.parse_args(argv)
+    if any(option == "--settings" or option.startswith("--settings=") for option in args.claude_options):
+        print("start_session: --settings is the script's own: leave it out of the options after --", file=sys.stderr)
+        return 2
     try:
         root = check_settings.project_root()
         settings_path = prepare(root, args.ask_again)

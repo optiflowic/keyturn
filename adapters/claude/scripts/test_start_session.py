@@ -78,7 +78,7 @@ class StartSessionTest(unittest.TestCase):
         return json.loads(files[0].read_text(encoding="utf-8"))
 
     def test_the_profile_s_hosts_are_asked_once_and_kept(self):
-        hosts = start_session.readme_hosts((start_session.Path(start_session.__file__).resolve().parents[3]
+        hosts = check_settings.readme_hosts((start_session.Path(start_session.__file__).resolve().parents[3]
                                             / "profiles" / "react-spa" / "README.md").read_text(encoding="utf-8"))
         self.assertTrue(hosts)
         self.answers = [True] + [False] * (len(hosts) - 1)
@@ -155,6 +155,8 @@ class StartSessionTest(unittest.TestCase):
             self.answers = [True]
             settings = self.prepare()
             self.assertEqual(settings["sandbox"]["network"]["allowUnixSockets"], ["/Users/x/.colima/docker.sock"])
+            self.assertEqual(settings["env"]["DOCKER_HOST"], "unix:///Users/x/.colima/docker.sock")
+            self.assertIn("Task t1's History", self.questions[-1])
             self.assertIn("the sandbox then does almost nothing", self.questions[-1])
             self.questions = []
             self.prepare()
@@ -173,6 +175,30 @@ class StartSessionTest(unittest.TestCase):
             self.answers = [True]
             self.assertIn("allowUnixSockets", self.prepare(ask_again=True)["sandbox"]["network"])
             self.assertEqual(len(self.questions), 1)
+        # On Linux, the socket stays closed, and the session still starts.
+        with mock.patch.object(start_session.platform, "system", return_value="Linux"), redirect_stderr(io.StringIO()) as err:
+            settings = start_session.session_settings(self.sandbox_after(), Path("/x"))
+            self.assertNotIn("allowUnixSockets", settings["sandbox"]["network"])
+            self.assertIn("stays closed", err.getvalue())
+
+    def sandbox_after(self) -> dict:
+        sandbox = start_session.read_sandbox_file(
+            self.home / ".keyturn" / "sandbox" / f"{start_session.project_key(self.root)}.json", self.root)
+        start_session.approve(sandbox, self.root, False)
+        return sandbox
+
+    def test_options_cannot_add_settings_and_profiles_cannot_change_the_session_s_variables(self):
+        self.commit_config([])
+        with mock.patch.object(check_settings, "project_root", return_value=self.root), \
+                mock.patch.object(start_session.os, "execvp") as execvp, redirect_stderr(io.StringIO()):
+            self.assertEqual(start_session.main(["--", "--settings", "/other.json"]), 2)
+            self.assertEqual(start_session.main(["--", "--settings=/other.json"]), 2)
+        execvp.assert_not_called()
+        settings = start_session.session_settings({"hosts": {"approved": []}}, Path("/x"),
+                                                  {"GH_CONFIG_DIR": "go-build", "HOME": "h", "GOCACHE": "go-build"})
+        self.assertTrue(Path(settings["env"]["GH_CONFIG_DIR"]).name.startswith("keyturn-gh-"))
+        self.assertNotIn("HOME", settings["env"])
+        self.assertTrue(settings["env"]["GOCACHE"].endswith("go-build"))
 
     def test_the_files_it_writes_are_private_and_odd_config_does_not_crash_it(self):
         (self.root / "keyturn").mkdir(exist_ok=True)
@@ -208,7 +234,7 @@ class StartSessionTest(unittest.TestCase):
 
     def test_readme_hosts_reads_only_its_section(self):
         text = "## Tools\n\n- `npm`: x\n\n## Network hosts\n\n- `registry.npmjs.org`: npm\n- `not a host`: x\n\n## Other\n\n- `b.example.com`\n"
-        self.assertEqual(start_session.readme_hosts(text), ["registry.npmjs.org"])
+        self.assertEqual(check_settings.readme_hosts(text), ["registry.npmjs.org"])
 
     def test_platforms(self):
         with mock.patch.object(start_session.platform, "system", return_value="Windows"):
