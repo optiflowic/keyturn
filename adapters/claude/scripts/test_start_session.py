@@ -101,7 +101,7 @@ class StartSessionTest(unittest.TestCase):
         box = settings["sandbox"]
         self.assertIs(box["enabled"], True)
         self.assertIs(box["network"]["strictAllowlist"], True)
-        self.assertEqual(box["filesystem"]["allowWrite"], [str(self.home / ".cache" / "keyturn-gate")])
+        self.assertEqual(box["filesystem"]["allowWrite"], [str((self.home / ".cache" / "keyturn-gate").resolve())])
         self.assertTrue((self.home / ".cache" / "keyturn-gate").is_dir())
         gh = Path(settings["env"]["GH_CONFIG_DIR"])
         self.assertTrue(gh.is_dir())
@@ -114,6 +114,15 @@ class StartSessionTest(unittest.TestCase):
         self.assertNotIn("a-token-value", json.dumps(settings))
         mode = next((self.home / ".keyturn" / "sessions").iterdir()).stat().st_mode & 0o777
         self.assertEqual(mode, 0o600)
+
+    def test_the_profiles_cache_variables_point_under_the_gate_s_cache(self):
+        self.commit_config([{"path": "api", "profile": "go"}])
+        self.answers = [True, True]
+        env = self.prepare()["env"]
+        session = self.home / ".cache" / "keyturn-gate" / "session"
+        self.assertEqual(env["GOCACHE"], str((session / "go-build").resolve()))
+        self.assertEqual(env["GOMODCACHE"], str((session / "go-mod").resolve()))
+        self.assertTrue((session / "go-build").is_dir())
 
     def test_without_gh_token_or_with_a_weakening_setting_it_stops(self):
         self.commit_config([])

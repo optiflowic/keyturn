@@ -14,8 +14,9 @@ Run it in a terminal of your own, from the root of the project's repository. It:
   file under ~/.keyturn/sandbox/, which no agent can write (ADR 0137), and asks only about what it has no answer for
   (`--ask-again` asks again about what you declined);
 - writes the session's settings file under ~/.keyturn/sessions/ from environment-settings.json, the approved hosts and
-  socket, the gate's cache folder as this machine resolves it (ADR 0138), an empty `gh` configuration folder (ADR 0136),
-  and, on macOS, the system's certificate file for `gh` (ADR 0133);
+  socket, the gate's cache folder as this machine resolves it (ADR 0138), the project's profiles' cache variables set to
+  folders under it (ADR 0141), an empty `gh` configuration folder (ADR 0136), and, on macOS, the system's certificate file
+  for `gh` (ADR 0133);
 - then runs `claude --settings <that file>`, with the options after `--` (for example `--plugin-dir <path>`), and the
   environment it was started with, `GH_TOKEN` included.
 
@@ -142,6 +143,27 @@ def profile_hosts(root: Path) -> list[tuple[str, str]]:
     return found
 
 
+def profile_caches(root: Path) -> dict[str, str]:
+    """The cache variables (name: folder) of the project's parts' profiles, read at HEAD, so that the tools the agents run
+    in the sandbox keep their caches where sandboxed commands may write (ADR 0141)."""
+    text = git_show(root, "keyturn/config.json")
+    try:
+        parts = json.loads(text).get("parts", []) if text else []
+    except ValueError:
+        raise Stop("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
+    plugin = Path(__file__).resolve().parents[3]
+    caches: dict[str, str] = {}
+    for name in sorted({part.get("profile") for part in parts if isinstance(part, dict)} - {None}):
+        profile = plugin / "profiles" / str(name) / "profile.json"
+        if not (isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) and profile.is_file()):
+            continue
+        data = check_settings.read_json(profile) or {}
+        for variable, folder in (data.get("caches") or {}).items():
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(folder)):
+                caches[variable] = str(folder)
+    return caches
+
+
 def readme_hosts(text: str) -> list[str]:
     """The hosts listed (`- \\`host\\`: ...`) in a profile README's "Network hosts" section."""
     hosts, inside = [], False
@@ -201,7 +223,7 @@ def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
     sandbox["docker_socket"] = {"path": socket, "task": task, "approved": ask(SOCKET_QUESTION.format(socket=socket))}
 
 
-def session_settings(sandbox: dict, settings_path: Path) -> dict:
+def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] | None = None) -> dict:
     data = check_settings.read_json(check_settings.ENVIRONMENT)
     if data is None:
         raise Stop(f"{check_settings.ENVIRONMENT} is missing: reinstall the keyturn plugin")
@@ -223,6 +245,10 @@ def session_settings(sandbox: dict, settings_path: Path) -> dict:
     cache.mkdir(parents=True, exist_ok=True)
     cache = cache.resolve()  # the sandbox matches the path as the system resolves it (on macOS, /tmp is /private/tmp)
     box.setdefault("filesystem", {})["allowWrite"] = [str(cache)]
+    for variable, folder in (caches or {}).items():
+        # Apart from the gate's own folders, which the gate's checks use (ADR 0141).
+        (cache / "session" / folder).mkdir(parents=True, exist_ok=True)
+        env[variable] = str(cache / "session" / folder)
     return data
 
 
@@ -238,7 +264,7 @@ def prepare(root: Path, ask_again: bool) -> Path:
     approve(sandbox, root, ask_again)
     write_private(sandbox_path, sandbox)
     settings_path = keyturn_folder() / "sessions" / f"{key}.settings.json"
-    settings = session_settings(sandbox, settings_path)
+    settings = session_settings(sandbox, settings_path, profile_caches(root))
     problems = [f"deny rule {rule} is missing from permissions.deny of your user or project settings"
                 for rule in check_settings.missing_rules(root, Path.home())]
     problems += check_settings.static_problems(root, Path.home(), settings, settings_path)
