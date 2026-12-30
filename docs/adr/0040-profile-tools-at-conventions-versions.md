@@ -1,6 +1,6 @@
 # 0040. The gate keeps a profile's tools at the versions `conventions` installed
 
-- Status: accepted
+- Status: accepted; which profile `pinned` is read from superseded by [0131](0131-the-gate-reads-a-project-s-own-profile-at-the-reference-commit.md) for a project's own profile (the one at the reference commit)
 - Date: 2026-11-22
 
 ## Context
