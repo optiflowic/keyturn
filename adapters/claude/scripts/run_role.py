@@ -106,7 +106,7 @@ SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # The resume line of a step done again after a secret was found in its earlier run (resume's maintainer-decisions.md,
 # ADR 0130): it names the kind and the file, never the value.
 SECRET_REDO_STEP = re.compile(r"- \S+: resumed: in ([a-z-]+), from commit `[0-9a-f]{7,40}`")
-SECRET_REDO = re.compile(r" \(redo after a secret was found, by the maintainer's decision: ([^`<>()]+)\)")
+SECRET_REDO = re.compile(r" \(redo after a secret was found, by the maintainer's decision: ([^`<>]+?)\)(?= \(|$)")
 SECRET_REDO_NOTE = """- Why this step runs again: the maintainer discarded its earlier run's commits, which held a secret, and revoked it:
 {found}
   Write no secret's value, and no value that looks like a real one, into a file, a commit message, or what you print.
@@ -495,7 +495,10 @@ def scan_lines(task: str, base: str, head: str, others: list) -> list:
     if any(isinstance(check, dict) and check.get("check") == "secrets" and check.get("part") is None
            and not check.get("passed") for check in record.get("checks", [])):
         # deliver stops at a FAIL secrets line from any gate run, and never hands it to a role (ADR 0130)
-        raise NotNow("gate: FAIL secrets: a secret is in the range; deliver stops for the maintainer")
+        found = "; ".join(str(detail) for check in record.get("checks", []) if isinstance(check, dict)
+                          and check.get("check") == "secrets" and check.get("part") is None
+                          for detail in check.get("details") or [])
+        raise NotNow(f"gate: FAIL secrets: {found[:2000]}; deliver stops for the maintainer")
     return lines
 
 

@@ -1557,6 +1557,13 @@ class SecretScanTest(unittest.TestCase):
         self.assertIn("FAIL secrets: github-pat in app/src/old.py:1", result.stdout)
         self.assertNotIn(token, result.stdout + result.stderr)
 
+    def test_a_local_attribute_does_not_hide_a_binary_file(self):
+        (self.root / "app/src/blob.txt").write_bytes(b"text\0more")
+        (self.root / ".git/info").mkdir(exist_ok=True)
+        (self.root / ".git/info/attributes").write_text("*.txt diff\n", encoding="utf-8")
+        self.commit("a file with a NUL byte")
+        self.assertIn("NOT SCANNED: secrets in 1 binary files: app/src/blob.txt", self.gate().stdout)
+
     def test_the_history_scan_passes_a_clean_history(self):
         result = subprocess.run([sys.executable, str(GATE), "--secrets-history"], cwd=self.root, env=self.env,
                                 capture_output=True, text=True)
@@ -1580,8 +1587,9 @@ class SecretScanTest(unittest.TestCase):
         scanner = Path(self.tmp.name) / "scanner"
         gate = load_gate()
         binary = gate.install_scanner("betterleaks", gate.load_pin("betterleaks"), Path(SCANNERS.name), scanner)
-        subprocess.run([str(binary), "git", "--redact", "--silent", "--no-allow-signatures", "-o", str(report),
+        direct = subprocess.run([str(binary), "git", "--redact", "--silent", "--no-allow-signatures", "-o", str(report),
                         f"--revision={self.base}..HEAD", str(self.root)], capture_output=True, env={"PATH": os.defpath})
+        self.assertEqual(direct.returncode, 1, direct.stderr)  # the planted finding
         fingerprint = json.loads(report.read_text(encoding="utf-8"))["findings"][0]["match"]["fingerprint"]
         allow_all = '[extend]\nuseDefault = true\n[[allowlists]]\npaths = [".*"]\n'
         for name in (".betterleaks.toml", ".gitleaks.toml", "app/.betterleaks.toml"):
@@ -1601,8 +1609,9 @@ class SecretScanTest(unittest.TestCase):
         scanner = Path(self.tmp.name) / "scanner"
         binary = gate.install_scanner("betterleaks", gate.load_pin("betterleaks"), Path(SCANNERS.name), scanner)
         report = Path(self.tmp.name) / "report.json"
-        subprocess.run([str(binary), "git", "--redact", "--silent", "-o", str(report), f"--revision={self.base}..HEAD",
+        direct = subprocess.run([str(binary), "git", "--redact", "--silent", "-o", str(report), f"--revision={self.base}..HEAD",
                         str(self.root)], capture_output=True, env={"PATH": os.defpath})
+        self.assertEqual(direct.returncode, 1, direct.stderr)  # the planted finding
         fingerprint = json.loads(report.read_text(encoding="utf-8"))["findings"][0]["match"]["fingerprint"]
         self.git("reset", "-q", "--hard", self.base)
         self.put("keyturn/secret-scan-ignore.txt", fingerprint + "\n")

@@ -21,8 +21,8 @@ is asked of origin (`git ls-remote`). On a finding, or when the scan cannot fini
 maintainer runs next.
 
 Exit codes: 0 done; 1 the push or the pull request was refused (the message says why); 2 it could not run (a wrong
-branch, no origin, no default branch, no gh); 3 not pushed: a secret was found in a commit origin does not have yet, or
-the scan of those commits could not finish.
+branch, no origin, no default branch, no gh); 3 not pushed: a secret was found in a commit origin does not have yet; 4
+not pushed: the scan of those commits could not finish, so whether they hold a secret is not known.
 Needs Python 3.9 or later, Git, and, for open and ready, the GitHub CLI. Uses only the standard library.
 """
 
@@ -102,7 +102,7 @@ def load_gate():
     return module
 
 
-def scan_before_push(root: Path, task: str, branch: str) -> None:
+def scan_before_push(root: Path, task: str, branch: str, head: str) -> None:
     """Scan the commits origin does not have yet, with the fingerprints as they are where the task left the default
     branch, and refuse the push on a finding (SecretFound) or on a scan that could not finish (ScanIncomplete).
 
@@ -119,11 +119,12 @@ def scan_before_push(root: Path, task: str, branch: str) -> None:
         known = [sha for sha in remote.values() if run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], root).returncode == 0]
         if f"refs/heads/{default}" not in [ref for ref, sha in remote.items() if sha in known]:
             raise SetupError(f"this clone does not have origin's {default} at {remote[f'refs/heads/{default}'][:12]}: fetch first")
-        commits = git(root, "rev-list", "HEAD", "--not", *known).split()
+        commits = git(root, "rev-list", head, "--not", *known).split()
         if not commits:
             return
         gate = load_gate()
-        base = git(root, "merge-base", "HEAD", remote[f"refs/heads/{default}"])
+        base = git(root, "merge-base", head, remote[f"refs/heads/{default}"])
+        files, images = gate.binary_files(root, ["--no-walk", *commits])  # before the scan: a failure loses no finding
         with tempfile.TemporaryDirectory(prefix="keyturn-push-scan-") as folder:
             listed = Path(folder) / "commits.txt"
             listed.write_text("\n".join(commits) + "\n", encoding="utf-8")
@@ -131,17 +132,16 @@ def scan_before_push(root: Path, task: str, branch: str) -> None:
             scanner = gate.install_scanner(gate.SECRET_SCANNER, pin, gate.cache_folder(), Path(folder))
             findings = gate.scan_secrets(root, base, [f"--commit-list-file={listed}"], scanner, pin["version"], Path(folder),
                                          SCAN_TIMEOUT_SECONDS)
-            files, images = gate.binary_files(root, ["--no-walk", *commits])
     except SetupError as error:
-        raise ScanIncomplete(f"the secret scan before the push could not finish: {error}. Nothing was pushed. Fix the "
-                             f"cause and resume the task: its first push scans again. No secret was found, so nothing is "
-                             f"revoked or reset.") from None
+        raise ScanIncomplete(f"the secret scan before the push could not finish: {error}. Nothing was pushed. Whether "
+                             f"those commits hold a secret is not known until a scan finishes. Fix the cause and "
+                             f"resume the task: its first push scans again; reset nothing.") from None
     except Exception as error:  # the gate's SetupError, and anything else the scan raises: never a push
         problems = getattr(error, "problems", None)
         detail = "; ".join(problems) if isinstance(problems, list) else (str(error) or type(error).__name__)
-        raise ScanIncomplete(f"the secret scan before the push could not finish: {detail}. Nothing was pushed. Fix the "
-                             f"cause and resume the task: its first push scans again. No secret was found, so nothing is "
-                             f"revoked or reset.") from None
+        raise ScanIncomplete(f"the secret scan before the push could not finish: {detail}. Nothing was pushed. Whether "
+                             f"those commits hold a secret is not known until a scan finishes. Fix the cause and "
+                             f"resume the task: its first push scans again; reset nothing.") from None
     if files or images:
         print(f"not scanned for secrets: {len(files)} binary files{': ' + ', '.join(files) if files else ''}"
               f"{f'; {images} images in keyturn/client/evidence/' if images else ''}", file=sys.stderr)
@@ -227,18 +227,19 @@ def check_task(root: Path, task: str) -> str:
 
 def cmd_push(root: Path, task: str) -> None:
     branch = check_task(root, task)
-    scan_before_push(root, task, branch)
+    head = git(root, "rev-parse", "--verify", "HEAD^{commit}")  # one commit, scanned and pushed: never a later HEAD
+    scan_before_push(root, task, branch, head)
     # An explicit refspec without "+": only this branch, and Git refuses anything but a fast-forward.
     # No tags, no submodules, whatever the configuration says: only this branch.
     result = run(["git", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "push", "--no-verify",
-                  "--no-follow-tags", "--recurse-submodules=no", "origin", f"HEAD:refs/heads/{branch}"], root)
+                  "--no-follow-tags", "--recurse-submodules=no", "origin", f"{head}:refs/heads/{branch}"], root)
     if result.returncode != 0:
         message = f"the push of {branch} was refused: {result.stderr.strip()}"
         if re.search(r"non-fast-forward|fetch first|\[rejected\]", result.stderr):
             message += (f"; {branch} on origin has commits this branch does not have: the maintainer looks at them and "
                         "discards them (keyturn's github/README.md, \"When the task branch on origin moved\")")
         raise Refused(message)
-    print(f"pushed {branch} at {git(root, 'rev-parse', 'HEAD')[:12]}")
+    print(f"pushed {branch} at {head[:12]}")
 
 
 def gh(root: Path, *args: str) -> str:

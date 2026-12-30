@@ -147,6 +147,8 @@ class TaskBranchTest(unittest.TestCase):
         self.assertEqual(result.returncode, 4, result.stderr)
         self.assertIn("could not finish", result.stderr)
         self.assertNotIn("git reset", result.stderr)
+        self.assertIn("is not known", result.stderr)
+        self.assertNotIn("No secret was found", result.stderr)
         self.assertEqual(self.remote("refs/heads/task/delivery-1"), "")
 
     def test_a_secret_on_a_branch_not_on_origin_yet_gives_the_commands_to_start_again(self):

@@ -1150,10 +1150,32 @@ def binary_files(root: Path, revisions: list[str]) -> tuple[list[str], int]:
     """The files that a commit of `revisions` adds or changes and that Git takes for binary, so that the scanner gets no
     patch to read: named as not scanned, never passed (ADR 0130). The images of QA's evidence folders (by their file
     extension) are only counted; any other file there is named."""
-    output = git(root, "log", "--format=", "--numstat", "--no-renames", "--diff-filter=ACMRT", "-z", *revisions, "--")
-    files = sorted({entry.split("\t", 2)[2] for entry in output.split("\0")
-                    if entry.strip("\n").startswith("-\t-\t")} - {""})
-    files = [name.lstrip("\n") for name in files]
+    # Both ways a file can get no patch: Git's own judgment (with whatever attributes the clone has), and the bytes
+    # themselves (a NUL in the first 8000, as Git judges a file with no attribute), so that no local attribute file can
+    # hide one. Merges are compared with their first parent, as the scanner does.
+    common = ["--format=", "--no-renames", "--diff-filter=ACMRT", "--diff-merges=first-parent", "-z"]
+    output = git(root, "log", *common, "--numstat", *revisions, "--")
+    files = {entry.split("\t", 2)[2].lstrip("\n") for entry in output.split("\0")
+             if entry.strip("\n").startswith("-\t-\t")} - {""}
+    fields = git(root, "log", *common, "--raw", "--no-abbrev", *revisions, "--").split("\0")
+    blobs: dict[str, str] = {}
+    for index in range(0, len(fields) - 1, 2):
+        meta, name = fields[index].strip("\n").split(), fields[index + 1]
+        if len(meta) == 5 and meta[0].startswith(":") and not meta[1].startswith("160"):  # not a submodule
+            blobs.setdefault(meta[3], name)
+    if blobs:
+        batch = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"], capture_output=True, env=ENV,
+                               input="".join(f"{sha}\n" for sha in blobs).encode())
+        if batch.returncode != 0:
+            raise SetupError([f"git cat-file --batch: {batch.stderr.decode('utf-8', errors='replace').strip()}"])
+        data, at = batch.stdout, 0
+        for sha, name in blobs.items():
+            end = data.index(b"\n", at)
+            size = int(data[at:end].split()[2])
+            if b"\0" in data[end + 1:end + 1 + min(size, 8000)]:
+                files.add(name)
+            at = end + 1 + size + 1
+    files = sorted(files)
     evidence = [name for name in files if name.startswith("keyturn/client/evidence/")
                 and name.lower().endswith(EVIDENCE_IMAGES)]
     return [name for name in files if name not in evidence], len(evidence)
@@ -1705,6 +1727,9 @@ def secrets_history() -> int:
     except SetupError as error:
         for problem in error.problems:
             print(f"setup error: {problem}", file=sys.stderr)
+        return EXIT_SETUP
+    except Exception as error:  # a clear message, never a traceback
+        print(f"setup error: {SECRET_SCANNER} could not scan the history: {error}", file=sys.stderr)
         return EXIT_SETUP
     passed = f"{SECRET_SCANNER} {pin['version']}: no secret found"
     print(f"{'FAIL' if findings else 'PASS'} secrets: {'; '.join(findings) or passed}")

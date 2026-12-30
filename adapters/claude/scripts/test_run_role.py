@@ -298,6 +298,7 @@ class RunRoleTest(RoleCase):
                                  *self.review_args("security-review", "--task", "delivery-1"), env=env)
         self.assertEqual(code, 3, err)
         self.assertIn("FAIL secrets", err)
+        self.assertIn("github-pat in app/x.py:3 at aaaaaaaaaaaa", err)
 
     def test_security_review_gets_the_binary_files_the_secret_scan_could_not_read(self):
         scenario = self.good(transcript=[skill_message("security-review")])
@@ -621,6 +622,11 @@ class QaTest(RoleCase):
         self.commit_state(["started", redo.replace("in qa,", "in implement,")])
         self.assertEqual(self.qa()[0], 0)
         self.assertNotIn("Why this step runs again", self.seen()["stdin"])
+        # A path with parentheses is kept whole.
+        self.commit_state(["started", redo.replace("tests/e2e/login.spec.ts", "web/qa/(auth)/login.spec.ts")
+                           + " (unattended, as asked: wait for a usage reset in the open session)"])
+        self.assertEqual(self.qa()[0], 0)
+        self.assertIn("<found>\ngithub-pat in web/qa/(auth)/login.spec.ts\n</found>", self.seen()["stdin"])
         # Another suffix, and a later resume in the same step, keep it; a resume in another step ends it.
         self.commit_state(["started", redo.replace(")", ") (unattended, as asked: wait for a usage reset in the open session)"),
                            "resumed: in qa, from commit `def5678`"])

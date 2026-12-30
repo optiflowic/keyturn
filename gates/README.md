@@ -4,7 +4,7 @@
 
 ## The secret scan
 
-The same scan runs in two places: the gate's `secrets` check on the range, and `task_branch.py push` on every commit that `origin` does not have yet (asked of `origin` with `git ls-remote`, never read from the local remote-tracking refs), before it pushes them. A scan there that cannot finish exits 4: nothing was found or pushed, and the task resumes once its cause is fixed (keyturn's `github/README.md`, "Pushing and the pull request"). The push is where every role's commits and every state commit leave the machine, so no commit reaches `origin` unscanned.
+The same scan runs in two places: the gate's `secrets` check on the range, and `task_branch.py push` on every commit that `origin` does not have yet (asked of `origin` with `git ls-remote`, never read from the local remote-tracking refs), before it pushes them. A scan there that cannot finish exits 4: nothing was pushed, whether the commits hold a secret is not known until a scan finishes, and the task resumes once its cause is fixed, with nothing reset.md`, "Pushing and the pull request"). The push is where every role's commits and every state commit leave the machine, so no commit reaches `origin` unscanned.
 
 The `secrets` check runs [Betterleaks](https://github.com/betterleaks/betterleaks) over every commit of the range, with merges and commit messages, on every path of the repository: the gate gives it the pinned version's own rules without the filter that skips whole paths, which the gate writes from `betterleaks config show toml` on each run. It fails on any finding, and on a scan that did not finish or skipped something. Each finding is named by its rule, file, line, and commit, never by its value.
 
