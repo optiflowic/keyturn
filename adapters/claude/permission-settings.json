@@ -113,7 +113,8 @@
       "Read(~/.terraform.d/credentials.tfrc.json)",
       "Edit(~/.terraform.d/credentials.tfrc.json)",
       "Read(~/.claude/.credentials.json)",
-      "Edit(~/.claude/.credentials.json)"
+      "Edit(~/.claude/.credentials.json)",
+      "Edit(~/.keyturn/**)"
     ]
   }
 }

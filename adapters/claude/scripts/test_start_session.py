@@ -1,0 +1,190 @@
+"""Tests for start_session.py, with a temporary home and project, and `claude` stood in. No test starts Claude Code."""
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_settings  # noqa: E402
+import start_session  # noqa: E402
+
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+REAL_PLATFORM_PROBLEM = start_session.platform_problem
+
+
+class StartSessionTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.temp, ignore_errors=True)
+        self.home, self.root = self.temp / "home", self.temp / "project"
+        (self.home / ".claude").mkdir(parents=True)
+        self.root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.commit_config([{"path": "web", "profile": "react-spa"}])
+        rules = check_settings.required_rules()
+        (self.home / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"deny": rules}}), encoding="utf-8")
+        self.answers: list[bool] = []
+        self.questions: list[str] = []
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(GIT_ENV, GH_TOKEN="a-token-value", TMPDIR=str(self.temp / "tmp"))
+        self.env.pop("KEYTURN_USAGE_FILE", None)
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
+        (self.temp / "tmp").mkdir()
+        patches = [
+            mock.patch.object(Path, "home", return_value=self.home),
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.dict(check_settings.MANAGED, {}, clear=True),
+            mock.patch.object(check_settings, "gate_cache_folder", return_value=self.home / ".cache" / "keyturn-gate"),
+            mock.patch.object(start_session, "platform_problem", return_value=None),
+            mock.patch.object(start_session, "claude_problem", return_value=None),
+            mock.patch.object(start_session, "ask", side_effect=self.answer),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def git(self, *args: str) -> str:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")} | GIT_ENV
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+
+    def commit_config(self, parts: list) -> None:
+        (self.root / "keyturn").mkdir(exist_ok=True)
+        (self.root / "keyturn" / "config.json").write_text(json.dumps({"parts": parts}), encoding="utf-8")
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "config")
+
+    def answer(self, question: str) -> bool:
+        self.questions.append(question)
+        return self.answers.pop(0)
+
+    def prepare(self, ask_again: bool = False) -> dict:
+        path = start_session.prepare(self.root, ask_again)
+        self.assertEqual(path.parent, self.home / ".keyturn" / "sessions")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def sandbox_file(self) -> dict:
+        files = list((self.home / ".keyturn" / "sandbox").glob("*.json"))
+        self.assertEqual(len(files), 1)
+        return json.loads(files[0].read_text(encoding="utf-8"))
+
+    def test_the_profile_s_hosts_are_asked_once_and_kept(self):
+        hosts = start_session.readme_hosts((start_session.Path(start_session.__file__).resolve().parents[3]
+                                            / "profiles" / "react-spa" / "README.md").read_text(encoding="utf-8"))
+        self.assertTrue(hosts)
+        self.answers = [True] + [False] * (len(hosts) - 1)
+        settings = self.prepare()
+        self.assertEqual(len(self.questions), len(hosts))
+        self.assertIn(hosts[0], settings["sandbox"]["network"]["allowedDomains"])
+        for host in hosts[1:]:
+            self.assertNotIn(host, settings["sandbox"]["network"]["allowedDomains"])
+        self.assertEqual(self.sandbox_file()["hosts"], {"approved": hosts[:1], "declined": hosts[1:]})
+        self.questions = []
+        self.prepare()
+        self.assertEqual(self.questions, [])  # nothing asked again
+        self.answers = [True] * (len(hosts) - 1)
+        self.prepare(ask_again=True)
+        self.assertEqual(len(self.questions), len(hosts) - 1)
+
+    def test_the_session_settings(self):
+        self.commit_config([])
+        settings = self.prepare()
+        box = settings["sandbox"]
+        self.assertIs(box["enabled"], True)
+        self.assertIs(box["network"]["strictAllowlist"], True)
+        self.assertEqual(box["filesystem"]["allowWrite"], [str(self.home / ".cache" / "keyturn-gate")])
+        self.assertTrue((self.home / ".cache" / "keyturn-gate").is_dir())
+        gh = Path(settings["env"]["GH_CONFIG_DIR"])
+        self.assertTrue(gh.is_dir())
+        self.assertEqual(list(gh.iterdir()), [])
+        self.assertNotIn("allowUnixSockets", box["network"])
+        self.assertEqual(settings["env"][check_settings.SESSION_VARIABLE],
+                         str(next((self.home / ".keyturn" / "sessions").iterdir())))
+        if start_session.platform.system() == "Darwin":
+            self.assertEqual(settings["env"]["SSL_CERT_FILE"], "/etc/ssl/cert.pem")
+        self.assertNotIn("a-token-value", json.dumps(settings))
+        mode = next((self.home / ".keyturn" / "sessions").iterdir()).stat().st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+
+    def test_without_gh_token_or_with_a_weakening_setting_it_stops(self):
+        self.commit_config([])
+        with mock.patch.dict(os.environ, {"GH_TOKEN": ""}), self.assertRaises(start_session.Stop) as raised:
+            start_session.prepare(self.root, False)
+        self.assertIn("GH_TOKEN is not set", str(raised.exception))
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "settings.local.json").write_text(
+            json.dumps({"sandbox": {"excludedCommands": ["docker *"]}}), encoding="utf-8")
+        with self.assertRaises(start_session.Stop) as raised:
+            start_session.prepare(self.root, False)
+        self.assertIn("excludedCommands", str(raised.exception))
+        self.assertFalse((self.home / ".keyturn" / "sessions").exists())
+
+    def test_the_socket_is_asked_only_with_the_task_s_decision(self):
+        self.commit_config([])
+        self.git("switch", "-q", "-c", "task/t1")
+        state = self.root / "keyturn" / "internal" / "state"
+        state.mkdir(parents=True)
+        (state / "t1.md").write_text("# State\n\n## History\n\n- 2026-12-30T00:00Z: started\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "state")
+        with mock.patch.object(start_session, "docker_socket", return_value="/Users/x/.colima/docker.sock"), \
+                mock.patch.object(start_session.platform, "system", return_value="Darwin"):
+            self.assertNotIn("allowUnixSockets", self.prepare()["sandbox"]["network"])
+            (state / "t1.md").write_text("# State\n\n## History\n\n- 2026-12-30T00:00Z: started\n- 2026-12-30T01:00Z: "
+                                         "resumed: in conventions, from abc (Docker's socket opened, by the maintainer's "
+                                         "decision: the tests need PostgreSQL)\n", encoding="utf-8")
+            self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-am", "decision")
+            self.answers = [True]
+            settings = self.prepare()
+            self.assertEqual(settings["sandbox"]["network"]["allowUnixSockets"], ["/Users/x/.colima/docker.sock"])
+            self.assertIn("The sandbox then does almost nothing", self.questions[-1])
+            self.questions = []
+            self.prepare()
+            self.assertEqual(self.questions, [])
+
+    def test_a_sandbox_file_of_another_repository_stops_it(self):
+        self.commit_config([])
+        path = self.home / ".keyturn" / "sandbox" / f"{start_session.project_key(self.root)}.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"repository": "/elsewhere"}), encoding="utf-8")
+        with self.assertRaises(start_session.Stop):
+            start_session.prepare(self.root, False)
+
+    def test_main_starts_claude_with_the_settings_and_the_options_after_the_separator(self):
+        self.commit_config([])
+        with mock.patch.object(check_settings, "project_root", return_value=self.root), \
+                mock.patch.object(start_session.os, "execvp") as execvp, redirect_stderr(io.StringIO()):
+            start_session.main(["--", "--plugin-dir", "/p"])
+        command = execvp.call_args.args[1]
+        self.assertEqual(command[:2], ["claude", "--settings"])
+        self.assertEqual(command[3:], ["--plugin-dir", "/p"])
+
+    def test_a_question_outside_a_terminal_stops_it(self):
+        with mock.patch.object(start_session, "ask", side_effect=start_session.Stop("a question needs your answer")), \
+                self.assertRaises(start_session.Stop):
+            start_session.prepare(self.root, False)
+
+    def test_readme_hosts_reads_only_its_section(self):
+        text = "## Tools\n\n- `npm`: x\n\n## Network hosts\n\n- `registry.npmjs.org`: npm\n- `not a host`: x\n\n## Other\n\n- `b.example.com`\n"
+        self.assertEqual(start_session.readme_hosts(text), ["registry.npmjs.org"])
+
+    def test_platforms(self):
+        with mock.patch.object(start_session.platform, "system", return_value="Windows"):
+            self.assertIn("WSL 2", REAL_PLATFORM_PROBLEM() or "")
+        with mock.patch.object(start_session.platform, "system", return_value="Linux"), \
+                mock.patch.object(start_session.shutil, "which", return_value=None), \
+                mock.patch.object(start_session.Path, "read_text", return_value="Linux version 6 (microsoft-standard-WSL2)"):
+            self.assertIn("bubblewrap and socat", REAL_PLATFORM_PROBLEM() or "")
+
+
+if __name__ == "__main__":
+    unittest.main()

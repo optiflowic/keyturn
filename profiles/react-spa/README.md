@@ -48,6 +48,12 @@ Install them before the gate runs; it stops with exit code 2 and says how when o
 
 Any other development tool is an other tool: it needs the client's agreement through the design. That includes another E2E tool in place of Playwright, and Playwright used for anything but QA's E2E tests. The project template that `npm create vite` makes uses `oxlint` and TypeScript 7; with this profile, use ESLint and TypeScript 6 instead.
 
+## Network hosts
+
+The hosts this profile's tools reach, inside the agents' sandbox ([ADR 0133](../../docs/adr/0133-the-sandbox-s-network-allow-list-keyturn-s-hosts-and-the-project-s.md)). `start_session.py` asks the maintainer about each one, for a project with a part of this profile. Each was seen in use, a redirect target included:
+
+- `registry.npmjs.org`: npm's registry, for `npm ci` and `npm install`.
+
 ## Installing packages
 
 Every role installs packages without running their install scripts ([ADR 0055](../../docs/adr/0055-installs-skip-install-scripts.md)): pass `--ignore-scripts` to every npm command that installs or changes packages (`npm install`, `npm ci`, `npm update`, `npm uninstall`, `npm dedupe`, `npm audit fix`) (for example `npm install --save-exact --ignore-scripts <package>@<version>`, or `npm ci --ignore-scripts` in a fresh clone), whatever another document says, and never `npx`, `npm exec`, `npm create`, or `npm init <initializer>`, which download a package and run it. It skips each package's `preinstall`, `install`, and `postinstall` scripts, and the part's own lifecycle scripts in `package.json` (such as `prepare`). Vite, Vitest, and the profile's tools work without them, as the gate's setup shows.
