@@ -35,7 +35,9 @@ declares in "daemons", which are stopped at the end of the run (ADR 0126).
 
 In the log, each check that is a security scan has its kind in "scan" (secrets, sast, dependencies), for the security role.
 
-Then a VERSIONS line for the gate's own secret scanner, and one NOT SCANNED line per part whose profile has no check for a
+Then a VERSIONS line for the gate's own secret scanner, a NOT SCANNED line naming the binary files a commit of the range
+adds or changes, which the secret scan cannot read (the images of QA's evidence folders only counted), also in the log
+under "secrets_not_scanned", and one NOT SCANNED line per part whose profile has no check for a
 kind of security scan (sast, dependencies), also in the log under "not_scanned", and on the last line: a known gap, never
 a pass, which does not change the exit code (ADR 0104).
 
@@ -1070,14 +1072,15 @@ def scanner_config(binary: Path, folder: Path, env: dict[str, str], timeout: flo
     return config
 
 
-def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, temp: Path, timeout: float) -> Result:
-    """Scan every commit in the range, its patches, merges, and messages, over the whole repository (ADR 0130). Fail on
-    any finding. Never pass a scan that is not complete: an unexpected exit code, a line of the
-    scanner's log other than its count of findings (for example, content it skipped), or a report that does not say the
-    scan was complete, by this version, with as many findings as it lists: those stop the gate (exit 2), so that a
-    `FAIL secrets` line always means a secret was found. A finding is named, never shown."""
-    folder = temp / "secrets"
-    folder.mkdir()
+def scan_secrets(root: Path, ignore_at: str | None, target: list[str], binary: Path, version: str, temp: Path,
+                 timeout: float) -> list[str]:
+    """Run the pinned scanner on `target` (its `--revision` or `--commit-list-file` argument, or none for every commit),
+    with its patches, merges, and messages, over the whole repository (ADR 0130), and the maintainer's fingerprints as
+    they are at `ignore_at`. Return each finding, named by its rule, file, line, and commit, never shown. A scan that
+    is not complete raises SetupError: an unexpected exit code, a line of the scanner's log other than its count of
+    findings (for example, content it skipped), or a report that does not say the scan was complete, by this version,
+    with as many findings as it lists. The gate and `task_branch.py push` share it."""
+    folder = Path(tempfile.mkdtemp(prefix="secrets-", dir=temp))
     (folder / "home").mkdir()
     report = folder / "report.json"
     env = {**shared_env(), "HOME": str(folder / "home")}
@@ -1085,9 +1088,9 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
     if isinstance(config, str):
         raise SetupError([f"{SECRET_SCANNER} {version}: {config}"])
     command = [str(binary), "git", f"--config={config}", "--redact", "--silent", "--no-color", "--log-level=warn",
-               "--no-allow-signatures", "--git-max-blob-mib=0", "--include=merges,commit-messages",
-               f"--revision={base}..{head}", "-o", str(report)]
-    ignore = file_at(root, base, SECRET_IGNORE)
+               "--no-allow-signatures", "--git-max-blob-mib=0", "--include=merges,commit-messages", *target,
+               "-o", str(report)]
+    ignore = file_at(root, ignore_at, SECRET_IGNORE) if ignore_at is not None else None
     if ignore is not None:
         (folder / "ignore.txt").write_text(ignore, encoding="utf-8")
         command.append(f"--ignore-file={folder / 'ignore.txt'}")
@@ -1115,6 +1118,8 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
                     and isinstance(findings, list) and scan["num_findings"] == len(findings))
     except (OSError, ValueError, KeyError, TypeError):
         complete, findings = False, []
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)  # the report holds no value, but nothing of the scan is kept
     if process.returncode not in (0, 1) or not complete or (process.returncode == 1) != bool(findings):
         raise SetupError([f"{SECRET_SCANNER} exited {process.returncode} without a complete report"])
     details = []
@@ -1130,7 +1135,25 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
     details = sorted(set(details))
     if len(details) > 1:  # a long line can be cut where it is shown: the count says how many there are
         details.insert(0, f"{len(details)} findings")
+    return details
+
+
+def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, temp: Path, timeout: float) -> Result:
+    """The `secrets` check: every commit of the range, with the fingerprints at the base. A scan that is not complete
+    stops the gate (exit 2), so that a `FAIL secrets` line always means a secret was found."""
+    details = scan_secrets(root, base, [f"--revision={base}..{head}"], binary, version, temp, timeout)
     return Result("secrets", None, not details, details or [f"{SECRET_SCANNER} {version}: no secret found"], scan="secrets")
+
+
+def binary_files(root: Path, revisions: list[str]) -> tuple[list[str], int]:
+    """The files that a commit of `revisions` adds or changes and that Git takes for binary, so that the scanner gets no
+    patch to read: named as not scanned, never passed (ADR 0130). The images of QA's evidence folders are only counted."""
+    output = git(root, "log", "--format=", "--numstat", "--no-renames", "--diff-filter=ACMRT", "-z", *revisions, "--")
+    files = sorted({entry.split("\t", 2)[2] for entry in output.split("\0")
+                    if entry.strip("\n").startswith("-\t-\t")} - {""})
+    files = [name.lstrip("\n") for name in files]
+    evidence = [name for name in files if name.startswith("keyturn/client/evidence/")]
+    return [name for name in files if name not in evidence], len(evidence)
 
 
 def gap_where(gap: dict) -> str:
@@ -1612,7 +1635,7 @@ def vouched_version(root: Path, sha: str, state: str, commits: list[str], resolv
 
 
 def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
-         others_values: list[str], task: str | None = None) -> tuple[str, str, list[Result], list[dict], list[dict]]:
+         others_values: list[str], task: str | None = None) -> tuple[str, str, list[Result], list[dict], list[dict], dict]:
     root = repo_root()
     base, head = commit_of(root, base_rev), commit_of(root, head_rev)
     if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", base, head], env=ENV).returncode != 0:
@@ -1637,6 +1660,8 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             skip = set(others)
             results = [check_protected(changed_paths(root, base, head, skip), protected_patterns(parts, qa))]
             results.append(check_secrets(root, base, head, scanner, pin["version"], Path(temp), timeout))
+            files, images = binary_files(root, [f"{base}..{head}"])
+            unscanned = {"files": files, "evidence_images": images}
             results += check_suppressions(root, base, head, parts, others, documents, qa)
             results += check_pinned(root, *conventions_commit(root, base, head, others), head, parts, timeout)
             results += check_install_scripts(root, base, head, parts, others, trees)
@@ -1660,12 +1685,47 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
                     result.qa_only = False
         finally:
             trees.remove()
-    return base, head, results, versions, gaps
+    return base, head, results, versions, gaps, unscanned
+
+
+def secrets_history() -> int:
+    """Scan every commit the repository has, with the gate's own scanner, as the gate scans a range: for the history from
+    before keyturn, once, when it is set up (ADR 0130). Exit 0 when nothing is found, 1 on a finding, 2 when it cannot
+    finish."""
+    try:
+        root = repo_root()
+        with tempfile.TemporaryDirectory(prefix="keyturn-gate-") as temp:
+            pin = load_pin(SECRET_SCANNER)
+            scanner = install_scanner(SECRET_SCANNER, pin, cache_folder(), Path(temp))
+            findings = scan_secrets(root, None, [], scanner, pin["version"], Path(temp), 60 * 60)
+        files, images = binary_files(root, ["--all"])
+    except SetupError as error:
+        for problem in error.problems:
+            print(f"setup error: {problem}", file=sys.stderr)
+        return EXIT_SETUP
+    passed = f"{SECRET_SCANNER} {pin['version']}: no secret found"
+    print(f"{'FAIL' if findings else 'PASS'} secrets: {'; '.join(findings) or passed}")
+    if (line := unscanned_line({"files": files, "evidence_images": images})) is not None:
+        print(line)
+    return EXIT_FAIL if findings else EXIT_PASS
+
+
+def unscanned_line(unscanned: dict) -> str | None:
+    """The NOT SCANNED line of the files the secret scan could not read (ADR 0130), or None."""
+    parts = []
+    if unscanned["files"]:
+        parts.append(f"{len(unscanned['files'])} binary files: {', '.join(unscanned['files'])}")
+    if unscanned["evidence_images"]:
+        parts.append(f"{unscanned['evidence_images']} images in keyturn/client/evidence/")
+    return f"NOT SCANNED: secrets in {'; '.join(parts)}: Git gives no patch of a binary file" if parts else None
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run keyturn's gate on a Git range (ADR 0028).")
     where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--secrets-history", action="store_true",
+                       help="scan every commit of the repository for secrets, once, when keyturn is set up (ADR 0130), "
+                            "and nothing else")
     where.add_argument("--base", help="the commit the change started from")
     where.add_argument("--task", help="a task run by deliver: find the base and the other roles' commits from the branch and "
                                       "its state file, as in CI (ADR 0043); needs --default-branch")
@@ -1691,12 +1751,14 @@ def main() -> int:
     if args.evidence_task is not None and (args.task is not None or not TASK_RE.fullmatch(args.evidence_task)):
         parser.error("--evidence-task goes with --base, and is a task name (lowercase letters and digits with single hyphens)")
 
+    if args.secrets_history:
+        return secrets_history()
     try:
         base_rev, others = args.base, args.others
         if args.task is not None and args.default_branch is not None:  # the parser refuses --task without it
             base_rev, others = task_range(repo_root(), args.task, args.default_branch, args.head, args.documents_vouched)
         task = args.task if args.task is not None else args.evidence_task
-        base, head, results, versions, gaps = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)
+        base, head, results, versions, gaps, unscanned = gate(base_rev, args.head, args.profiles, args.timeout_minutes * 60, others, task)
     except SetupError as error:
         for problem in error.problems:
             print(f"setup error: {problem}", file=sys.stderr)
@@ -1713,13 +1775,17 @@ def main() -> int:
     for gap in gaps:
         print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for "
               "these, so they were not checked")
+    if (line := unscanned_line(unscanned)) is not None:
+        print(line)
     gap = "".join(f", not scanned{gap_where(g)}: {', '.join(g['kinds'])}" for g in gaps)
+    if unscanned["files"] or unscanned["evidence_images"]:
+        gap += f", not scanned: secrets in {len(unscanned['files']) + unscanned['evidence_images']} binary files"
     print(f"gate: {'passed' if passed else 'failed'}{gap} ({base[:12]}..{head[:12]})")
     if args.log is not None:
         record = {"base": base, "head": head, "passed": passed,
                   "checks": [{"check": r.check, "part": r.part, "passed": r.passed, "qa_only": r.qa_only, "scan": r.scan,
                               "details": r.details} for r in results],
-                  "versions": versions, "not_scanned": gaps}
+                  "versions": versions, "not_scanned": gaps, "secrets_not_scanned": unscanned}
         try:
             args.log.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         except OSError as error:

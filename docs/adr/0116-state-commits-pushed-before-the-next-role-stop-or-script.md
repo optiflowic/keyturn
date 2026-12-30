@@ -1,6 +1,6 @@
 # 0116. A state commit is pushed before the next role, stop, or script that needs `origin`, not right after it; `resume` leaves a newly recorded answer to that push
 
-- Status: accepted
+- Status: accepted; pushing a stop for a secret superseded by [0130](0130-the-gate-s-secret-scan-runs-betterleaks-over-every-commit-of-the-range.md)
 - Date: 2026-12-28
 - Supersedes: in [0041](0041-agents-push-task-branches-and-open-pull-requests.md), "`deliver` pushes the task branch after every state commit" (when it pushes); in [0044](0044-task-branch-and-pull-request-kept-in-step-with-origin.md), that `resume` pushes first whatever it finds, for the one case named below; in [0045](0045-deliver-posts-the-review-reports-on-the-pull-request.md), "after every state commit" (when `deliver` posts the reviews): after every push
 

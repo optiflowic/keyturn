@@ -31,6 +31,14 @@ FAKE_GH = textwrap.dedent("""\
 """)
 
 
+def fake_token() -> str:
+    """A GitHub-style token made when the test runs: never a real one, and never written in this file."""
+    import secrets
+    import string
+    alphabet = string.ascii_letters + string.digits
+    return "ghp" + "_" + "".join(secrets.choice(alphabet) for _ in range(36))
+
+
 class TaskBranchTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -103,6 +111,51 @@ class TaskBranchTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.remote("refs/heads/task/delivery-1"), self.git("rev-parse", "HEAD"))
         self.assertEqual(self.remote("refs/heads/main"), self.git("rev-parse", "main"))
+
+    def test_push_refuses_a_secret_in_a_commit_origin_does_not_have(self):
+        token = fake_token()
+        self.put("app/config.py", f'TOKEN = "{token}"\n')
+        secret = self.commit("feat: add the config")
+        self.put("app/config.py", "TOKEN = None\n")
+        self.commit("fix: take the token out")  # the earlier commit still holds it
+        result = self.run_script("push", "delivery-1")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(self.remote("refs/heads/task/delivery-1"), "")
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertIn(f"github-pat in app/config.py:1 at {secret[:12]}", result.stderr)
+        self.assertIn("Nothing was pushed", result.stderr)
+        self.assertIn("Revoke the secret first", result.stderr)
+        self.assertIn("git reset --hard refs/remotes/origin/task/delivery-1", result.stderr)
+
+    def test_push_scans_a_commit_message_and_a_state_commit(self):
+        token = fake_token()
+        self.put("keyturn/internal/state/delivery-1.md", "# Task state: delivery-1\n\n- noted\n")
+        self.commit(f"chore(state): record implement of delivery-1 with {token}")
+        result = self.run_script("push", "delivery-1")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertIn("in a commit message", result.stderr)
+
+    def test_push_scans_only_the_commits_origin_does_not_have(self):
+        token = fake_token()
+        self.put("old.py", f'TOKEN = "{token}"\n')
+        self.commit("feat: an old commit")
+        self.git("push", "-q", "origin", "HEAD:refs/heads/task/delivery-1")  # on origin already: the gate's to find
+        self.git("fetch", "-q", "origin")
+        self.put("new.py", "x = 1\n")
+        self.commit("feat: a new commit")
+        result = self.run_script("push", "delivery-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.remote("refs/heads/task/delivery-1"), self.git("rev-parse", "HEAD"))
+
+    def test_push_names_the_binary_files_it_cannot_scan(self):
+        (self.root / "data.bin").write_bytes(b"a\0b")
+        (self.root / "keyturn/client/evidence/delivery-1").mkdir(parents=True)
+        (self.root / "keyturn/client/evidence/delivery-1/s.png").write_bytes(b"x\0y")
+        self.commit("feat: add data")
+        result = self.run_script("push", "delivery-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("not scanned for secrets: 1 binary files: data.bin; 1 images in keyturn/client/evidence/", result.stderr)
 
     def test_push_from_another_branch_is_refused(self):
         self.git("switch", "-q", "main")

@@ -291,6 +291,17 @@ class RunRoleTest(RoleCase):
         self.assertEqual(args[args.index("--evidence-task") + 1], "delivery-1")
         self.assertEqual(args[args.index("--others") + 1], f"qa:{middle}")  # the developer's own commits are not others
 
+    def test_security_review_gets_the_binary_files_the_secret_scan_could_not_read(self):
+        scenario = self.good(transcript=[skill_message("security-review")])
+        env = self.fake_gate(0, [self.SECRETS_PASSED])
+        log = json.loads(Path(env["FAKE_GATE_LOG"]).read_text(encoding="utf-8"))
+        log["secrets_not_scanned"] = {"files": ["app/data.db"], "evidence_images": 2}
+        Path(env["FAKE_GATE_LOG"]).write_text(json.dumps(log), encoding="utf-8")
+        code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
+        self.assertEqual(code, 0, err)
+        self.assertIn("NOT SCANNED: secrets in 1 binary files: app/data.db; 2 images in keyturn/client/evidence/: "
+                      "Git gives no patch of a binary file", self.seen()["stdin"])
+
     def test_security_review_needs_its_task_and_a_gate_that_ran_its_secret_scan(self):
         scenario = self.good(transcript=[skill_message("security-review")])
         self.assertEqual(self.play(scenario, *self.review_args("security-review"))[0], 2)
@@ -588,6 +599,31 @@ class QaTest(RoleCase):
     def qa(self, *extra, scenario=None, env=None):
         return self.play(scenario or self.good_qa(), "qa", "--task", "delivery-1", "--base", self.commits[0], *extra,
                          env=env)
+
+    def test_a_step_done_again_after_a_secret_is_told_what_was_found(self):
+        redo = ("resumed: in qa, from commit `abc1234` (redo after a secret was found, by the maintainer's decision: "
+                "github-pat in tests/e2e/login.spec.ts)")
+        self.commit_state(["started", redo])
+        code, _, err = self.qa()
+        self.assertEqual(code, 0, err)
+        stdin = self.seen()["stdin"]
+        self.assertIn("Why this step runs again", stdin)
+        self.assertIn("<found>\ngithub-pat in tests/e2e/login.spec.ts\n</found>", stdin)
+        # Only the step the resume line names, and only while it is the newest resume line.
+        self.commit_state(["started", redo.replace("in qa,", "in implement,")])
+        self.assertEqual(self.qa()[0], 0)
+        self.assertNotIn("Why this step runs again", self.seen()["stdin"])
+        self.commit_state(["started", redo, "resumed: in qa, from commit `def5678`"])
+        self.assertEqual(self.qa()[0], 0)
+        self.assertNotIn("Why this step runs again", self.seen()["stdin"])
+
+    def test_a_review_done_again_after_a_secret_is_told_what_was_found(self):
+        self.commit_state(["resumed: in review, from commit `abc1234` (redo after a secret was found, by the "
+                           "maintainer's decision: aws-access-token in docs/setup.md)"])
+        self.commits = [self.commits[0], self.commits[1], self.git("rev-parse", "HEAD").stdout.strip()]
+        code, _, err = self.review(self.good())
+        self.assertEqual(code, 0, err)
+        self.assertIn("<found>\naws-access-token in docs/setup.md\n</found>", self.seen()["stdin"])
 
     def test_qa_takes_only_its_inputs(self):
         self.commit_state(["started"])

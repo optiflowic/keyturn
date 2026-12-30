@@ -103,6 +103,14 @@ SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The steps and records a commit on a task branch belongs to (the state file's "Commits").
 COMMIT_ROLES = ["spec", "design", "conventions", "implement", "qa", "security-review", "review", "deliver", "answer"]
 SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+# The resume line of a step done again after a secret was found in its earlier run (resume's maintainer-decisions.md,
+# ADR 0130): it names the kind and the file, never the value.
+SECRET_REDO = re.compile(r"- \S+: resumed: in ([a-z-]+), from commit `[0-9a-f]{7,40}` "
+                         r"\(redo after a secret was found, by the maintainer's decision: ([^`<>]+)\)")
+SECRET_REDO_NOTE = """- Why this step runs again: the maintainer discarded its earlier run's commits, which held a secret, and revoked it:
+{found}
+  Write no secret's value, and no value that looks like a real one, into a file, a commit message, or what you print.
+"""
 REVIEW_PROMPT = """\
 You run inside keyturn's `deliver`, as its `{role}` step. This is all you are given:
 - The range: `{base}..{head}`.
@@ -197,6 +205,20 @@ def commit(value: str, what: str) -> str:
     return value
 
 
+def secret_redo(role: str) -> str:
+    """The note for a step done again after a secret, when the newest resume line in the task's "History" (the task the
+    current branch is for) says so for this role's step; otherwise nothing."""
+    branch = git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+    task = branch.removeprefix("task/")
+    if branch == task or not TASK.fullmatch(task) or (text := state_text(task)) is None:
+        return ""
+    resumes = [line for line in section(text, "History") if ": resumed: " in line]
+    found = SECRET_REDO.fullmatch(resumes[-1]) if resumes else None
+    if found is None or found.group(1) != role:
+        return ""
+    return SECRET_REDO_NOTE.format(found=block("found", tool_lines([found.group(2)])))
+
+
 def review_prompt(role: str, skill: str, args: argparse.Namespace) -> str:
     """The prompt, written here from checked commits: the caller cannot add words of its own."""
     base, head = commit(args.base, "--base"), commit(args.head, "--head")
@@ -221,7 +243,7 @@ def review_prompt(role: str, skill: str, args: argparse.Namespace) -> str:
         gate_others = [given for given in args.other or [] if given.partition(":")[0] != "implement"]
         extra = SECURITY_EXTRA.format(scans=block("scans", tool_lines(scan_lines(args.task, base, head, gate_others))))
     text = REVIEW_PROMPT.format(role=role, base=base, head=head, others=", ".join(others) or "none",
-                                documents=documents, answer=answer, rerun=rerun, extra=extra)
+                                documents=documents, answer=answer, rerun=rerun, extra=extra + secret_redo(role))
     return f"/keyturn:{skill} {text}"
 
 
@@ -454,6 +476,14 @@ def scan_lines(task: str, base: str, head: str, others: list) -> list:
             kinds = ", ".join(str(kind) for kind in gap.get("kinds") or [])
             lines.append(f"NOT SCANNED [{gap.get('part')}]: {kinds}: the profile {gap.get('profile')} has no scan for "
                          "these, so they were not checked")
+    unscanned = record.get("secrets_not_scanned")
+    if isinstance(unscanned, dict):
+        files = [str(name) for name in unscanned.get("files") or []]
+        images = unscanned.get("evidence_images") or 0
+        parts = ([f"{len(files)} binary files: {', '.join(files)}"] if files else []) + \
+            ([f"{images} images in keyturn/client/evidence/"] if images else [])
+        if parts:
+            lines.append(f"NOT SCANNED: secrets in {'; '.join(parts)}: Git gives no patch of a binary file")
     if not any(isinstance(check, dict) and check.get("check") == "secrets" and check.get("part") is None
                and check.get("scan") == "secrets" for check in record.get("checks", [])):
         raise NotNow("gate: its log has no line of the secret scan")
@@ -595,6 +625,8 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
         sections.append(f"- The test report at `HEAD` comes from `{newest}`, which \"Commits\" does not list as yours: a "
                         "run that did not count, or that was not recorded. None of its results counts. Run every test "
                         "again, and write the report anew from this run; keep or change the tests as your skill says.")
+    if note := secret_redo("qa"):
+        sections.append(note.rstrip("\n"))
     if not sections:
         sections.append("- Nothing else: no gate lines, no acceptance, and no request.")
     return f"/keyturn:{skill} " + QA_PROMPT.format(task=task, head=head, base=base, sections="\n".join(sections))

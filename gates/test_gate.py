@@ -1530,6 +1530,38 @@ class SecretScanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("setup error: betterleaks did not scan everything: skipped Git content over a limit", result.stderr)
 
+    def test_a_binary_file_is_named_as_not_scanned_and_evidence_images_are_counted(self):
+        (self.root / "app/src/data.db").write_bytes(b"SQLite\0" + fake_token().encode())
+        evidence = self.root / "keyturn/client/evidence/t1"
+        evidence.mkdir(parents=True)
+        (evidence / "screen.png").write_bytes(b"\x89PNG\0\0")
+        self.commit("binary files")
+        log = Path(self.tmp.name) / "log.json"
+        result = self.gate("--log", str(log))  # QA's screenshot fails protected-paths here: no --others names it
+        self.assertIn("PASS secrets: betterleaks", result.stdout)
+        self.assertIn("NOT SCANNED: secrets in 1 binary files: app/src/data.db; 1 images in keyturn/client/evidence/: "
+                      "Git gives no patch of a binary file", result.stdout)
+        self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["secrets_not_scanned"],
+                         {"files": ["app/src/data.db"], "evidence_images": 1})
+
+    def test_the_history_scan_finds_a_secret_before_any_base_and_never_shows_it(self):
+        token = fake_token()
+        self.put("app/src/old.py", f'TOKEN = "{token}"\n')
+        self.commit("an old secret")
+        self.put("app/src/old.py", "TOKEN = None\n")
+        self.commit("take it out")
+        result = subprocess.run([sys.executable, str(GATE), "--secrets-history"], cwd=self.root, env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL secrets: github-pat in app/src/old.py:1", result.stdout)
+        self.assertNotIn(token, result.stdout + result.stderr)
+
+    def test_the_history_scan_passes_a_clean_history(self):
+        result = subprocess.run([sys.executable, str(GATE), "--secrets-history"], cwd=self.root, env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS secrets: betterleaks", result.stdout)
+
     def test_a_secret_already_at_the_base_is_not_the_range_s(self):
         self.put("app/src/old.py", f'TOKEN = "{fake_token()}"\n')
         self.base = self.commit("an old secret")
