@@ -27,7 +27,7 @@ By the maintainer's decision, keyturn no longer plans a list of its own profiles
 - **Where they live.** Each part's profile in `keyturn/internal/profiles/<name>/` (`profile.json` and `README.md`), named by `parts` in `keyturn/config.json`, and the conventions in `keyturn/internal/conventions.md`; all of them protected paths (#132).
 - **Made and grown.** `conventions` writes them from primary sources, with sources and dates, researches them again when the stack's versions change or the research is old, and grows them from what the deliveries find ([ADR 0128](../adr/0128-conventions-researched-from-primary-sources-and-grown.md); #135, #357, #358). Its choices are recorded in the project's ADRs ([ADR 0129](../adr/0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md)).
 - **The environment and the tools** are chosen once per project, with the client on one card, and fixed once `implement` starts (#133, #134).
-- **Checked.** A context that did not write the profile probes it for the ways around its checks, with a checklist that names no language (#353, #135). The maintainer approves the scanners' pins, and the client is informed (ADR 0120, rewritten in #339).
+- **Checked.** A context that did not write the profile probes it for the ways around its checks, with a checklist that names no language (#353, #135). The maintainer approves the scanners' pins, and the client is informed ([ADR 0120](../adr/0120-the-gate-installs-each-scanner-from-a-pinned-checked-release.md)).
 
 ## The two profiles in keyturn
 
