@@ -4,7 +4,7 @@
 
 ## The secret scan
 
-The same scan runs in two places: the gate's `secrets` check on the range, and `task_branch.py push` on every commit that `origin` does not have yet, before it pushes them (keyturn's `github/README.md`, "Pushing and the pull request"). The push is where every role's commits and every state commit leave the machine, so no commit reaches `origin` unscanned.
+The same scan runs in two places: the gate's `secrets` check on the range, and `task_branch.py push` on every commit that `origin` does not have yet (asked of `origin` with `git ls-remote`, never read from the local remote-tracking refs), before it pushes them. A scan there that cannot finish exits 4: nothing was found or pushed, and the task resumes once its cause is fixed (keyturn's `github/README.md`, "Pushing and the pull request"). The push is where every role's commits and every state commit leave the machine, so no commit reaches `origin` unscanned.
 
 The `secrets` check runs [Betterleaks](https://github.com/betterleaks/betterleaks) over every commit of the range, with merges and commit messages, on every path of the repository: the gate gives it the pinned version's own rules without the filter that skips whole paths, which the gate writes from `betterleaks config show toml` on each run. It fails on any finding, and on a scan that did not finish or skipped something. Each finding is named by its rule, file, line, and commit, never by its value.
 
@@ -30,10 +30,10 @@ A secret in any commit stays in that commit, even after a later commit removes i
 
 1. **Revokes the secret first**, at the service that issued it, and makes a new one if it is still needed. Do this even though nothing was pushed: the agents that ran the task, and their tool's logs, have read it.
 2. Finds where it is from the line `deliver` printed: the kind, the file, and the commit.
-3. Discards the local commits that `origin` does not have: `git reset --hard refs/remotes/origin/task/<task>`. That takes away the commits with the secret, and the stop.
+3. Discards the local commits that `origin` does not have: `git fetch origin`, then `git reset --hard refs/remotes/origin/task/<task>`. That takes away the commits with the secret, and the stop.
 4. Resumes the task, telling `resume` the kind and the file (never the value). `resume` records it, and `deliver` does again, from what `origin` has, the step whose run held the secret; the role that runs it is told what was found, and why its earlier run was discarded.
 
-When `task/<task>` is not on `origin` yet (its first push was refused), the task starts again on a new branch instead. When the secret is on `origin` already (the gate fails on it in CI), the maintainer closes the task, and the work starts again as a new task: a pushed branch is never rewritten.
+When `task/<task>` is not on `origin` yet (its first push was refused), the task starts again instead: `git switch <the default branch>`, `git branch -D task/<task>`, and start the task again. When the secret is on `origin` already (the gate fails on it in CI, or on a commit that is on `origin`), the maintainer closes the task, and the work starts again as a new task: a pushed branch is never rewritten.
 
 ### Letting a finding through
 
@@ -53,7 +53,7 @@ A test's fixed credentials ([ADR 0088](../docs/adr/0088-credentials-kept-from-ag
 - A secret of a kind that no rule of the pinned version knows, and a value split up or encoded so that no rule matches it.
 - What a rule leaves out on purpose: Betterleaks's generic rules (such as `generic-api-key` and `generic-password`) skip some values by what their line looks like, and a few of them by the kind of file. The gate takes out only the filter that skips whole paths before any rule runs (for example, `node_modules/`, `vendor/`, images, and lock files).
 - A secret in a file's name, or in an author's or committer's name or email.
-- A secret in a file that Git takes for binary (a NUL byte near its start, as in images, fonts, databases, and UTF-16 text): Betterleaks reads the commits' patches, and Git gives none for such a file. Such a file does not fail the gate: the gate names it in a `NOT SCANNED: secrets in ...` line and in the log (`secrets_not_scanned`), which `security-review` gets, and the push names it on its output. The images in `keyturn/client/evidence/`, QA's screenshots, are only counted.
+- A secret in a file that Git takes for binary (a NUL byte near its start, as in images, fonts, databases, and UTF-16 text): Betterleaks reads the commits' patches, and Git gives none for such a file. Such a file does not fail the gate: the gate names it in a `NOT SCANNED: secrets in ...` line and in the log (`secrets_not_scanned`), which `security-review` gets, and the push names it on its output. The images in `keyturn/client/evidence/` (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`), QA's screenshots, are only counted; any other binary file there is named.
 - What Git LFS keeps on its server: only the pointer is committed and scanned.
 - An archive nested deeper than the scanner goes (8 levels), or encrypted.
 - The history before the base: an earlier task's gate checked its own range, and the history from before keyturn is scanned once, by hand, when keyturn is set up ("Scanning the history once", below).

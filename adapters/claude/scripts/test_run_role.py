@@ -270,19 +270,19 @@ class RunRoleTest(RoleCase):
 
     def test_security_review_gets_the_gate_s_scan_results_from_a_gate_it_runs_itself(self):
         scenario = self.good(transcript=[skill_message("security-review")])
-        failing = {"check": "secrets", "part": None, "passed": False, "qa_only": False, "scan": "secrets",
-                   "details": ["github-pat in app/x.py:3 at aaaaaaaaaaaa"]}
-        sast = {"check": "sast-scan", "part": "app", "passed": True, "qa_only": False, "scan": "sast", "details": []}
+        failing = {"check": "sast-scan", "part": "app", "passed": False, "qa_only": False, "scan": "sast",
+                   "details": ["G101 in app/x.go:3"]}
+        sast = dict(self.SECRETS_PASSED)
         build = {"check": "build", "part": "app", "passed": True, "qa_only": False, "scan": None, "details": []}
         gap = {"part": "app", "profile": "fake", "kinds": ["dependencies"]}
         base, middle, head = self.commits
-        env = self.fake_gate(1, [failing, build, sast], [gap])
+        env = self.fake_gate(1, [sast, build, failing], [gap])
         code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1",
                                                              "--other", f"implement:{middle}", "--other", f"qa:{middle}"),
                                  env=env)
         self.assertEqual(code, 0, err)
         stdin = self.seen()["stdin"]
-        self.assertIn("<scans>\nFAIL secrets: github-pat in app/x.py:3 at aaaaaaaaaaaa\nPASS sast-scan [app]: ok\n"
+        self.assertIn("<scans>\nPASS secrets: betterleaks 2.0.3: no secret found\nFAIL sast-scan [app]: G101 in app/x.go:3\n"
                       "NOT SCANNED [app]: dependencies: the profile fake has no scan for these, so they were not checked\n"
                       "</scans>", stdin)
         self.assertNotIn("build", stdin.split("<scans>")[1])
@@ -290,6 +290,14 @@ class RunRoleTest(RoleCase):
         self.assertEqual(args[args.index("--base") + 1:args.index("--base") + 4], [base, "--head", head])
         self.assertEqual(args[args.index("--evidence-task") + 1], "delivery-1")
         self.assertEqual(args[args.index("--others") + 1], f"qa:{middle}")  # the developer's own commits are not others
+
+    def test_security_review_does_not_start_when_its_gate_finds_a_secret(self):
+        failing = dict(self.SECRETS_PASSED, passed=False, details=["github-pat in app/x.py:3 at aaaaaaaaaaaa"])
+        env = self.fake_gate(1, [failing])
+        code, _, err = self.play(self.good(transcript=[skill_message("security-review")]),
+                                 *self.review_args("security-review", "--task", "delivery-1"), env=env)
+        self.assertEqual(code, 3, err)
+        self.assertIn("FAIL secrets", err)
 
     def test_security_review_gets_the_binary_files_the_secret_scan_could_not_read(self):
         scenario = self.good(transcript=[skill_message("security-review")])
@@ -613,7 +621,13 @@ class QaTest(RoleCase):
         self.commit_state(["started", redo.replace("in qa,", "in implement,")])
         self.assertEqual(self.qa()[0], 0)
         self.assertNotIn("Why this step runs again", self.seen()["stdin"])
-        self.commit_state(["started", redo, "resumed: in qa, from commit `def5678`"])
+        # Another suffix, and a later resume in the same step, keep it; a resume in another step ends it.
+        self.commit_state(["started", redo.replace(")", ") (unattended, as asked: wait for a usage reset in the open session)"),
+                           "resumed: in qa, from commit `def5678`"])
+        self.assertEqual(self.qa()[0], 0)
+        self.assertIn("<found>\ngithub-pat in tests/e2e/login.spec.ts\n</found>", self.seen()["stdin"])
+        self.commit_state(["started", redo, "resumed: in implement, from commit `def5678`",
+                           "resumed: in qa, from commit `aaa5678`"])
         self.assertEqual(self.qa()[0], 0)
         self.assertNotIn("Why this step runs again", self.seen()["stdin"])
 

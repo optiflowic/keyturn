@@ -944,6 +944,7 @@ SCANNERS_FILE = Path(__file__).with_name("scanners.json")
 SECRET_SCANNER = "betterleaks"
 # The fingerprints of findings the maintainer lets through (ADR 0130): read at the base, and protected for every role,
 # `conventions` too, as a profile's `scan_ignores` (ADR 0104).
+EVIDENCE_IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 SECRET_IGNORE = "keyturn/secret-scan-ignore.txt"
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 # The one line of the scanner's log that is not a problem: how many findings it wrote to its report.
@@ -1147,12 +1148,14 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
 
 def binary_files(root: Path, revisions: list[str]) -> tuple[list[str], int]:
     """The files that a commit of `revisions` adds or changes and that Git takes for binary, so that the scanner gets no
-    patch to read: named as not scanned, never passed (ADR 0130). The images of QA's evidence folders are only counted."""
+    patch to read: named as not scanned, never passed (ADR 0130). The images of QA's evidence folders (by their file
+    extension) are only counted; any other file there is named."""
     output = git(root, "log", "--format=", "--numstat", "--no-renames", "--diff-filter=ACMRT", "-z", *revisions, "--")
     files = sorted({entry.split("\t", 2)[2] for entry in output.split("\0")
                     if entry.strip("\n").startswith("-\t-\t")} - {""})
     files = [name.lstrip("\n") for name in files]
-    evidence = [name for name in files if name.startswith("keyturn/client/evidence/")]
+    evidence = [name for name in files if name.startswith("keyturn/client/evidence/")
+                and name.lower().endswith(EVIDENCE_IMAGES)]
     return [name for name in files if name not in evidence], len(evidence)
 
 

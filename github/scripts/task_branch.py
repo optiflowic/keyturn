@@ -16,8 +16,9 @@ report's first two sections (its summary and what the client needs to do) and li
 branch; the files stay the source of truth.
 
 Before it pushes, `push` scans every commit that origin does not have yet with the gate's own secret scanner, the same
-way and with the same fingerprints as the gate (ADR 0130): every role's commits and the state commits. On a finding, or
-when the scan cannot finish, it pushes nothing, and prints what the maintainer runs next.
+way and with the same fingerprints as the gate (ADR 0130): every role's commits and the state commits. What origin has
+is asked of origin (`git ls-remote`). On a finding, or when the scan cannot finish, it pushes nothing, and prints what the
+maintainer runs next.
 
 Exit codes: 0 done; 1 the push or the pull request was refused (the message says why); 2 it could not run (a wrong
 branch, no origin, no default branch, no gh); 3 not pushed: a secret was found in a commit origin does not have yet, or
@@ -50,7 +51,7 @@ DOCUMENTS = [
 # client's language): "Summary" and "What you need to do".
 REPORT = "keyturn/client/delivery-report.md"
 REPORT_SECTIONS = 2
-EXIT_DONE, EXIT_REFUSED, EXIT_SETUP, EXIT_SECRET = 0, 1, 2, 3
+EXIT_DONE, EXIT_REFUSED, EXIT_SETUP, EXIT_SECRET, EXIT_SCAN = 0, 1, 2, 3, 4
 GATE = Path(__file__).resolve().parent.parent.parent / "gates" / "gate.py"
 SCAN_TIMEOUT_SECONDS = 30 * 60
 # The variables that would point git at another repository, or gh at another repository or host, are dropped; the ones
@@ -80,6 +81,10 @@ class SecretFound(Exception):
     pass
 
 
+class ScanIncomplete(Exception):
+    pass
+
+
 def load_gate():
     """The gate's module, for its secret scan: one scanner, pinned and installed in one place (ADR 0120, ADR 0130)."""
     import importlib.machinery
@@ -98,40 +103,62 @@ def load_gate():
 
 
 def scan_before_push(root: Path, task: str, branch: str) -> None:
-    """Scan the commits origin does not have yet (as far as this clone knows: a stale remote-tracking branch only makes
-    it scan more), with the fingerprints as they are where the task left the default branch, and refuse the push on a
-    finding or on a scan that could not finish."""
-    commits = git(root, "rev-list", "HEAD", "--not", "--remotes=origin").split()
-    if not commits:
-        return
-    gate = load_gate()
-    base = git(root, "merge-base", "HEAD", f"refs/remotes/origin/{default_branch(root)}")
-    with tempfile.TemporaryDirectory(prefix="keyturn-push-scan-") as folder:
-        listed = Path(folder) / "commits.txt"
-        listed.write_text("\n".join(commits) + "\n", encoding="utf-8")
-        try:
+    """Scan the commits origin does not have yet, with the fingerprints as they are where the task left the default
+    branch, and refuse the push on a finding (SecretFound) or on a scan that could not finish (ScanIncomplete).
+
+    What origin has is asked of origin itself (`git ls-remote`), never read from the remote-tracking refs, which any
+    process on this machine can move to hide a commit from the scan."""
+    try:
+        default = default_branch(root)
+        heads = run(["git", "ls-remote", "origin", f"refs/heads/{branch}", f"refs/heads/{default}"], root)
+        if heads.returncode != 0:
+            raise SetupError(f"cannot ask origin for its branches: {heads.stderr.strip() or 'git ls-remote failed'}")
+        remote = {line.split()[1]: line.split()[0] for line in heads.stdout.splitlines() if len(line.split()) == 2}
+        if f"refs/heads/{default}" not in remote:
+            raise SetupError(f"origin has no {default} branch")
+        known = [sha for sha in remote.values() if run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], root).returncode == 0]
+        if f"refs/heads/{default}" not in [ref for ref, sha in remote.items() if sha in known]:
+            raise SetupError(f"this clone does not have origin's {default} at {remote[f'refs/heads/{default}'][:12]}: fetch first")
+        commits = git(root, "rev-list", "HEAD", "--not", *known).split()
+        if not commits:
+            return
+        gate = load_gate()
+        base = git(root, "merge-base", "HEAD", remote[f"refs/heads/{default}"])
+        with tempfile.TemporaryDirectory(prefix="keyturn-push-scan-") as folder:
+            listed = Path(folder) / "commits.txt"
+            listed.write_text("\n".join(commits) + "\n", encoding="utf-8")
             pin = gate.load_pin(gate.SECRET_SCANNER)
             scanner = gate.install_scanner(gate.SECRET_SCANNER, pin, gate.cache_folder(), Path(folder))
             findings = gate.scan_secrets(root, base, [f"--commit-list-file={listed}"], scanner, pin["version"], Path(folder),
                                          SCAN_TIMEOUT_SECONDS)
-        except gate.SetupError as error:
-            raise SecretFound(f"the secret scan of the {len(commits)} commits origin does not have could not finish: "
-                              f"{'; '.join(error.problems)}. Nothing was pushed. " + next_steps(branch, found=False)) from None
-    files, images = gate.binary_files(root, ["--no-walk", *commits])
+            files, images = gate.binary_files(root, ["--no-walk", *commits])
+    except SetupError as error:
+        raise ScanIncomplete(f"the secret scan before the push could not finish: {error}. Nothing was pushed. Fix the "
+                             f"cause and resume the task: its first push scans again. No secret was found, so nothing is "
+                             f"revoked or reset.") from None
+    except Exception as error:  # the gate's SetupError, and anything else the scan raises: never a push
+        problems = getattr(error, "problems", None)
+        detail = "; ".join(problems) if isinstance(problems, list) else (str(error) or type(error).__name__)
+        raise ScanIncomplete(f"the secret scan before the push could not finish: {detail}. Nothing was pushed. Fix the "
+                             f"cause and resume the task: its first push scans again. No secret was found, so nothing is "
+                             f"revoked or reset.") from None
     if files or images:
         print(f"not scanned for secrets: {len(files)} binary files{': ' + ', '.join(files) if files else ''}"
               f"{f'; {images} images in keyturn/client/evidence/' if images else ''}", file=sys.stderr)
     if findings:
+        on_origin = f"refs/heads/{branch}" in remote
         raise SecretFound(f"a secret is in a commit origin does not have: {'; '.join(findings)}. Nothing was pushed. "
-                          + next_steps(branch, found=True))
+                          + next_steps(task, branch, default, on_origin))
 
 
-def next_steps(branch: str, found: bool) -> str:
+def next_steps(task: str, branch: str, default: str, on_origin: bool) -> str:
     """What the maintainer runs, in their own terminal, as gates/README.md says ("After a finding")."""
-    first = "Revoke the secret first. " if found else ""
-    return (f"{first}If {branch} is on origin: git reset --hard refs/remotes/origin/{branch}, then resume the task, "
-            f"which does the step again from what origin has. If it is not on origin yet: start the task again on a new "
-            f"branch.")
+    if on_origin:
+        return (f"Revoke the secret first. Then run: git reset --hard refs/remotes/origin/{branch} (after git fetch "
+                f"origin), and resume the task {task}, telling resume the kind and the file named above (never the "
+                f"value), so that the step whose run held the secret is done again from what origin has.")
+    return (f"Revoke the secret first. {branch} is not on origin yet, so the task starts again: run git switch {default} "
+            f"and git branch -D {branch}, then start the task {task} again.")
 
 
 def run(args: list[str], root: Path | None = None) -> subprocess.CompletedProcess:
@@ -420,6 +447,9 @@ def main() -> int:
     except SecretFound as error:
         print(f"not pushed: {error}", file=sys.stderr)
         return EXIT_SECRET
+    except ScanIncomplete as error:
+        print(f"not pushed: {error}", file=sys.stderr)
+        return EXIT_SCAN
     return EXIT_DONE
 
 

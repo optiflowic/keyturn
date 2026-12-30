@@ -1535,14 +1535,15 @@ class SecretScanTest(unittest.TestCase):
         evidence = self.root / "keyturn/client/evidence/t1"
         evidence.mkdir(parents=True)
         (evidence / "screen.png").write_bytes(b"\x89PNG\0\0")
+        (evidence / "notes.txt").write_bytes("note".encode("utf-16"))  # not an image: named
         self.commit("binary files")
         log = Path(self.tmp.name) / "log.json"
         result = self.gate("--log", str(log))  # QA's screenshot fails protected-paths here: no --others names it
         self.assertIn("PASS secrets: betterleaks", result.stdout)
-        self.assertIn("NOT SCANNED: secrets in 1 binary files: app/src/data.db; 1 images in keyturn/client/evidence/: "
+        self.assertIn("NOT SCANNED: secrets in 2 binary files: app/src/data.db, keyturn/client/evidence/t1/notes.txt; 1 images in keyturn/client/evidence/: "
                       "Git gives no patch of a binary file", result.stdout)
         self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["secrets_not_scanned"],
-                         {"files": ["app/src/data.db"], "evidence_images": 1})
+                         {"files": ["app/src/data.db", "keyturn/client/evidence/t1/notes.txt"], "evidence_images": 1})
 
     def test_the_history_scan_finds_a_secret_before_any_base_and_never_shows_it(self):
         token = fake_token()

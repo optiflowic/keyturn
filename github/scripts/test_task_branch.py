@@ -125,7 +125,36 @@ class TaskBranchTest(unittest.TestCase):
         self.assertIn(f"github-pat in app/config.py:1 at {secret[:12]}", result.stderr)
         self.assertIn("Nothing was pushed", result.stderr)
         self.assertIn("Revoke the secret first", result.stderr)
-        self.assertIn("git reset --hard refs/remotes/origin/task/delivery-1", result.stderr)
+        self.assertIn("git branch -D task/delivery-1", result.stderr)
+        self.git("push", "-q", "origin", "HEAD~2:refs/heads/task/delivery-1")  # once the branch is on origin: the reset
+        self.assertIn("git reset --hard refs/remotes/origin/task/delivery-1", self.run_script("push", "delivery-1").stderr)
+
+    def test_a_moved_remote_tracking_ref_does_not_hide_a_commit_from_the_scan(self):
+        token = fake_token()
+        self.put("app/config.py", f'TOKEN = "{token}"\n')
+        self.commit("feat: add the config")
+        self.git("update-ref", "refs/remotes/origin/hide", "HEAD")  # what any process could do
+        result = self.run_script("push", "delivery-1")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(self.remote("refs/heads/task/delivery-1"), "")
+
+    def test_a_scan_that_cannot_finish_pushes_nothing_and_asks_for_no_reset(self):
+        self.put("app/x.py", "x = 1\n")
+        self.commit("feat: x")
+        self.git("config", "url./nonexistent/origin.git.insteadOf", "https://github.com/owner/project.git")
+        self.git("config", "--unset", f"url.{self.origin}.insteadOf")
+        result = self.run_script("push", "delivery-1")
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("could not finish", result.stderr)
+        self.assertNotIn("git reset", result.stderr)
+        self.assertEqual(self.remote("refs/heads/task/delivery-1"), "")
+
+    def test_a_secret_on_a_branch_not_on_origin_yet_gives_the_commands_to_start_again(self):
+        self.put("app/config.py", f'TOKEN = "{fake_token()}"\n')
+        self.commit("feat: add the config")
+        result = self.run_script("push", "delivery-1")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("git switch main and git branch -D task/delivery-1", result.stderr)
 
     def test_push_scans_a_commit_message_and_a_state_commit(self):
         token = fake_token()

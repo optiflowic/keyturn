@@ -105,8 +105,8 @@ COMMIT_ROLES = ["spec", "design", "conventions", "implement", "qa", "security-re
 SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # The resume line of a step done again after a secret was found in its earlier run (resume's maintainer-decisions.md,
 # ADR 0130): it names the kind and the file, never the value.
-SECRET_REDO = re.compile(r"- \S+: resumed: in ([a-z-]+), from commit `[0-9a-f]{7,40}` "
-                         r"\(redo after a secret was found, by the maintainer's decision: ([^`<>]+)\)")
+SECRET_REDO_STEP = re.compile(r"- \S+: resumed: in ([a-z-]+), from commit `[0-9a-f]{7,40}`")
+SECRET_REDO = re.compile(r" \(redo after a secret was found, by the maintainer's decision: ([^`<>()]+)\)")
 SECRET_REDO_NOTE = """- Why this step runs again: the maintainer discarded its earlier run's commits, which held a secret, and revoked it:
 {found}
   Write no secret's value, and no value that looks like a real one, into a file, a commit message, or what you print.
@@ -212,11 +212,16 @@ def secret_redo(role: str) -> str:
     task = branch.removeprefix("task/")
     if branch == task or not TASK.fullmatch(task) or (text := state_text(task)) is None:
         return ""
-    resumes = [line for line in section(text, "History") if ": resumed: " in line]
-    found = SECRET_REDO.fullmatch(resumes[-1]) if resumes else None
-    if found is None or found.group(1) != role:
-        return ""
-    return SECRET_REDO_NOTE.format(found=block("found", tool_lines([found.group(2)])))
+    # The newest redo line, while every resume after it is in the same step (a stop in the middle of the redo, and its
+    # resume, keep the note); once the task has been resumed in another step, it is over.
+    resumes = [(step.group(1), line) for line in section(text, "History") if (step := SECRET_REDO_STEP.match(line))]
+    for index in range(len(resumes) - 1, -1, -1):
+        step, line = resumes[index]
+        if step != role:
+            return ""
+        if found := SECRET_REDO.search(line):
+            return SECRET_REDO_NOTE.format(found=block("found", tool_lines([found.group(1).strip()])))
+    return ""
 
 
 def review_prompt(role: str, skill: str, args: argparse.Namespace) -> str:
@@ -487,6 +492,10 @@ def scan_lines(task: str, base: str, head: str, others: list) -> list:
     if not any(isinstance(check, dict) and check.get("check") == "secrets" and check.get("part") is None
                and check.get("scan") == "secrets" for check in record.get("checks", [])):
         raise NotNow("gate: its log has no line of the secret scan")
+    if any(isinstance(check, dict) and check.get("check") == "secrets" and check.get("part") is None
+           and not check.get("passed") for check in record.get("checks", [])):
+        # deliver stops at a FAIL secrets line from any gate run, and never hands it to a role (ADR 0130)
+        raise NotNow("gate: FAIL secrets: a secret is in the range; deliver stops for the maintainer")
     return lines
 
 
