@@ -860,7 +860,7 @@ def check_out(root: Path, commit: str, folder: Path) -> None:
     and nothing the gate runs afterwards reads it."""
     # A checkout that cannot read a file still exits 0, and the clone cannot fetch what the repository lacks (a partial
     # clone's missing files): the checks would then run on a tree with files missing.
-    missing = [line[1:] for line in git(root, "rev-list", "--objects", "--no-walk", "--missing=print", commit).splitlines()
+    missing = [line[1:] for line in git(root, "rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print", commit).splitlines()
                if line.startswith("?")]
     if missing:
         raise SetupError([f"the repository lacks {len(missing)} of the objects of {commit[:12]} (a partial clone?): fetch "

@@ -809,6 +809,13 @@ class GateTest(unittest.TestCase):
         self.assert_fails(result, "FAIL build [app]: exit 1")
         self.assertNotIn(token, result.stdout + result.stderr)
 
+    def test_a_file_name_that_looks_like_a_missing_object_is_not_one(self):
+        # rev-list would print the name after its object: a carriage return, then "?", must not read as a missing object.
+        self.put("app/src/a\r?b.txt", "x\n")
+        self.commit("an odd name")
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_a_partial_clone_that_lacks_a_file_stops_the_gate(self):
         self.put("app/src/more.py", "print('more')\n")
         self.commit("more")
@@ -1853,7 +1860,9 @@ class InstallScannerTest(unittest.TestCase):
         self.make_archive(self.source, {"scanner": b"#!/bin/sh\necho scanner 1.0\n", "README.md": b"readme"})
         self.server = ReleaseServer(self.folder, self.source.read_bytes())
         self.addCleanup(self.server.close)
-        self.gate.ENV["CURL_CA_BUNDLE"] = str(self.server.cert)  # the gate's own copy of the environment
+        # The gate's own copy of the environment: curl trusts the test's certificate, and reaches the local server
+        # directly, whatever proxy the caller has set.
+        self.gate.ENV.update(CURL_CA_BUNDLE=str(self.server.cert), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
         self.pin = {"version": "1.0", "url": f"{self.server.url}/archive", "binary": "scanner",
                     "sha256": {"linux_x64": self.gate.file_sha256(self.source)}}
         self.runs = 0

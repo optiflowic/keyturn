@@ -1,6 +1,6 @@
 # 0080. The roles also read and search files through the tool's file operations
 
-- Status: accepted
+- Status: accepted; `security-review` reading "How to run" from a new worktree of the head superseded by [0138](0138-the-gate-checks-out-the-base-and-the-head-in-shared-clones.md) (it reads it at the head with `git show`, with no checkout)
 - Date: 2026-11-30
 
 ## Context
