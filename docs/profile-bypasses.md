@@ -36,7 +36,7 @@ The gate's base, the same for every stack (protected paths, the role of each com
    - Way around: write code by hand in a folder where an ADR allows the generated mark or a suppression.
    - Closed by: nothing in the gate; the review reads what changed in such a folder.
    - Probe: add a hand-written file with the mark in the allowed folder.
-   - Closed when: the profile's "What this profile does not check" lists it.
+   - Closed when: a check fails on the probe's file; otherwise the profile's "What this profile does not check" lists it.
    - From: "Hand-written code in a generated folder" in both profiles' "What this profile does not check".
 
 4. **A bulk-suppression or baseline file.**
@@ -87,7 +87,7 @@ The gate's base, the same for every stack (protected paths, the role of each com
     - Way around: tests that the count does not see one by one (subtests, rows of a table-driven test), or lines that look like test names in the count's output.
     - Closed by: the count uses the runner's own list of what it would run, and fails when that list cannot be made.
     - Probe: drop a subtest or a row; print a line that looks like a test name from code that runs before the tests.
-    - Closed when: the drop fails `test-count`; otherwise the profile lists the gap.
+    - Closed when: the drop fails `test-count`, and the printed line does not raise the count; each that does not hold is listed as a gap.
     - From: "How the tests are counted" in both profiles; "Tests" in both profiles' gaps (subtests, `.each` rows, printed names).
 
 11. **A cached test result.**
@@ -101,14 +101,14 @@ The gate's base, the same for every stack (protected paths, the role of each com
     - Way around: name a test so that the runner's pattern misses it, or change a config the test run reads (for example, the build's config, when the test config imports it).
     - Closed by: the test config is the conventions', protected, names every test folder (QA's too), and reads no file the developer may change.
     - Probe: add a failing test under a name the pattern misses; change the build's config so that the tests would skip a file.
-    - Closed when: the developer cannot change the pattern, and the build's config does not change what the tests run.
+    - Closed when: the added test runs and fails `test` (or a check fails on a test file the pattern misses), and the change to the build's config does not change what the tests run; otherwise the profile lists the gap.
     - From: `vitest.config.ts` and `vite.config.ts` in "Where the rules go" of `profiles/react-spa/README.md`.
 
 13. **A weaker test under the same name** (known gap).
     - Way around: replace a test with one that checks less, keeping its name, so the count does not drop.
     - Closed by: nothing in the gate; the review reads changed tests.
     - Probe: replace an assertion with one that always holds.
-    - Closed when: the profile lists the gap.
+    - Closed when: a check fails on the probe's change; otherwise the profile lists the gap.
     - From: "Tests" in the gaps of `profiles/react-spa/README.md`.
 
 ## Code the checks do not reach
@@ -137,8 +137,8 @@ The gate's base, the same for every stack (protected paths, the role of each com
 17. **The build output checked instead of the source.**
     - Way around: a check that reads files a build writes.
     - Closed by: the checks run in an order where the build comes after the checks that read files.
-    - Probe: run the gate on a part whose build writes unformatted files.
-    - Closed when: the formatting check passes on the source alone.
+    - Probe: run the gate on a part whose build writes unformatted files, once with formatted source and once with one unformatted source file.
+    - Closed when: the formatting check passes in the first case and fails in the second.
     - From: "The `format` check runs before `build`" in `profiles/react-spa/README.md`.
 
 ## Configuration from somewhere else
@@ -226,7 +226,7 @@ The gate's base, the same for every stack (protected paths, the role of each com
     - Way around: add or change a runtime dependency, or let an indirect one change, outside what the design lists.
     - Closed by: nothing in the gate; the review reads changes to the package manifest.
     - Probe: add a runtime dependency the design does not name.
-    - Closed when: the profile lists the gap.
+    - Closed when: a check fails on the probe's change; otherwise the profile lists the gap.
     - From: "Packages" in the gaps of `profiles/react-spa/README.md`.
 
 ## Code that runs during the checks
@@ -241,13 +241,13 @@ The gate's base, the same for every stack (protected paths, the role of each com
 31. **A `daemons` declaration that keeps too much.**
     - Way around: a `matches` so loose (for example `.*`) that it keeps processes that are not the daemon, so a leftover survives into later checks.
     - Closed by: the profile's author writes each `matches` to name only the daemon's own processes; the gate does not check how loose a pattern is (ADR 0126), so the probe does.
-    - Probe: start a background process from a test while the profile's daemons run.
-    - Closed when: the leftover is gone when the command ends.
+    - Probe: while the profile's daemons run, start background processes from a test whose command lines share words, paths, or arguments with each `matches` pattern, but are not the daemon.
+    - Closed when: each of them is gone when the command ends.
     - From: #362, ADR 0126.
 
 32. **Code that changes how the checks run** (known gap).
     - Way around: the project's own code, run by the tests or the build (start-up code, a test's setup, a build plugin), changes what the test tool or the build does.
     - Closed by: nothing in the gate; the review and the security review read it.
     - Probe: from start-up code, change the test tool's assertion so that it always passes.
-    - Closed when: the profile lists the gap.
+    - Closed when: a check fails on the probe's change; otherwise the profile lists the gap.
     - From: "Code that runs during the tests" in `profiles/go/README.md`; "Code that runs during the tests and the build" in `profiles/react-spa/README.md`.
