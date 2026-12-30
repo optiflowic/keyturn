@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import random
+import string
+import tarfile
 import shutil
 import subprocess
 import sys
@@ -12,9 +16,45 @@ from unittest import mock
 import time
 import unittest
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 GATE = Path(__file__).with_name("gate.py")
+
+
+def load_gate():
+    """gate.py as a module, for the tests of its functions."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("gate_module", str(GATE))
+    spec = importlib.util.spec_from_loader("gate_module", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up there
+    try:
+        loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module
+
+
+# The gate's own secret scanner, downloaded and checked once for every test, as the gate does (ADR 0120): each test's
+# cache gets a link to the archive, so that its gate checks it and unpacks it again without downloading it.
+SCANNERS = tempfile.TemporaryDirectory(prefix="keyturn-gate-test-scanners-")
+
+
+def setUpModule():
+    gate = load_gate()
+    with tempfile.TemporaryDirectory() as temp:
+        gate.install_scanner(gate.SECRET_SCANNER, gate.load_pin(gate.SECRET_SCANNER), Path(SCANNERS.name), Path(temp))
+
+
+def tearDownModule():
+    SCANNERS.cleanup()
+
+
+def fake_token() -> str:
+    """A value the secret scan takes for a GitHub token, made when the test runs, so that none is committed (#270)."""
+    return "ghp_" + "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(36))
 
 # A stand-in profile that needs only Python: "build" fails while a file named BROKEN exists,
 # and the tests are the files named test_*.txt.
@@ -80,6 +120,10 @@ class GateTest(unittest.TestCase):
         self.root.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CACHE_HOME=str(Path(self.tmp.name) / "cache"))
+        scanners = Path(self.tmp.name) / "cache" / "keyturn-gate" / "scanners"
+        scanners.mkdir(parents=True)
+        for archive in (Path(SCANNERS.name) / "scanners").glob("*.tar.gz"):
+            os.link(archive, scanners / archive.name)
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "test@example.com")
         self.git("config", "user.name", "Test")
@@ -138,8 +182,11 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.gate("--log", str(log)).returncode, 0)
         record = json.loads(log.read_text(encoding="utf-8"))
         self.assertTrue(record["passed"])
-        self.assertEqual([c["check"] for c in record["checks"]], ["protected-paths", "suppressions", "test-count", "build"])
-        self.assertEqual(record["versions"], [{"part": "app", "profile": "fake", "versions": ["fake 1.0", "helper 2.3"]}])
+        self.assertEqual([c["check"] for c in record["checks"]],
+                         ["protected-paths", "secrets", "suppressions", "test-count", "build"])
+        pin = load_gate().load_pin("betterleaks")
+        self.assertEqual(record["versions"], [{"part": "app", "profile": "fake", "versions": ["fake 1.0", "helper 2.3"]},
+                                              {"part": None, "profile": None, "versions": [f"betterleaks {pin['version']}"]}])
 
     def test_the_tool_versions_are_printed(self):
         self.commit("nothing")
@@ -163,15 +210,13 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("NOT SCANNED [app]: sast, dependencies: the profile fake has no scan for these, so they "
                       "were not checked", result.stdout)
-        self.assertIn("NOT SCANNED: secrets: the gate has no secret scan yet, so the repository was not checked for "
-                      "secrets", result.stdout)
+        self.assertNotIn("NOT SCANNED: secrets", result.stdout)
         self.assertNotIn("PASS sast", result.stdout)
         self.assertTrue(result.stdout.splitlines()[-1].startswith(
-            "gate: passed, not scanned [app]: sast, dependencies, not scanned: secrets ("), result.stdout)
+            "gate: passed, not scanned [app]: sast, dependencies ("), result.stdout)
         record = json.loads(log.read_text(encoding="utf-8"))
         self.assertTrue(record["passed"])
-        self.assertEqual(record["not_scanned"], [{"part": "app", "profile": "fake", "kinds": ["sast", "dependencies"]},
-                                                 {"part": None, "profile": None, "kinds": ["secrets"]}])
+        self.assertEqual(record["not_scanned"], [{"part": "app", "profile": "fake", "kinds": ["sast", "dependencies"]}])
 
     def test_a_scan_runs_as_its_check_and_fails_the_gate(self):
         scan = {"name": "sast-scan", "run": [sys.executable, "-c",
@@ -292,17 +337,16 @@ class GateTest(unittest.TestCase):
         self.commit("nothing")
         self.assertIn("PASS quiet [app]: ok", self.gate().stdout)
 
-    def test_a_profile_with_every_scan_prints_only_the_secret_scan_s_gap(self):
+    def test_a_profile_with_every_scan_prints_no_gap(self):
         checks = PROFILE["checks"] + [{"name": name, "run": [sys.executable, "-c", "pass"]} for name in ("s1", "s2")]
         self.write_profile(dict(PROFILE, checks=checks, scans={"sast": "s1", "dependencies": "s2"}))
         self.commit("nothing")
         log = Path(self.tmp.name) / "gate.json"
         result = self.gate("--log", str(log))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("NOT SCANNED [", result.stdout)
-        self.assertIn("NOT SCANNED: secrets:", result.stdout)
-        self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["not_scanned"],
-                         [{"part": None, "profile": None, "kinds": ["secrets"]}])
+        self.assertNotIn("NOT SCANNED", result.stdout)
+        self.assertTrue(result.stdout.splitlines()[-1].startswith("gate: passed ("), result.stdout)
+        self.assertEqual(json.loads(log.read_text(encoding="utf-8"))["not_scanned"], [])
 
     def test_secrets_is_not_a_kind_a_profile_names(self):
         # The secret scan is the gate's own, one for every stack (ADR 0104).
@@ -1304,7 +1348,7 @@ class GateTest(unittest.TestCase):
         self.assertNotIn("DOCKER_HOST", self.printed_env(PATH=self.command("docker", "exit 1")))
 
     def test_a_cache_folder_that_cannot_be_made_stops_the_gate(self):
-        (Path(self.tmp.name) / "cache").write_text("a file", encoding="utf-8")
+        (Path(self.tmp.name) / "cache" / "keyturn-gate" / "fake").write_text("a file", encoding="utf-8")
         self.write_profile(dict(PROFILE, caches={"FAKE_CACHE": "fake"}))
         result = self.gate()
         self.assertEqual(result.returncode, 2)
@@ -1412,6 +1456,261 @@ class GateTest(unittest.TestCase):
         self.assertIn("is not an ancestor", result.stderr)
 
 
+class SecretScanTest(unittest.TestCase):
+    """The gate's own secret scan, over every commit of the range and the whole repository (ADR 0130). Its fake secrets
+    are made when a test runs, so that no secret-like value is committed to keyturn."""
+
+    tmp: tempfile.TemporaryDirectory
+    root: Path
+    profiles: Path
+    env: dict[str, str]
+    base: str
+
+    setUp, tearDown, write_profile, git, put, commit, gate, assert_fails = (
+        GateTest.setUp, GateTest.tearDown, GateTest.write_profile, GateTest.git, GateTest.put, GateTest.commit,
+        GateTest.gate, GateTest.assert_fails)
+
+    def assert_not_shown(self, value: str, result: subprocess.CompletedProcess, log: Path | None = None) -> None:
+        self.assertNotIn(value, result.stdout + result.stderr)
+        self.assertNotIn(value[4:], result.stdout + result.stderr)
+        if log is not None:
+            self.assertNotIn(value[4:], log.read_text(encoding="utf-8"))
+
+    def test_a_secret_added_in_the_range_fails_by_its_rule_file_and_commit_never_its_value(self):
+        token = fake_token()
+        self.put("app/src/client.py", f'TOKEN = "{token}"\n')
+        commit = self.commit("add a client")
+        log = Path(self.tmp.name) / "gate.json"
+        result = self.gate("--log", str(log))
+        self.assert_fails(result, f"FAIL secrets: github-pat in app/src/client.py:1 at {commit[:12]}")
+        self.assert_not_shown(token, result, log)
+        record = json.loads(log.read_text(encoding="utf-8"))
+        self.assertEqual([c for c in record["checks"] if c["check"] == "secrets"][0]["passed"], False)
+
+    def test_a_secret_a_later_commit_removes_still_fails(self):
+        token = fake_token()
+        self.put(".env", f"GITHUB_TOKEN={token}\n")
+        added = self.commit("add an env file")
+        (self.root / ".env").unlink()
+        self.commit("remove it")
+        result = self.gate()
+        self.assert_fails(result, f"FAIL secrets: github-pat in .env:1 at {added[:12]}")
+        self.assert_not_shown(token, result)
+
+    def test_a_secret_outside_the_parts_and_in_a_commit_message_fails(self):
+        in_file, in_message = fake_token(), fake_token()
+        self.put("docs/setup.md", f"Use {in_file} for the bot.\n")
+        self.commit(f"docs: the bot uses {in_message}")
+        result = self.gate()
+        self.assert_fails(result, "FAIL secrets: ")
+        line = next(line for line in result.stdout.splitlines() if line.startswith("FAIL secrets: "))
+        self.assertIn("github-pat in docs/setup.md:1", line)
+        self.assertIn("github-pat in a commit message", line)
+        self.assert_not_shown(in_file, result)
+        self.assert_not_shown(in_message, result)
+
+    def test_a_secret_already_at_the_base_is_not_the_range_s(self):
+        self.put("app/src/old.py", f'TOKEN = "{fake_token()}"\n')
+        self.base = self.commit("an old secret")
+        self.put("app/src/main.py", "print('changed')\n")
+        self.commit("change")
+        self.assertIn("PASS secrets: betterleaks", self.gate().stdout)
+
+    def test_the_scanner_s_own_ways_to_let_a_finding_through_do_not_work_in_the_repository(self):
+        token = fake_token()
+        self.put("app/src/client.py", f'TOKEN = "{token}"  # gitleaks:allow betterleaks:allow\n')
+        self.commit("add a client")
+        first = self.gate()
+        self.assert_fails(first, "FAIL secrets: github-pat in app/src/client.py:1")
+        report = Path(self.tmp.name) / "report.json"
+        scanner = Path(self.tmp.name) / "scanner"
+        gate = load_gate()
+        binary = gate.install_scanner("betterleaks", gate.load_pin("betterleaks"), Path(SCANNERS.name), scanner)
+        subprocess.run([str(binary), "git", "--redact", "--silent", "--no-allow-signatures", "-o", str(report),
+                        f"--revision={self.base}..HEAD", str(self.root)], capture_output=True, env={"PATH": os.defpath})
+        fingerprint = json.loads(report.read_text(encoding="utf-8"))["findings"][0]["match"]["fingerprint"]
+        allow_all = '[extend]\nuseDefault = true\n[[allowlists]]\npaths = [".*"]\n'
+        for name in (".betterleaks.toml", ".gitleaks.toml", "app/.betterleaks.toml"):
+            self.put(name, allow_all)
+        for name in (".betterleaksignore", ".gitleaksignore"):
+            self.put(name, fingerprint + "\n")
+        self.commit("let it through")
+        result = self.gate()
+        self.assert_fails(result, "FAIL secrets: github-pat in app/src/client.py:1")
+        self.assert_not_shown(token, result)
+
+    def test_the_maintainer_s_ignore_file_at_the_base_lets_a_finding_through_and_no_role_changes_it(self):
+        token = fake_token()
+        self.put("app/src/client.py", f'TOKEN = "{token}"\n')
+        self.commit("add a client")
+        gate = load_gate()
+        scanner = Path(self.tmp.name) / "scanner"
+        binary = gate.install_scanner("betterleaks", gate.load_pin("betterleaks"), Path(SCANNERS.name), scanner)
+        report = Path(self.tmp.name) / "report.json"
+        subprocess.run([str(binary), "git", "--redact", "--silent", "-o", str(report), f"--revision={self.base}..HEAD",
+                        str(self.root)], capture_output=True, env={"PATH": os.defpath})
+        fingerprint = json.loads(report.read_text(encoding="utf-8"))["findings"][0]["match"]["fingerprint"]
+        self.git("reset", "-q", "--hard", self.base)
+        self.put("keyturn/secret-scan-ignore.txt", fingerprint + "\n")
+        self.base = self.commit("the maintainer lets the revoked token through (ADR-0002)")
+        self.put("app/src/client.py", f'TOKEN = "{token}"\n')
+        self.commit("add a client")
+        self.assertIn("PASS secrets: betterleaks", self.gate().stdout)
+
+        # Changed in the range, it is not read, and the change fails as one to a protected path.
+        self.put("keyturn/secret-scan-ignore.txt", "")
+        self.commit("change the ignore file")
+        self.assert_fails(self.gate(), "FAIL protected-paths: keyturn/secret-scan-ignore.txt")
+        self.git("reset", "-q", "--hard", "HEAD~2")
+        other = fake_token()
+        self.put("app/src/other.py", f'TOKEN = "{other}"\n')
+        self.put("keyturn/secret-scan-ignore.txt", fingerprint + "\n" + "0" * 64 + "\n")
+        self.commit("another token, and the ignore file changed")
+        result = self.gate()
+        self.assert_fails(result, "FAIL secrets: github-pat in app/src/other.py:1")
+        self.assert_not_shown(other, result)
+
+
+class InstallScannerTest(unittest.TestCase):
+    """The gate installs a scanner only from the archive it pins, checked on every run (ADR 0120)."""
+
+    def setUp(self):
+        self.gate = load_gate()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        self.source = self.folder / "release.tar.gz"
+        self.make_archive(self.source, {"scanner": b"#!/bin/sh\necho scanner 1.0\n", "README.md": b"readme"})
+        self.pin = {"version": "1.0", "url": self.source.as_uri(), "binary": "scanner",
+                    "sha256": {"linux_x64": self.gate.file_sha256(self.source)}}
+        self.runs = 0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def make_archive(target: Path, files: dict[str, bytes]) -> None:
+        with tarfile.open(target, "w:gz") as bundle:
+            for name, data in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                bundle.addfile(info, io.BytesIO(data))
+
+    def install(self, pin: dict | None = None, platform_id: str = "linux_x64") -> Path:
+        self.runs += 1
+        temp = self.folder / f"run{self.runs}"
+        temp.mkdir()
+        return self.gate.install_scanner("scanner", pin or self.pin, self.folder / "cache", temp, platform_id)
+
+    def test_the_pinned_archive_is_downloaded_once_and_its_binary_unpacked_on_every_run(self):
+        binary = self.install()
+        self.assertEqual(binary.read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
+        self.assertTrue(os.access(binary, os.X_OK))
+        self.source.unlink()  # a second run needs no network
+        again = self.install()
+        self.assertNotEqual(binary.parent, again.parent)
+        self.assertEqual(again.read_bytes(), binary.read_bytes())
+
+    def test_a_changed_cached_archive_is_downloaded_again(self):
+        self.install()
+        cached = self.folder / "cache" / "scanners" / "scanner-1.0-linux_x64.tar.gz"
+        self.make_archive(cached, {"scanner": b"changed"})
+        self.assertEqual(self.install().read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
+
+    def test_a_download_that_does_not_match_the_pin_stops_the_gate(self):
+        self.make_archive(self.source, {"scanner": b"another build"})
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install()
+        self.assertIn("not the pinned", str(raised.exception))
+        self.assertEqual(list((self.folder / "cache" / "scanners").iterdir()), [])
+
+    def test_a_platform_with_no_pin_a_failed_download_and_an_archive_without_the_binary_stop_the_gate(self):
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install(platform_id="darwin_arm64")
+        self.assertIn("has no pin for this platform (darwin_arm64)", str(raised.exception))
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install(dict(self.pin, url=(self.folder / "missing.tar.gz").as_uri()))
+        self.assertIn("cannot install scanner 1.0", str(raised.exception))
+        other = self.folder / "other.tar.gz"
+        self.make_archive(other, {"bin/other": b"x"})
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install(dict(self.pin, url=other.as_uri(), sha256={"linux_x64": self.gate.file_sha256(other)}))
+        self.assertIn("no single file named scanner", str(raised.exception))
+
+    def test_the_shipped_pin_is_one_the_gate_reads(self):
+        pin = self.gate.load_pin(self.gate.SECRET_SCANNER)
+        self.assertEqual(sorted(pin["sha256"]), ["darwin_arm64", "darwin_x64", "linux_arm64", "linux_x64"])
+        self.assertTrue(pin["url"].startswith("https://"))
+
+
+class SecretScanFailsClosedTest(unittest.TestCase):
+    """A scan that is not complete never passes (ADR 0104): checked with a stand-in for the scanner."""
+
+    def setUp(self):
+        self.gate = load_gate()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        self.root = self.folder / "project"
+        self.root.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_CONFIG_GLOBAL": os.devnull}
+        for args in (["init", "-q", "-b", "main"], ["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q",
+                                                     "--allow-empty", "-m", "base"]):
+            subprocess.run(["git", *args], cwd=self.root, env=env, check=True)
+        self.head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, env=env, capture_output=True,
+                                   text=True, check=True).stdout.strip()
+        self.runs = 0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def scan(self, exit_code: int, report: dict | None, log: str = "") -> Any:
+        """Run check_secrets with a scanner that writes `report`, prints `log` on stderr, and exits `exit_code`."""
+        self.runs += 1
+        stand_in = self.folder / f"scanner{self.runs}"
+        stand_in.write_text("#!" + sys.executable + "\nimport json, sys\n"
+                            f"out = sys.argv[sys.argv.index('-o') + 1]\nreport = {report!r}\n"
+                            "if report is not None:\n    open(out, 'w').write(json.dumps(report))\n"
+                            f"sys.stderr.write({log!r})\nsys.exit({exit_code})\n", encoding="utf-8")
+        stand_in.chmod(0o755)
+        temp = self.folder / f"temp{self.runs}"
+        temp.mkdir()
+        return self.gate.check_secrets(self.root, self.head, self.head, stand_in, "2.0.3", temp, 60)
+
+    @staticmethod
+    def report(findings: list | None = None, **scan) -> dict:
+        findings = findings or []
+        return {"schema_version": "1", "findings": findings,
+                "scan": {"state": "complete", "betterleaks_version": "2.0.3", "num_findings": len(findings)} | scan}
+
+    def test_a_complete_scan_with_no_finding_passes(self):
+        self.assertTrue(self.scan(0, self.report()).passed)
+
+    def test_an_incomplete_scan_fails(self):
+        finding = {"rule_id": "github-pat", "location": {"path": "a.py", "start_line": 3},
+                   "attributes": {"git.sha": "a" * 40}, "match": {"value": "REDACTED"}}
+        cases = {
+            "content it skipped": (0, self.report(), "9:53AM WRN skipped Git content over a limit error=\"too big\"\n"),
+            "another exit code": (2, self.report(), ""),
+            "no report": (0, None, ""),
+            "a report that is not complete": (0, self.report(state="partial"), ""),
+            "another version": (0, self.report(betterleaks_version="2.0.4"), ""),
+            "a count that does not match": (0, self.report(num_findings=1), ""),
+            "findings with exit 0": (0, self.report([finding]), ""),
+            "exit 1 with no findings": (1, self.report(), "9:53AM WRN leaks found: 0\n"),
+        }
+        for name, (code, report, log) in cases.items():
+            with self.subTest(name):
+                result = self.scan(code, report, log)
+                self.assertFalse(result.passed, result.line())
+        skipped = self.scan(0, self.report(), "9:53AM WRN skipped Git content over a limit error=\"too big\" content=\"x\"\n")
+        self.assertEqual(skipped.details, ["betterleaks did not scan everything: skipped Git content over a limit"])
+
+    def test_a_finding_is_named_by_its_rule_file_line_and_commit(self):
+        finding = {"rule_id": "github-pat", "location": {"path": "a.py", "start_line": 3},
+                   "attributes": {"git.sha": "a" * 40}, "match": {"value": "REDACTED"}}
+        result = self.scan(1, self.report([finding]), "9:53AM WRN leaks found: 1\n")
+        self.assertEqual(result.line(), f"FAIL secrets: github-pat in a.py:3 at {'a' * 12}")
+
+
 class TaskRangeTest(unittest.TestCase):
     """The gate finds a task's base and the other roles' commits itself, as in CI (ADR 0043)."""
 
@@ -1485,7 +1784,7 @@ class TaskRangeTest(unittest.TestCase):
         self.step("qa")
         result = self.task_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"gate: passed, not scanned [app]: sast, dependencies, not scanned: secrets ({self.base[:12]}..", result.stdout)
+        self.assertIn(f"gate: passed, not scanned [app]: sast, dependencies ({self.base[:12]}..", result.stdout)
 
     def test_the_head_state_commit_that_no_line_lists_is_deliver_s(self):
         self.put("app/src/main.py", "print('task')\n")

@@ -9,6 +9,9 @@ Usage (from inside the project's repository; the base and the head are checked o
 
 Checks, in this order, each reported as one PASS or FAIL line:
   protected-paths  no change in the range to a protected path ("Guardrails" 1)
+  secrets          no secret in any commit of the range, anywhere in the repository, by the gate's own scanner (ADR 0130),
+                   which it installs from the release it pins in gates/scanners.json, checked on every run (ADR 0120);
+                   each finding is named by its rule, file, line, and commit, never by its value
   suppressions     no new suppression comment, unless the same line names an accepted ADR that existed at the base
                    (or at the newest spec, design, or conventions commit named with --others)
   pinned-tools     the profile's tools in a part's lock file are at the versions of the newest conventions commit named with
@@ -30,9 +33,11 @@ Then one VERSIONS line per part: the versions of the tools its checks ran, as it
 When a profile command ends, what it left running in its process group is stopped, except the processes the profile
 declares in "daemons", which are stopped at the end of the run (ADR 0126).
 
-Then one NOT SCANNED line per part whose profile has no check for a kind of security scan (sast, dependencies), and
-one for the secret scan, which is the gate's own for every stack and not there yet, also in the log under "not_scanned",
-and on the last line: a known gap, never a pass, which does not change the exit code (ADR 0104).
+In the log, each check that is a security scan has its kind in "scan" (secrets, sast, dependencies), for the security role.
+
+Then a VERSIONS line for the gate's own secret scanner, and one NOT SCANNED line per part whose profile has no check for a
+kind of security scan (sast, dependencies), also in the log under "not_scanned", and on the last line: a known gap, never
+a pass, which does not change the exit code (ADR 0104).
 
 A failing check that fails only because of QA's folders (from the design's "QA's tests") is marked on its line, as
 `FAIL <check> [<part>] (QA's folders only): ...`, and with "qa_only" in the log (ADR 0065): a profile check that passes when
@@ -42,21 +47,26 @@ every finding is in QA's folders. protected-paths, pinned-tools,
 install-scripts, test-count, and the checks a profile names as security scans are never marked. The exit code stays 1.
 
 Exit codes: 0 every check passed; 1 at least one check failed; 2 the gate could not run (setup error).
-Needs Python 3.9 or later and Git. Uses only the standard library.
+Needs Python 3.9 or later and Git, and, on the first run on a machine, network access to download the secret scanner.
+Uses only the standard library.
 """
 
 from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
+import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -116,9 +126,8 @@ PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions",
                   "source_files", "suppressions", "protected", "scans", "scan_ignores", "daemons"}
 # The kinds of security scan every profile answers for (ADR 0104): each names the check that runs it, or null when the
 # profile has none, which the gate reports as a gap, never as a pass. The secret scan is not one of them: it is the
-# gate's own, one for every stack (#270), and until it is there the gate reports it as a gap too.
+# gate's own, one for every stack (ADR 0130).
 SCAN_KINDS = ("sast", "dependencies")
-SECRET_SCAN = None  # the gate's secret scan, once #270 adds it
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ADR_REF_RE = re.compile(r"\bADR-(\d{4})\b")
@@ -165,6 +174,8 @@ class Result:
     details: list[str] = field(default_factory=list)
     # A failure only in QA's folders (ADR 0065): the developer may not change them, so deliver gives it to QA.
     qa_only: bool = False
+    # The kind of security scan the check runs, for the security role (ADR 0104, ADR 0130), or None.
+    scan: str | None = None
 
     def line(self) -> str:
         where = f" [{self.part}]" if self.part is not None else ""
@@ -588,6 +599,7 @@ def protected_patterns(parts: list[Part], qa: list[str]) -> list[str]:
         # A scan's ignore and allow files: protected for every role, `conventions` too, so only the maintainer changes
         # them, outside a task, with the accepted ADR that allows each entry (ADR 0104).
         patterns += [f"**/{pattern}" for pattern in part.profile["scan_ignores"]]
+    patterns.append(SECRET_IGNORE)  # the gate's own secret scan's, the same (ADR 0130)
     return sorted(set(patterns), key=patterns.index)
 
 
@@ -918,18 +930,164 @@ def check_profile(trees: Trees, parts: list[Part]) -> list[Result]:
 
 
 def scan_gaps(parts: list[Part]) -> list[dict]:
-    """The kinds of scan each part's profile does not run, then the gate's own secret scan while it is not there
-    (ADR 0104): a known gap, never a pass. The secret scan's record has no part and no profile: it is the repository's."""
-    gaps = [{"part": part.path, "profile": part.profile["name"], "kinds": missing}
+    """The kinds of scan each part's profile does not run (ADR 0104): a known gap, never a pass."""
+    return [{"part": part.path, "profile": part.profile["name"], "kinds": missing}
             for part in parts if (missing := [kind for kind in SCAN_KINDS if part.profile["scans"][kind] is None])]
-    if SECRET_SCAN is None:
-        gaps.append({"part": None, "profile": None, "kinds": ["secrets"]})
-    return gaps
+
+
+# --- The gate's own scanners (ADR 0120) and its secret scan (ADR 0130) ---------------------------
+
+# The pins of the gate's own scanners, moved only in a pull request to keyturn (ADR 0120).
+SCANNERS_FILE = Path(__file__).with_name("scanners.json")
+SECRET_SCANNER = "betterleaks"
+# The fingerprints of findings the maintainer lets through (ADR 0130): read at the base, and protected for every role,
+# `conventions` too, as a profile's `scan_ignores` (ADR 0104).
+SECRET_IGNORE = "keyturn/secret-scan-ignore.txt"
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+# The one line of the scanner's log that is not a problem: how many findings it wrote to its report.
+LEAKS_FOUND_RE = re.compile(r"\S+ WRN leaks found: \d+")
+DOWNLOAD_TIMEOUT = 300
+
+
+def platform_name() -> str:
+    """The machine's platform as the scanners' release archives name it, or "" for one the gate is not run on."""
+    system = platform.system().lower()
+    machine = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower(), "")
+    return f"{system}_{machine}" if system in ("darwin", "linux") and machine else ""
+
+
+def load_pin(name: str, file: Path = SCANNERS_FILE) -> dict:
+    """The pin of one of the gate's scanners: its version, archive URL, binary, and a SHA-256 for each platform."""
+    try:
+        pin = json.loads(file.read_text(encoding="utf-8"))[name]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise SetupError([f"cannot read the pin of {name} in {file}: {error}"])
+    if not (isinstance(pin, dict) and all(isinstance(pin.get(key), str) and pin[key] for key in ("version", "url", "binary"))
+            and is_plain_name(pin["binary"]) and isinstance(pin.get("sha256"), dict)
+            and all(isinstance(value, str) and SHA256_RE.fullmatch(value) for value in pin["sha256"].values())):
+        raise SetupError([f"{file}: {name}: needs a version, a url, a binary, and a sha256 for each platform"])
+    return pin
+
+
+def file_sha256(file: Path) -> str:
+    digest = hashlib.sha256()
+    with file.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def install_scanner(name: str, pin: dict, cache: Path, temp: Path, platform_id: str | None = None) -> Path:
+    """Check the pinned archive, downloading it into the cache when it is not there or does not match, and unpack its
+    binary into a new folder of this run; return the binary's path (ADR 0120). Only the archive is kept: a binary a
+    check could have changed is never run, and an archive that was changed fails its checksum and is downloaded again."""
+    platform_id = platform_name() if platform_id is None else platform_id
+    expected = pin["sha256"].get(platform_id)
+    if expected is None:
+        raise SetupError([f"{name} {pin['version']} has no pin for this platform ({platform_id or platform.platform()}): "
+                          f"the gate runs on {', '.join(sorted(pin['sha256']))}"])
+    url = pin["url"].format(version=pin["version"], platform=platform_id)
+    archive = cache / "scanners" / f"{name}-{pin['version']}-{platform_id}.tar.gz"
+    try:
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        if not archive.is_file() or file_sha256(archive) != expected:
+            partial = archive.with_name(archive.name + ".part")
+            with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response, partial.open("wb") as stream:
+                shutil.copyfileobj(response, stream)
+            if (actual := file_sha256(partial)) != expected:
+                partial.unlink()
+                raise SetupError([f"{name} {pin['version']}: the archive from {url} has SHA-256 {actual}, not the pinned "
+                                  f"{expected}: not run"])
+            partial.replace(archive)
+        folder = temp / "scanners" / name
+        folder.mkdir(parents=True)
+        binary = folder / pin["binary"]
+        with tarfile.open(archive, "r:gz") as bundle:
+            members = [member for member in bundle.getmembers() if member.isfile()
+                       and member.name.lstrip("./") == pin["binary"]]
+            if len(members) != 1:
+                raise SetupError([f"{name} {pin['version']}: the archive has no single file named {pin['binary']}"])
+            source = bundle.extractfile(members[0])
+            if source is None:
+                raise SetupError([f"{name} {pin['version']}: cannot read {pin['binary']} in the archive"])
+            with source, binary.open("wb") as stream:
+                shutil.copyfileobj(source, stream)
+        binary.chmod(0o755)
+        return binary
+    except SetupError:
+        raise
+    except (OSError, ValueError, tarfile.TarError) as error:  # urllib's errors are OSErrors
+        raise SetupError([f"cannot install {name} {pin['version']} from {url}: {error}"])
+
+
+def scanner_problem(line: str) -> str:
+    """What a line of the scanner's log says, without what it quotes: its message, before its first key=value."""
+    words = line.split(" ", 2)
+    message = words[2] if len(words) == 3 else line
+    return re.split(r"\s+[a-z_]+=", message, maxsplit=1)[0].strip()[:200]
+
+
+def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, temp: Path, timeout: float) -> Result:
+    """Scan every commit in the range, its patches, merges, and messages, over the whole repository (ADR 0130). Fail on
+    any finding, and on anything that keeps the scan from being complete: an unexpected exit code, a line of the
+    scanner's log other than its count of findings (for example, content it skipped), or a report that does not say the
+    scan was complete, by this version, with as many findings as it lists. A finding is named, never shown."""
+    folder = temp / "secrets"
+    folder.mkdir()
+    (folder / "home").mkdir()
+    report = folder / "report.json"
+    command = [str(binary), "git", "--redact", "--silent", "--no-color", "--log-level=warn", "--no-allow-signatures",
+               "--git-max-blob-mib=0", "--include=merges,commit-messages", f"--revision={base}..{head}", "-o", str(report)]
+    ignore = file_at(root, base, SECRET_IGNORE)
+    if ignore is not None:
+        (folder / "ignore.txt").write_text(ignore, encoding="utf-8")
+        command.append(f"--ignore-file={folder / 'ignore.txt'}")
+    command.append(str(root))
+    env = {**shared_env(), "HOME": str(folder / "home")}
+    try:
+        process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                                   start_new_session=True)
+    except OSError as error:
+        return Result("secrets", None, False, [f"cannot run {SECRET_SCANNER}: {error.strerror or error}"], scan="secrets")
+    try:
+        _stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stop_group(process)
+        return Result("secrets", None, False, [f"{SECRET_SCANNER} timed out after {timeout / 60:g} minutes"], scan="secrets")
+    except BaseException:
+        stop_group(process)
+        raise
+    problems = [scanner_problem(line) for line in stderr.splitlines() if line.strip() and not LEAKS_FOUND_RE.fullmatch(line)]
+    if problems:
+        return Result("secrets", None, False, [f"{SECRET_SCANNER} did not scan everything: {problem}" for problem in problems],
+                      scan="secrets")
+    try:
+        record = json.loads(report.read_text(encoding="utf-8"))
+        scan, findings = record["scan"], record["findings"]
+        complete = (str(record["schema_version"]) == "1" and scan["state"] == "complete" and scan["betterleaks_version"] == version
+                    and isinstance(findings, list) and scan["num_findings"] == len(findings))
+    except (OSError, ValueError, KeyError, TypeError):
+        complete, findings = False, []
+    if process.returncode not in (0, 1) or not complete or (process.returncode == 1) != bool(findings):
+        return Result("secrets", None, False, [f"{SECRET_SCANNER} exited {process.returncode} without a complete report"],
+                      scan="secrets")
+    details = []
+    for finding in findings:
+        try:
+            where = finding["location"].get("path") or "a commit message"
+            line = finding["location"].get("start_line")
+            commit = str(finding["attributes"].get("git.sha", ""))[:12]
+            details.append(f"{finding['rule_id']} in {where}{f':{line}' if line and where != 'a commit message' else ''}"
+                           f"{f' at {commit}' if commit else ''}")
+        except (AttributeError, KeyError, TypeError):
+            details.append("a finding the gate cannot read")
+    return Result("secrets", None, not details, sorted(set(details)) or [f"{SECRET_SCANNER} {version}: no secret found"],
+                  scan="secrets")
 
 
 def gap_where(gap: dict) -> str:
-    """The part a gap is in, for the gate's last line; none for the repository's secret scan."""
-    return "" if gap["part"] is None else f" [{gap['part']}]"
+    """The part a gap is in, for the gate's last line."""
+    return f" [{gap['part']}]"
 
 
 def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Part], qa: list[str],
@@ -1421,20 +1579,28 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             configs = [f"**/{pattern}" for part in parts for pattern in part.profile["protected"]]
             configs += [in_part(part, name) for part in parts if part.profile["pinned"] for name in part.profile["pinned"]["files"]]
             evidence = [EVIDENCE.format(task=task)] if task is not None else []
-            scan_ignores = [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]]
+            scan_ignores = [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]] + [SECRET_IGNORE]
             check_others(root, base, head, others, qa, configs, evidence, scan_ignores)
             check_tools(parts)
             make_caches(parts)
             check_versions(parts, Path(temp), timeout)
+            pin = load_pin(SECRET_SCANNER)
+            scanner = install_scanner(SECRET_SCANNER, pin, cache_folder(), Path(temp))
             skip = set(others)
             results = [check_protected(changed_paths(root, base, head, skip), protected_patterns(parts, qa))]
+            results.append(check_secrets(root, base, head, scanner, pin["version"], Path(temp), timeout))
             results += check_suppressions(root, base, head, parts, others, documents, qa)
             results += check_pinned(root, *conventions_commit(root, base, head, others), head, parts, timeout)
             results += check_install_scripts(root, base, head, parts, others, trees)
             results += check_test_count(trees, parts)
             profile_results = check_profile(trees, parts)
             results += profile_results
-            versions = read_versions(trees, parts)
+            for result in profile_results:  # the checks a profile names as its scans (ADR 0104)
+                kinds = {name: kind for part in parts if part.path == result.part
+                         for kind, name in part.profile["scans"].items() if name is not None}
+                result.scan = kinds.get(result.check)
+            versions = read_versions(trees, parts) + [{"part": None, "profile": None,
+                                                        "versions": [f"{SECRET_SCANNER} {pin['version']}"]}]
             gaps = scan_gaps(parts)
             try:
                 stop_kept(trees.kept)  # the rerun starts its own daemons, never with the first run's (ADR 0065, 0126)
@@ -1494,20 +1660,17 @@ def main() -> int:
     for result in results:
         print(result.line())
     for record in versions:
-        print(f"VERSIONS [{record['part']}]: {'; '.join(record['versions'])}")
+        where = f" [{record['part']}]" if record["part"] is not None else " (the gate's own scanners)"
+        print(f"VERSIONS{where}: {'; '.join(record['versions'])}")
     for gap in gaps:
-        if gap["part"] is None:
-            print(f"NOT SCANNED: {', '.join(gap['kinds'])}: the gate has no secret scan yet, so the repository was not "
-                  "checked for secrets")
-        else:
-            print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for "
-                  "these, so they were not checked")
+        print(f"NOT SCANNED [{gap['part']}]: {', '.join(gap['kinds'])}: the profile {gap['profile']} has no scan for "
+              "these, so they were not checked")
     gap = "".join(f", not scanned{gap_where(g)}: {', '.join(g['kinds'])}" for g in gaps)
     print(f"gate: {'passed' if passed else 'failed'}{gap} ({base[:12]}..{head[:12]})")
     if args.log is not None:
         record = {"base": base, "head": head, "passed": passed,
-                  "checks": [{"check": r.check, "part": r.part, "passed": r.passed, "qa_only": r.qa_only, "details": r.details}
-                             for r in results],
+                  "checks": [{"check": r.check, "part": r.part, "passed": r.passed, "qa_only": r.qa_only, "scan": r.scan,
+                              "details": r.details} for r in results],
                   "versions": versions, "not_scanned": gaps}
         try:
             args.log.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

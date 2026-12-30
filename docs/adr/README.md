@@ -145,3 +145,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0127](0127-every-project-gets-its-own-profile-and-conventions.md) | keyturn treats no stack specially: every project gets its own profile and conventions | accepted |
 | [0128](0128-conventions-researched-from-primary-sources-and-grown.md) | A project's profile and conventions are researched from primary sources, and grown between tasks | accepted |
 | [0129](0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md) | What a project's ADRs record about its profile and conventions | accepted |
+| [0130](0130-the-gate-s-secret-scan-runs-betterleaks-over-every-commit-of-the-range.md) | The gate's secret scan runs Betterleaks over every commit of the range, and only the maintainer lets a finding through | proposed |
