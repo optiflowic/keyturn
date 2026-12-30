@@ -1509,6 +1509,26 @@ class SecretScanTest(unittest.TestCase):
         self.assert_not_shown(in_file, result)
         self.assert_not_shown(in_message, result)
 
+    def test_no_path_lets_a_secret_through(self):
+        # Paths the scanner's own default filter skips before any rule runs (ADR 0130).
+        for path in ("node_modules/x/index.js", "vendor/x.txt", "web/logo.svg", "img/a.png", "go.sum",
+                     "package-lock.json", "yarn.lock", "pkg/gitleaks.toml", "assets/font.woff2"):
+            self.put(path, f'k = "{fake_token()}"\n')
+        self.commit("tokens where the scanner looks away")
+        result = self.gate()
+        self.assert_fails(result, "FAIL secrets: 9 findings")
+        for path in ("node_modules/x/index.js", "web/logo.svg", "go.sum", "package-lock.json", "assets/font.woff2"):
+            self.assertIn(f"github-pat in {path}:1", result.stdout)
+
+    def test_a_file_too_large_for_the_scanner_fails(self):
+        with (self.root / "big.txt").open("w", encoding="utf-8") as stream:
+            line = "x" * 99 + "\n"
+            for _ in range(700_000):  # over the 64 MiB the scanner reads of one object
+                stream.write(line)
+        self.commit("a large file")
+        result = self.gate()
+        self.assert_fails(result, "FAIL secrets: betterleaks did not scan everything: skipped Git content over a limit")
+
     def test_a_secret_already_at_the_base_is_not_the_range_s(self):
         self.put("app/src/old.py", f'TOKEN = "{fake_token()}"\n')
         self.base = self.commit("an old secret")
@@ -1662,11 +1682,18 @@ class SecretScanFailsClosedTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def scan(self, exit_code: int, report: dict | None, log: str = "") -> Any:
-        """Run check_secrets with a scanner that writes `report`, prints `log` on stderr, and exits `exit_code`."""
+    RULES = "title = 'x'\nprefilter = \'\'\'\nmatchesAny(attributes[\"path\"], [`vendor/`])\n\'\'\'\n\n[[rules]]\nid = 'x'\n"
+
+    def scan(self, exit_code: int, report: dict | None, log: str = "", rules: str | None = RULES) -> Any:
+        """Run check_secrets with a scanner that prints `rules` for `config show toml` (or fails), writes `report`,
+        prints `log` on stderr, and exits `exit_code`."""
         self.runs += 1
         stand_in = self.folder / f"scanner{self.runs}"
         stand_in.write_text("#!" + sys.executable + "\nimport json, sys\n"
+                            f"if sys.argv[1] == 'config':\n    rules = {rules!r}\n"
+                            "    sys.exit(1) if rules is None else (print(rules, end=''), sys.exit(0))\n"
+                            "config = [a for a in sys.argv if a.startswith('--config=')]\n"
+                            "assert config and 'prefilter' not in open(config[0].split('=', 1)[1]).read()\n"
                             f"out = sys.argv[sys.argv.index('-o') + 1]\nreport = {report!r}\n"
                             "if report is not None:\n    open(out, 'w').write(json.dumps(report))\n"
                             f"sys.stderr.write({log!r})\nsys.exit({exit_code})\n", encoding="utf-8")
@@ -1701,6 +1728,9 @@ class SecretScanFailsClosedTest(unittest.TestCase):
             with self.subTest(name):
                 result = self.scan(code, report, log)
                 self.assertFalse(result.passed, result.line())
+        for rules in (None, "title = 'x'\n", "prefilter = 'x'\n[[rules]]\n", "[extend]\nuseDefault = true\n[[rules]]\n"):
+            with self.subTest(rules=rules):
+                self.assertFalse(self.scan(0, self.report(), rules=rules).passed)
         skipped = self.scan(0, self.report(), "9:53AM WRN skipped Git content over a limit error=\"too big\" content=\"x\"\n")
         self.assertEqual(skipped.details, ["betterleaks did not scan everything: skipped Git content over a limit"])
 

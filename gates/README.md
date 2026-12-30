@@ -4,7 +4,7 @@
 
 ## The secret scan
 
-The `secrets` check runs [Betterleaks](https://github.com/betterleaks/betterleaks) over every commit of the range, with merges and commit messages, on every path of the repository. It fails on any finding, and on a scan that did not finish or skipped something. Each finding is named by its rule, file, line, and commit, never by its value.
+The `secrets` check runs [Betterleaks](https://github.com/betterleaks/betterleaks) over every commit of the range, with merges and commit messages, on every path of the repository: the gate gives it the pinned version's own rules without the filter that skips whole paths, which the gate writes from `betterleaks config show toml` on each run. It fails on any finding, and on a scan that did not finish or skipped something. Each finding is named by its rule, file, line, and commit, never by its value.
 
 The gate installs Betterleaks itself, from the release archive that `scanners.json` pins, checked against its SHA-256 on every run ([ADR 0120](../docs/adr/0120-the-gate-installs-each-scanner-from-a-pinned-checked-release.md)). The archive is kept in `~/.cache/keyturn-gate/scanners/` (or under `XDG_CACHE_HOME`). The first run on a machine downloads it from GitHub's release host.
 
@@ -37,7 +37,9 @@ A secret in any commit of the range stays in that commit, even after a later com
 Only for a value that is not a secret (for example, a public example key that a library's documentation uses). The maintainer, outside a task:
 
 1. Writes an accepted ADR in the project that says what the value is and why it is not a secret.
-2. Adds the finding's fingerprint to `keyturn/secret-scan-ignore.txt`, one per line. The fingerprint is the SHA-256 of the value, as in the `fingerprint` field of Betterleaks's report. It is not the value.
+2. Adds the finding's fingerprint to `keyturn/secret-scan-ignore.txt`, one per line. The fingerprint is the SHA-256 of the value, with no newline: `printf '%s' '<the value>' | shasum -a 256` prints it (the gate never prints it, nor the value). It is not the value.
+
+A fingerprint names a value, not a place: once it is in the file, that value passes in every file and every commit.
 
 The gate reads that file at the base, never at the head, and protects it for every role, `conventions` too. A role's change to it fails the gate.
 
@@ -45,6 +47,8 @@ A test's fixed credentials ([ADR 0088](../docs/adr/0088-credentials-kept-from-ag
 
 ### What it does not check
 
-- A secret of a kind that no rule of the pinned version knows.
+- A secret of a kind that no rule of the pinned version knows, and a value split up or encoded so that no rule matches it.
+- What a rule leaves out on purpose: Betterleaks's generic rules (such as `generic-api-key` and `generic-password`) skip some values by what their line looks like, and a few of them by the kind of file. The gate takes out only the filter that skips whole paths before any rule runs (for example, `node_modules/`, `vendor/`, images, and lock files).
+- A secret in a file's name, or in an author's or committer's name or email.
 - The history before the base, which an earlier task's gate checked.
 - What is not committed: the gate checks only commits.

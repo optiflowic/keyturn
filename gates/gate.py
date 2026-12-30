@@ -990,21 +990,30 @@ def install_scanner(name: str, pin: dict, cache: Path, temp: Path, platform_id: 
     archive = cache / "scanners" / f"{name}-{pin['version']}-{platform_id}.tar.gz"
     try:
         archive.parent.mkdir(parents=True, exist_ok=True)
-        if not archive.is_file() or file_sha256(archive) != expected:
-            partial = archive.with_name(archive.name + ".part")
-            with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response, partial.open("wb") as stream:
-                shutil.copyfileobj(response, stream)
+        folder = temp / "scanners" / name
+        folder.mkdir(parents=True)
+        # The copy this run checks is the one it unpacks: the cached archive could change between the two.
+        copy = folder / archive.name
+        if archive.is_file():
+            shutil.copyfile(archive, copy)
+        if not copy.is_file() or file_sha256(copy) != expected:
+            with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=archive.name + ".", suffix=".part",
+                                             delete=False) as stream:
+                partial = Path(stream.name)
+                with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
+                    shutil.copyfileobj(response, stream)
             if (actual := file_sha256(partial)) != expected:
                 partial.unlink()
                 raise SetupError([f"{name} {pin['version']}: the archive from {url} has SHA-256 {actual}, not the pinned "
                                   f"{expected}: not run"])
+            shutil.copyfile(partial, copy)
             partial.replace(archive)
-        folder = temp / "scanners" / name
-        folder.mkdir(parents=True)
+            if file_sha256(copy) != expected:
+                raise SetupError([f"{name} {pin['version']}: its archive changed while the gate copied it: not run"])
         binary = folder / pin["binary"]
-        with tarfile.open(archive, "r:gz") as bundle:
+        with tarfile.open(copy, "r:gz") as bundle:
             members = [member for member in bundle.getmembers() if member.isfile()
-                       and member.name.lstrip("./") == pin["binary"]]
+                       and member.name.removeprefix("./") == pin["binary"]]
             if len(members) != 1:
                 raise SetupError([f"{name} {pin['version']}: the archive has no single file named {pin['binary']}"])
             source = bundle.extractfile(members[0])
@@ -1012,6 +1021,7 @@ def install_scanner(name: str, pin: dict, cache: Path, temp: Path, platform_id: 
                 raise SetupError([f"{name} {pin['version']}: cannot read {pin['binary']} in the archive"])
             with source, binary.open("wb") as stream:
                 shutil.copyfileobj(source, stream)
+        copy.unlink()
         binary.chmod(0o755)
         return binary
     except SetupError:
@@ -1027,6 +1037,35 @@ def scanner_problem(line: str) -> str:
     return re.split(r"\s+[a-z_]+=", message, maxsplit=1)[0].strip()[:200]
 
 
+def scanner_config(binary: Path, folder: Path, env: dict[str, str], timeout: float) -> Path | str:
+    """The pinned scanner's own rules, without the filter that skips whole paths before any rule runs (for example,
+    `node_modules/`, `vendor/`, images, and lock files), so that no path is a place where a secret passes (ADR 0130).
+    Return the config's path, or what went wrong."""
+    try:
+        shown = subprocess.run([str(binary), "config", "show", "toml"], cwd=folder, env=env, capture_output=True,
+                               text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"cannot read its rules: {error}"
+    lines = shown.stdout.splitlines()
+    rules = next((index for index, line in enumerate(lines) if line.strip() == "[[rules]]"), None)
+    if shown.returncode != 0 or rules is None:
+        return f"cannot read its rules (exit {shown.returncode})"
+    head = lines[:rules]
+    start = next((index for index, line in enumerate(head) if line.startswith("prefilter")), None)
+    if start is not None:
+        if head[start].strip() != "prefilter = '''":
+            return "its rules have a path filter the gate cannot take out"
+        end = next((index for index in range(start + 1, len(head)) if head[index].strip() == "'''"), None)
+        if end is None:
+            return "its rules have a path filter the gate cannot take out"
+        head = head[:start] + head[end + 1:]
+    if any(line.startswith("prefilter") or line.strip() == "[extend]" for line in head):
+        return "its rules have a path filter the gate cannot take out"
+    config = folder / "rules.toml"
+    config.write_text("\n".join(head + lines[rules:]) + "\n", encoding="utf-8")
+    return config
+
+
 def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, temp: Path, timeout: float) -> Result:
     """Scan every commit in the range, its patches, merges, and messages, over the whole repository (ADR 0130). Fail on
     any finding, and on anything that keeps the scan from being complete: an unexpected exit code, a line of the
@@ -1036,14 +1075,18 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
     folder.mkdir()
     (folder / "home").mkdir()
     report = folder / "report.json"
-    command = [str(binary), "git", "--redact", "--silent", "--no-color", "--log-level=warn", "--no-allow-signatures",
-               "--git-max-blob-mib=0", "--include=merges,commit-messages", f"--revision={base}..{head}", "-o", str(report)]
+    env = {**shared_env(), "HOME": str(folder / "home")}
+    config = scanner_config(binary, folder, env, timeout)
+    if isinstance(config, str):
+        return Result("secrets", None, False, [f"{SECRET_SCANNER} {version}: {config}"], scan="secrets")
+    command = [str(binary), "git", f"--config={config}", "--redact", "--silent", "--no-color", "--log-level=warn",
+               "--no-allow-signatures", "--git-max-blob-mib=0", "--include=merges,commit-messages",
+               f"--revision={base}..{head}", "-o", str(report)]
     ignore = file_at(root, base, SECRET_IGNORE)
     if ignore is not None:
         (folder / "ignore.txt").write_text(ignore, encoding="utf-8")
         command.append(f"--ignore-file={folder / 'ignore.txt'}")
     command.append(str(root))
-    env = {**shared_env(), "HOME": str(folder / "home")}
     try:
         process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
                                    start_new_session=True)
@@ -1074,15 +1117,17 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
     details = []
     for finding in findings:
         try:
-            where = finding["location"].get("path") or "a commit message"
+            path = finding["location"].get("path")
             line = finding["location"].get("start_line")
             commit = str(finding["attributes"].get("git.sha", ""))[:12]
-            details.append(f"{finding['rule_id']} in {where}{f':{line}' if line and where != 'a commit message' else ''}"
-                           f"{f' at {commit}' if commit else ''}")
+            where = f"{path}{f':{line}' if line else ''}" if path else "a commit message"
+            details.append(f"{finding['rule_id']} in {where}{f' at {commit}' if commit else ''}")
         except (AttributeError, KeyError, TypeError):
             details.append("a finding the gate cannot read")
-    return Result("secrets", None, not details, sorted(set(details)) or [f"{SECRET_SCANNER} {version}: no secret found"],
-                  scan="secrets")
+    details = sorted(set(details))
+    if len(details) > 1:  # a long line can be cut where it is shown: the count says how many there are
+        details.insert(0, f"{len(details)} findings")
+    return Result("secrets", None, not details, details or [f"{SECRET_SCANNER} {version}: no secret found"], scan="secrets")
 
 
 def gap_where(gap: dict) -> str:

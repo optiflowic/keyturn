@@ -454,7 +454,8 @@ def scan_lines(task: str, base: str, head: str, others: list) -> list:
             kinds = ", ".join(str(kind) for kind in gap.get("kinds") or [])
             lines.append(f"NOT SCANNED [{gap.get('part')}]: {kinds}: the profile {gap.get('profile')} has no scan for "
                          "these, so they were not checked")
-    if not any(line.startswith(("PASS secrets", "FAIL secrets")) for line in lines):
+    if not any(isinstance(check, dict) and check.get("check") == "secrets" and check.get("part") is None
+               and check.get("scan") == "secrets" for check in record.get("checks", [])):
         raise NotNow("gate: its log has no line of the secret scan")
     return lines
 
