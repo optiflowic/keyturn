@@ -1,6 +1,6 @@
 # 0003. First stack profiles: `go` and `react-spa`
 
-- Status: accepted
+- Status: accepted; keyturn keeping its own profiles and adding more, one per stack, superseded by [0127](0127-every-project-gets-its-own-profile-and-conventions.md): `go` and `react-spa` stay only until profiles made per project catch as much
 - Date: 2026-11-07
 
 ## Context

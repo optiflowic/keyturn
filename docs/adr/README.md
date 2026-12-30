@@ -18,7 +18,7 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 |---|---|---|
 | [0001](0001-public-repository-from-the-start.md) | Public repository from the start | accepted |
 | [0002](0002-mit-license.md) | MIT license | accepted |
-| [0003](0003-first-stack-profiles.md) | First stack profiles: `go` and `react-spa` | accepted |
+| [0003](0003-first-stack-profiles.md) | First stack profiles: `go` and `react-spa` | accepted; keyturn keeping its own profiles and adding more superseded by [0127](0127-every-project-gets-its-own-profile-and-conventions.md) |
 | [0004](0004-independent-ai-reviewer.md) | Independent AI reviewer from a different vendor | accepted |
 | [0005](0005-repository-root-as-plugin-root.md) | Repository root as the plugin root | accepted; what `adapters/claude/` holds superseded by [0020](0020-tool-specific-files-in-adapters.md) |
 | [0006](0006-localize-helper-script.md) | A Python helper script for `localize` bookkeeping | accepted |
@@ -30,7 +30,7 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0012](0012-stable-approval-hashes.md) | Approved documents are checked out with LF, and the approved translation is kept next to the current one | accepted |
 | [0013](0013-confirming-translations-into-english.md) | The client confirms a translation into English by reading it translated back | accepted |
 | [0014](0014-project-configuration-in-json.md) | The project configuration is a JSON file, checked by a script before use | accepted |
-| [0015](0015-dependency-kinds.md) | Which tools and libraries need the client's approval depends on their kind | accepted |
+| [0015](0015-dependency-kinds.md) | Which tools and libraries need the client's approval depends on their kind | accepted; development tools approved by the profile superseded by [0129](0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md) once a project has its own profile |
 | [0016](0016-account-existence-is-data.md) | Learning whether an account exists counts as reading data | accepted |
 | [0017](0017-qa-tests-in-their-own-folder.md) | QA's tests live in their own folder, outside the areas the developer may change | accepted |
 | [0018](0018-direct-dependencies-in-the-design.md) | The design lists direct dependencies; the lock file covers the rest | accepted |
@@ -141,3 +141,6 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0124](0124-a-part-s-stack-is-chosen-without-regard-to-keyturn-s-profiles.md) | A part's stack is chosen without regard to whether keyturn has a profile for it | accepted |
 | [0125](0125-a-script-checks-the-credential-settings-at-the-start-of-each-session.md) | A script checks the credential settings at the start of each session, without reading a credential | accepted |
 | [0126](0126-the-gate-stops-what-a-command-left-running-unless-a-profile-declares-a-daemon.md) | The gate stops what a profile command left running when it ends, unless the profile declares it as a daemon | accepted |
+| [0127](0127-every-project-gets-its-own-profile-and-conventions.md) | keyturn treats no stack specially: every project gets its own profile and conventions | accepted |
+| [0128](0128-conventions-researched-from-primary-sources-and-grown.md) | A project's profile and conventions are researched from primary sources, and grown between tasks | accepted |
+| [0129](0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md) | What a project's ADRs record about its profile and conventions | accepted |
