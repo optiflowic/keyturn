@@ -119,7 +119,7 @@ class StartSessionTest(unittest.TestCase):
         self.commit_config([{"path": "api", "profile": "go"}])
         self.answers = [True, True]
         env = self.prepare()["env"]
-        session = self.home / ".cache" / "keyturn-gate" / "session"
+        session = self.home / ".cache" / "keyturn-gate" / "session" / start_session.project_key(self.root)
         self.assertEqual(env["GOCACHE"], str((session / "go-build").resolve()))
         self.assertEqual(env["GOMODCACHE"], str((session / "go-mod").resolve()))
         self.assertTrue((session / "go-build").is_dir())
@@ -199,6 +199,11 @@ class StartSessionTest(unittest.TestCase):
         self.assertTrue(Path(settings["env"]["GH_CONFIG_DIR"]).name.startswith("keyturn-gh-"))
         self.assertNotIn("HOME", settings["env"])
         self.assertTrue(settings["env"]["GOCACHE"].endswith("go-build"))
+        # Each project has its own caches (ADR 0141).
+        one = start_session.session_settings({"hosts": {"approved": []}}, Path("/x"), {"GOCACHE": "go-build"}, "aaaa")
+        two = start_session.session_settings({"hosts": {"approved": []}}, Path("/x"), {"GOCACHE": "go-build"}, "bbbb")
+        self.assertNotEqual(one["env"]["GOCACHE"], two["env"]["GOCACHE"])
+        self.assertEqual(Path(one["env"]["GOCACHE"]).parent.name, "aaaa")
 
     def test_the_files_it_writes_are_private_and_odd_config_does_not_crash_it(self):
         (self.root / "keyturn").mkdir(exist_ok=True)

@@ -15,7 +15,7 @@ Run it in a terminal of your own, from the root of the project's repository. It:
   (`--ask-again` asks again about the hosts and the socket you declined);
 - writes the session's settings file under ~/.keyturn/sessions/ from environment-settings.json, the approved hosts and
   socket, the gate's cache folder as this machine resolves it (ADR 0138), the project's profiles' cache variables set to
-  folders under it (ADR 0141), an empty `gh` configuration folder (ADR 0136), and, on macOS, the system's certificate file
+  the project's own folders under it (ADR 0141), an empty `gh` configuration folder (ADR 0136), and, on macOS, the system's certificate file
   for `gh` (ADR 0133);
 - then runs `claude --settings <that file>`, with the options after `--` (for example `--plugin-dir <path>`), and the
   environment it was started with, `GH_TOKEN` included.
@@ -180,7 +180,7 @@ def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
     sandbox["docker_socket"] = {"path": socket, "task": task, "approved": ask(SOCKET_QUESTION.format(socket=socket, task=task))}
 
 
-def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] | None = None) -> dict:
+def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] | None = None, key: str = "") -> dict:
     data = check_settings.read_json(check_settings.ENVIRONMENT)
     if data is None:
         raise Stop(f"{check_settings.ENVIRONMENT} is missing: reinstall the keyturn plugin")
@@ -207,8 +207,10 @@ def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] 
         if variable in env or variable == "HOME":
             continue  # a profile never changes what the session itself sets
         # Apart from the gate's own folders, which the gate's checks use (ADR 0141).
-        (cache / "session" / folder).mkdir(parents=True, exist_ok=True)
-        env[variable] = str(cache / "session" / folder)
+        # One folder for each project, so that no project's session uses what another project's agents wrote (ADR 0141).
+        folder_path = check_settings.session_cache(cache, key, folder)
+        folder_path.mkdir(parents=True, exist_ok=True)
+        env[variable] = str(folder_path)
     return data
 
 
@@ -224,7 +226,7 @@ def prepare(root: Path, ask_again: bool) -> Path:
     approve(sandbox, root, ask_again)
     write_private(sandbox_path, sandbox)
     settings_path = keyturn_folder() / "sessions" / f"{key}.{os.getpid()}.settings.json"  # one per session
-    settings = session_settings(sandbox, settings_path, check_settings.profile_caches(root))
+    settings = session_settings(sandbox, settings_path, check_settings.profile_caches(root), key)
     problems = [f"deny rule {rule} is missing from permissions.deny of your user or project settings"
                 for rule in check_settings.missing_rules(root, Path.home())]
     problems += check_settings.static_problems(root, Path.home(), settings, settings_path)

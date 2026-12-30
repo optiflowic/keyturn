@@ -147,7 +147,7 @@ class PermissionSettings(unittest.TestCase):
         self.assertFalse(allowed(f"python3 {sample}/gates/gate.sh --task delivery-1"))
         # The rules match the text: the same script by a path with ".." does not match, so deliver writes the resolved path.
         self.assertFalse(allowed(f"python3 {sample}/skills/deliver/../../github/scripts/task_branch.py push delivery-1"))
-        self.assertEqual(sorted(deny), [f"Edit(/{sample}/**)", f"Write(/{sample}/**)"])
+        self.assertEqual(sorted(deny), [f"Edit(/{sample}/**)"])  # Edit covers the Write tool too (ADR 0143)
         self.assertTrue(all(rule.split("(", 1)[1].startswith("//") for rule in deny))
 
     def test_edits_under_the_plugin_folder_are_denied(self):

@@ -69,7 +69,6 @@
       "Bash(gh run*)",
       "Bash(security*)",
       "Edit(/<path to the keyturn plugin>/**)",
-      "Write(/<path to the keyturn plugin>/**)",
       "Read(~/.aws/**)",
       "Edit(~/.aws/**)",
       "Read(~/.ssh/**)",

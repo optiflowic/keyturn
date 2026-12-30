@@ -173,6 +173,11 @@ def project_key(root: Path) -> str:
     return hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
 
 
+def session_cache(cache: Path, key: str, folder: str) -> Path:
+    """Where a profile's cache goes in a project's sessions: <gate's cache>/session/<project's key>/<folder> (ADR 0141)."""
+    return cache / "session" / key / folder
+
+
 def git_show(root: Path, path: str) -> str | None:
     result = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
@@ -250,9 +255,10 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
             problems.append(f"the profile {profile}, which keyturn/config.json names, needs {host}, which you have not "
                             "answered for (ADR 0133)")
     env = session.get("env")
-    for variable in profile_caches(root):
-        if not isinstance(env, dict) or variable not in env:
-            problems.append(f"the session does not set {variable}, a cache of the project's profiles (ADR 0141)")
+    for variable, folder in profile_caches(root).items():
+        wanted = str(session_cache(gate_cache_folder().resolve(), project_key(root), folder))
+        if not isinstance(env, dict) or env.get(variable) != wanted:
+            problems.append(f"the session does not set {variable} to {wanted}, the project's own cache (ADR 0141)")
     hidden = [expand(str(path), home, root) for path in list_at(box, ("filesystem", "denyRead"))]
     for rule in required_rules():
         if rule.startswith("Read(~/"):

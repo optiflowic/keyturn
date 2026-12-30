@@ -112,7 +112,7 @@ class CheckSettingsTest(unittest.TestCase):
             self.assertTrue(any("does not set GOCACHE" in line for line in lines), lines)
             data = self.session()
             data["sandbox"]["network"]["allowedDomains"].append("proxy.golang.org")
-            data.setdefault("env", {})["GOCACHE"] = str(self.cache / "session" / "go-build")
+            data.setdefault("env", {})["GOCACHE"] = str(self.cache.resolve() / "session" / check_settings.project_key(self.root) / "go-build")
             self.write_session(data)
             code, out, err = self.run_check()
             self.assertEqual(code, 0, out + err)

@@ -1,6 +1,6 @@
 # 0052. The recommended permission rules allow keyturn's GitHub scripts by their full path, and deny edits to the plugin's folder
 
-- Status: accepted
+- Status: accepted; the `Write` deny rule superseded by [0143](0143-the-plugin-s-folder-is-denied-with-an-edit-rule-alone.md) (the `Edit` rule alone covers the Write tool)
 - Date: 2026-11-23
 
 ## Context
