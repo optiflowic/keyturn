@@ -230,11 +230,12 @@ def write_refused(folder: Path) -> bool:
     return False
 
 
-def sandbox_problems(root: Path, home: Path) -> tuple[list, bool]:
-    """What keeps the session's sandbox from being as ADR 0132 says, and whether Docker's socket is open."""
+def sandbox_problems(root: Path, home: Path) -> tuple[list, bool, list]:
+    """What keeps the session's sandbox from being as ADR 0132 says, whether Docker's socket is open, and the hosts its
+    commands may reach, which the delivery report lists (ADR 0133)."""
     named = os.environ.get(SESSION_VARIABLE)
     if not named:
-        return ["the session was not started with start_session.py, so it has no sandbox settings of keyturn's"], False
+        return ["the session was not started with start_session.py, so it has no sandbox settings of keyturn's"], False, []
     path = Path(named)
     session = read_json(path)
     if session is None:
@@ -245,7 +246,9 @@ def sandbox_problems(root: Path, home: Path) -> tuple[list, bool]:
         raise CannotCheck(f"{folder} is missing: start the session with start_session.py")
     if not write_refused(folder):
         problems.append(f"a command of this session could write in {folder}: the sandbox is not on")
-    return problems, bool(value_at(session, ("sandbox", "network", "allowUnixSockets")))
+    hosts = value_at(session, ("sandbox", "network", "allowedDomains"))
+    return (problems, bool(value_at(session, ("sandbox", "network", "allowUnixSockets"))),
+            [str(host) for host in hosts] if isinstance(hosts, list) else [])
 
 
 def settings_files(root: Path, home: Path) -> list:
@@ -356,7 +359,7 @@ def main(argv: list | None = None) -> int:
         wrong, skipped = environment()
         root = project_root()
         rules = missing_rules(root, Path.home())
-        sandbox, socket = sandbox_problems(root, Path.home())
+        sandbox, socket, hosts = sandbox_problems(root, Path.home())
     except CannotCheck as error:
         print(f"check_settings: {error}", file=sys.stderr)
         return 2
@@ -371,6 +374,7 @@ def main(argv: list | None = None) -> int:
     if wrong or rules or sandbox:
         return 1
     print("ok: the credential deny rules and the sandbox are in place" + ("" if skipped else ", and the environment settings too"))
+    print("sandbox hosts: " + ", ".join(hosts))
     if socket:
         print("docker socket: open")
     return 0

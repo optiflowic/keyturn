@@ -161,6 +161,8 @@ class CheckSettingsTest(unittest.TestCase):
         code, out, err = self.run_check()
         self.assertEqual(code, 0, out + err)
         self.assertIn("docker socket: open", out)
+        hosts = ", ".join(data["sandbox"]["network"]["allowedDomains"])
+        self.assertIn(f"sandbox hosts: {hosts}\n", out)
 
     def test_the_records_folder_must_be_apart_from_where_commands_write_and_have_a_deny_rule(self):
         self.in_place()
