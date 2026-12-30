@@ -103,6 +103,14 @@ SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The steps and records a commit on a task branch belongs to (the state file's "Commits").
 COMMIT_ROLES = ["spec", "design", "conventions", "implement", "qa", "security-review", "review", "deliver", "answer"]
 SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+# The resume line of a step done again after a secret was found in its earlier run (resume's maintainer-decisions.md,
+# ADR 0130): it names the kind and the file, never the value.
+SECRET_REDO_STEP = re.compile(r"- \S+: resumed: in ([a-z-]+), from commit `[0-9a-f]{7,40}`")
+SECRET_REDO = re.compile(r" \(redo after a secret was found, by the maintainer's decision: ([^`<>]+?)\)(?= \(|$)")
+SECRET_REDO_NOTE = """- Why this step runs again: the maintainer discarded its earlier run's commits, which held a secret, and revoked it:
+{found}
+  Write no secret's value, and no value that looks like a real one, into a file, a commit message, or what you print.
+"""
 REVIEW_PROMPT = """\
 You run inside keyturn's `deliver`, as its `{role}` step. This is all you are given:
 - The range: `{base}..{head}`.
@@ -113,7 +121,8 @@ You run inside keyturn's `deliver`, as its `{role}` step. This is all you are gi
 {extra}"""
 SECURITY_EXTRA = """\
 - No commit in the range merges a default-branch parent (checked).
-- The gate has no scan results yet (no profile names one, and the secret scan is not built, ADR 0104).
+- The gate's scan results, from the gate this script ran on the range (ADR 0104, ADR 0130):
+{scans}
 """
 BACK_TRANSLATION_PROMPT = """\
 Translate the English text in <english> into the language whose code is {lang}.
@@ -196,6 +205,25 @@ def commit(value: str, what: str) -> str:
     return value
 
 
+def secret_redo(role: str) -> str:
+    """The note for a step done again after a secret, when the newest resume line in the task's "History" (the task the
+    current branch is for) says so for this role's step; otherwise nothing."""
+    branch = git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+    task = branch.removeprefix("task/")
+    if branch == task or not TASK.fullmatch(task) or (text := state_text(task)) is None:
+        return ""
+    # The newest redo line, while every resume after it is in the same step (a stop in the middle of the redo, and its
+    # resume, keep the note); once the task has been resumed in another step, it is over.
+    resumes = [(step.group(1), line) for line in section(text, "History") if (step := SECRET_REDO_STEP.match(line))]
+    for index in range(len(resumes) - 1, -1, -1):
+        step, line = resumes[index]
+        if step != role:
+            return ""
+        if found := SECRET_REDO.search(line):
+            return SECRET_REDO_NOTE.format(found=block("found", tool_lines([found.group(1).strip()])))
+    return ""
+
+
 def review_prompt(role: str, skill: str, args: argparse.Namespace) -> str:
     """The prompt, written here from checked commits: the caller cannot add words of its own."""
     base, head = commit(args.base, "--base"), commit(args.head, "--head")
@@ -217,9 +245,10 @@ def review_prompt(role: str, skill: str, args: argparse.Namespace) -> str:
     if role == "security-review":
         if git("rev-list", "--merges", f"{base}..{head}").stdout.strip():
             raise CannotStart(f"a commit in {base}..{head} is a merge; the security review never runs on one")
-        extra = SECURITY_EXTRA
+        gate_others = [given for given in args.other or [] if given.partition(":")[0] != "implement"]
+        extra = SECURITY_EXTRA.format(scans=block("scans", tool_lines(scan_lines(args.task, base, head, gate_others))))
     text = REVIEW_PROMPT.format(role=role, base=base, head=head, others=", ".join(others) or "none",
-                                documents=documents, answer=answer, rerun=rerun, extra=extra)
+                                documents=documents, answer=answer, rerun=rerun, extra=extra + secret_redo(role))
     return f"/keyturn:{skill} {text}"
 
 
@@ -423,6 +452,56 @@ def gate_lines(task: str, base: str, head: str, others: list, fixing: bool) -> l
     return lines
 
 
+def scan_lines(task: str, base: str, head: str, others: list) -> list:
+    """Run the gate itself on the range, and take from its own log the line of each check that is a security scan, and
+    each kind it did not scan (gate.py's Result.line() and NOT SCANNED lines). A failing gate gives its lines too: the
+    security role triages them."""
+    with tempfile.TemporaryDirectory(prefix="keyturn-role-gate-") as folder:
+        log = Path(folder) / "gate.json"
+        arguments = [str(GATE), "--base", base, "--head", head, "--evidence-task", task, "--log", str(log)]
+        if others:
+            arguments += ["--others", " ".join(others)]
+        ran = run_gate(arguments, Path(folder))
+        if ran.returncode not in (0, 1):
+            last = (ran.stderr.strip().splitlines() or ran.stdout.strip().splitlines() or ["no output"])[-1]
+            raise NotNow(f"gate: cannot run: exit {ran.returncode}: {last[:200]}")
+        try:
+            record = json.loads(log.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise NotNow(f"gate: cannot run: its log cannot be read: {error}") from None
+    lines = []
+    for check in record.get("checks", []):
+        if isinstance(check, dict) and check.get("scan"):
+            where = f" [{check.get('part')}]" if check.get("part") is not None else ""
+            details = check.get("details") or []
+            summary = "; ".join(str(detail) for detail in details) if details else "ok"
+            lines.append(f"{'PASS' if check.get('passed') else 'FAIL'} {check.get('check')}{where}: {summary}")
+    for gap in record.get("not_scanned", []):
+        if isinstance(gap, dict):
+            kinds = ", ".join(str(kind) for kind in gap.get("kinds") or [])
+            lines.append(f"NOT SCANNED [{gap.get('part')}]: {kinds}: the profile {gap.get('profile')} has no scan for "
+                         "these, so they were not checked")
+    unscanned = record.get("secrets_not_scanned")
+    if isinstance(unscanned, dict):
+        files = [str(name) for name in unscanned.get("files") or []]
+        images = unscanned.get("evidence_images") or 0
+        parts = ([f"{len(files)} binary files: {', '.join(files)}"] if files else []) + \
+            ([f"{images} images in keyturn/client/evidence/"] if images else [])
+        if parts:
+            lines.append(f"NOT SCANNED: secrets in {'; '.join(parts)}: Git gives no patch of a binary file")
+    if not any(isinstance(check, dict) and check.get("check") == "secrets" and check.get("part") is None
+               and check.get("scan") == "secrets" for check in record.get("checks", [])):
+        raise NotNow("gate: its log has no line of the secret scan")
+    if any(isinstance(check, dict) and check.get("check") == "secrets" and check.get("part") is None
+           and not check.get("passed") for check in record.get("checks", [])):
+        # deliver stops at a FAIL secrets line from any gate run, and never hands it to a role (ADR 0130)
+        found = "; ".join(str(detail) for check in record.get("checks", []) if isinstance(check, dict)
+                          and check.get("check") == "secrets" and check.get("part") is None
+                          for detail in check.get("details") or [])
+        raise NotNow(f"gate: FAIL secrets: {found[:2000]}; deliver stops for the maintainer")
+    return lines
+
+
 def run_gate(arguments: list, folder: Path) -> subprocess.CompletedProcess:
     """Run the gate in a process group of its own, its output in files, and stop all it started on any end."""
     out, err = folder / "out.txt", folder / "err.txt"
@@ -558,6 +637,8 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
         sections.append(f"- The test report at `HEAD` comes from `{newest}`, which \"Commits\" does not list as yours: a "
                         "run that did not count, or that was not recorded. None of its results counts. Run every test "
                         "again, and write the report anew from this run; keep or change the tests as your skill says.")
+    if note := secret_redo("qa"):
+        sections.append(note.rstrip("\n"))
     if not sections:
         sections.append("- Nothing else: no gate lines, no acceptance, and no request.")
     return f"/keyturn:{skill} " + QA_PROMPT.format(task=task, head=head, base=base, sections="\n".join(sections))
@@ -1066,7 +1147,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--answer", help="review, security-review: the newest answer commit after the head")
     result.add_argument("--earlier-report", help="review, security-review: on a rerun, the earlier report's commit")
     result.add_argument("--english", help="back-translation: .keyturn/i18n/inbound/<lang>/<name>.english.md")
-    result.add_argument("--task", help="qa: the task's name; its state file at HEAD gives the records")
+    result.add_argument("--task", help="qa: the task's name; its state file at HEAD gives the records; security-review: "
+                                       "the task's name, for the gate it runs")
     result.add_argument("--gate", help="qa: run the gate on --base..this commit, and give QA its lines")
     result.add_argument("--fixing", action="store_true", help="qa: QA fixes its tests after the gate failed on them")
     result.add_argument("--ci-run", help="qa, with --fixing: the run of the gate's workflow whose findings QA fixes")
@@ -1081,8 +1163,12 @@ def main(argv: list | None = None) -> int:
         review_inputs = [args.head, args.documents, args.answer, args.earlier_report]
         qa_inputs = [args.task, args.gate, args.fixing, args.ci_run]
         if entry["input"] == "commits":
-            if args.english or any(qa_inputs) or not (args.base and args.head and args.documents):
-                raise CannotStart(f"{args.role} takes --base, --head, and --documents, with --other, --answer, and "
+            # The security role gets the gate's scan results, which the gate gives for the task (its evidence folder).
+            task_needed = args.role == "security-review"
+            if (args.english or any(qa_inputs[1:]) or not (args.base and args.head and args.documents)
+                    or bool(args.task) != task_needed or (task_needed and not TASK.fullmatch(args.task))):
+                raise CannotStart(f"{args.role} takes --base, --head, --documents"
+                                  f"{', and --task' if task_needed else ''}, with --other, --answer, and "
                                   f"--earlier-report when they apply, and nothing else")
         elif entry["input"] == "task":
             if args.english or any(review_inputs) or not (args.task and args.base):

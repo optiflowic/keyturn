@@ -15,8 +15,14 @@ when that pull request was closed or merged, they stop instead of opening anothe
 report's first two sections (its summary and what the client needs to do) and links the client's documents on the
 branch; the files stay the source of truth.
 
+Before it pushes, `push` scans every commit that origin does not have yet with the gate's own secret scanner, the same
+way and with the same fingerprints as the gate (ADR 0130): every role's commits and the state commits. What origin has
+is asked of origin (`git ls-remote`). On a finding, or when the scan cannot finish, it pushes nothing, and prints what the
+maintainer runs next.
+
 Exit codes: 0 done; 1 the push or the pull request was refused (the message says why); 2 it could not run (a wrong
-branch, no origin, no default branch, no gh).
+branch, no origin, no default branch, no gh); 3 not pushed: a secret was found in a commit origin does not have yet; 4
+not pushed: the scan of those commits could not finish, so whether they hold a secret is not known.
 Needs Python 3.9 or later, Git, and, for open and ready, the GitHub CLI. Uses only the standard library.
 """
 
@@ -45,7 +51,9 @@ DOCUMENTS = [
 # client's language): "Summary" and "What you need to do".
 REPORT = "keyturn/client/delivery-report.md"
 REPORT_SECTIONS = 2
-EXIT_DONE, EXIT_REFUSED, EXIT_SETUP = 0, 1, 2
+EXIT_DONE, EXIT_REFUSED, EXIT_SETUP, EXIT_SECRET, EXIT_SCAN = 0, 1, 2, 3, 4
+GATE = Path(__file__).resolve().parent.parent.parent / "gates" / "gate.py"
+SCAN_TIMEOUT_SECONDS = 30 * 60
 # The variables that would point git at another repository, or gh at another repository or host, are dropped; the ones
 # that authenticate (GIT_ASKPASS, GIT_SSH_COMMAND, GH_TOKEN, ...) are kept. Nothing may wait for a terminal prompt.
 REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
@@ -67,6 +75,90 @@ class SetupError(Exception):
 
 class Refused(Exception):
     pass
+
+
+class SecretFound(Exception):
+    pass
+
+
+class ScanIncomplete(Exception):
+    pass
+
+
+def load_gate():
+    """The gate's module, for its secret scan: one scanner, pinned and installed in one place (ADR 0120, ADR 0130)."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("keyturn_gate", str(GATE))
+    spec = importlib.util.spec_from_loader("keyturn_gate", loader)
+    if spec is None:
+        raise SetupError(f"cannot load {GATE}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up there
+    try:
+        loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module
+
+
+def scan_before_push(root: Path, task: str, branch: str, head: str) -> None:
+    """Scan the commits origin does not have yet, with the fingerprints as they are where the task left the default
+    branch, and refuse the push on a finding (SecretFound) or on a scan that could not finish (ScanIncomplete).
+
+    What origin has is asked of origin itself (`git ls-remote`), never read from the remote-tracking refs, which any
+    process on this machine can move to hide a commit from the scan."""
+    try:
+        default = default_branch(root)
+        heads = run(["git", "ls-remote", "origin", f"refs/heads/{branch}", f"refs/heads/{default}"], root)
+        if heads.returncode != 0:
+            raise SetupError(f"cannot ask origin for its branches: {heads.stderr.strip() or 'git ls-remote failed'}")
+        remote = {line.split()[1]: line.split()[0] for line in heads.stdout.splitlines() if len(line.split()) == 2}
+        if f"refs/heads/{default}" not in remote:
+            raise SetupError(f"origin has no {default} branch")
+        known = [sha for sha in remote.values() if run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], root).returncode == 0]
+        if f"refs/heads/{default}" not in [ref for ref, sha in remote.items() if sha in known]:
+            raise SetupError(f"this clone does not have origin's {default} at {remote[f'refs/heads/{default}'][:12]}: fetch first")
+        commits = git(root, "rev-list", head, "--not", *known).split()
+        if not commits:
+            return
+        gate = load_gate()
+        base = git(root, "merge-base", head, remote[f"refs/heads/{default}"])
+        files, images = gate.binary_files(root, ["--no-walk", *commits])  # before the scan: a failure loses no finding
+        with tempfile.TemporaryDirectory(prefix="keyturn-push-scan-") as folder:
+            listed = Path(folder) / "commits.txt"
+            listed.write_text("\n".join(commits) + "\n", encoding="utf-8")
+            pin = gate.load_pin(gate.SECRET_SCANNER)
+            scanner = gate.install_scanner(gate.SECRET_SCANNER, pin, gate.cache_folder(), Path(folder))
+            findings = gate.scan_secrets(root, base, [f"--commit-list-file={listed}"], scanner, pin["version"], Path(folder),
+                                         SCAN_TIMEOUT_SECONDS)
+    except SetupError as error:
+        raise ScanIncomplete(f"the secret scan before the push could not finish: {error}. Nothing was pushed. Whether "
+                             f"those commits hold a secret is not known until a scan finishes. Fix the cause and "
+                             f"resume the task: its first push scans again; reset nothing.") from None
+    except Exception as error:  # the gate's SetupError, and anything else the scan raises: never a push
+        problems = getattr(error, "problems", None)
+        detail = "; ".join(problems) if isinstance(problems, list) else (str(error) or type(error).__name__)
+        raise ScanIncomplete(f"the secret scan before the push could not finish: {detail}. Nothing was pushed. Whether "
+                             f"those commits hold a secret is not known until a scan finishes. Fix the cause and "
+                             f"resume the task: its first push scans again; reset nothing.") from None
+    if files or images:
+        print(f"not scanned for secrets: {len(files)} binary files{': ' + ', '.join(files) if files else ''}"
+              f"{f'; {images} images in keyturn/client/evidence/' if images else ''}", file=sys.stderr)
+    if findings:
+        on_origin = f"refs/heads/{branch}" in remote
+        raise SecretFound(f"a secret is in a commit origin does not have: {'; '.join(findings)}. Nothing was pushed. "
+                          + next_steps(task, branch, default, on_origin))
+
+
+def next_steps(task: str, branch: str, default: str, on_origin: bool) -> str:
+    """What the maintainer runs, in their own terminal, as gates/README.md says ("After a finding")."""
+    if on_origin:
+        return (f"Revoke the secret first. Then run: git reset --hard refs/remotes/origin/{branch} (after git fetch "
+                f"origin), and resume the task {task}, telling resume the kind and the file named above (never the "
+                f"value), so that the step whose run held the secret is done again from what origin has.")
+    return (f"Revoke the secret first. {branch} is not on origin yet, so the task starts again: run git switch {default} "
+            f"and git branch -D {branch}, then start the task {task} again.")
 
 
 def run(args: list[str], root: Path | None = None) -> subprocess.CompletedProcess:
@@ -135,17 +227,19 @@ def check_task(root: Path, task: str) -> str:
 
 def cmd_push(root: Path, task: str) -> None:
     branch = check_task(root, task)
+    head = git(root, "rev-parse", "--verify", "HEAD^{commit}")  # one commit, scanned and pushed: never a later HEAD
+    scan_before_push(root, task, branch, head)
     # An explicit refspec without "+": only this branch, and Git refuses anything but a fast-forward.
     # No tags, no submodules, whatever the configuration says: only this branch.
     result = run(["git", "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no", "push", "--no-verify",
-                  "--no-follow-tags", "--recurse-submodules=no", "origin", f"HEAD:refs/heads/{branch}"], root)
+                  "--no-follow-tags", "--recurse-submodules=no", "origin", f"{head}:refs/heads/{branch}"], root)
     if result.returncode != 0:
         message = f"the push of {branch} was refused: {result.stderr.strip()}"
         if re.search(r"non-fast-forward|fetch first|\[rejected\]", result.stderr):
             message += (f"; {branch} on origin has commits this branch does not have: the maintainer looks at them and "
                         "discards them (keyturn's github/README.md, \"When the task branch on origin moved\")")
         raise Refused(message)
-    print(f"pushed {branch} at {git(root, 'rev-parse', 'HEAD')[:12]}")
+    print(f"pushed {branch} at {head[:12]}")
 
 
 def gh(root: Path, *args: str) -> str:
@@ -351,6 +445,12 @@ def main() -> int:
     except Refused as error:
         print(f"refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
+    except SecretFound as error:
+        print(f"not pushed: {error}", file=sys.stderr)
+        return EXIT_SECRET
+    except ScanIncomplete as error:
+        print(f"not pushed: {error}", file=sys.stderr)
+        return EXIT_SCAN
     return EXIT_DONE
 
 

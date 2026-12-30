@@ -1,0 +1,70 @@
+# The gate
+
+`gate.sh` runs a project's stack-profile checks and the guardrail checks on a Git range ([ADR 0028](../docs/adr/0028-gate-interface.md)); `gate.py`'s docstring lists every check. `conditions.sh` checks the merge conditions ([ADR 0046](../docs/adr/0046-acceptance-record-conditions-check-and-merge-script.md)). This file is about the gate's own secret scan, which is the same for every stack ([ADR 0130](../docs/adr/0130-the-gate-s-secret-scan-runs-betterleaks-over-every-commit-of-the-range.md)).
+
+## The secret scan
+
+The same scan runs in two places: the gate's `secrets` check on the range, and `task_branch.py push` on every commit that `origin` does not have yet (asked of `origin` with `git ls-remote`, never read from the local remote-tracking refs), before it pushes them (keyturn's `github/README.md`, "Pushing and the pull request"). A scan there that cannot finish exits 4: nothing was pushed, whether the commits hold a secret is not known until a scan finishes, and the task resumes once its cause is fixed, with nothing reset. The push is where every role's commits and every state commit leave the machine, so no commit reaches `origin` unscanned.
+
+The `secrets` check runs [Betterleaks](https://github.com/betterleaks/betterleaks) over every commit of the range, with merges and commit messages, on every path of the repository: the gate gives it the pinned version's own rules without the filter that skips whole paths, which the gate writes from `betterleaks config show toml` on each run. It fails on any finding, and on a scan that did not finish or skipped something. Each finding is named by its rule, file, line, and commit, never by its value.
+
+The gate installs Betterleaks itself, from the release archive that `scanners.json` pins, checked against its SHA-256 on every run ([ADR 0120](../docs/adr/0120-the-gate-installs-each-scanner-from-a-pinned-checked-release.md)). The archive is kept in `~/.cache/keyturn-gate/scanners/` (or under `XDG_CACHE_HOME`). The first run on a machine downloads it from GitHub's release host.
+
+Pinned now: Betterleaks 2.0.3, for `darwin_arm64`, `darwin_x64`, `linux_arm64`, and `linux_x64`.
+
+- Release: <https://github.com/betterleaks/betterleaks/releases/tag/v2.0.3>
+- Checksums: <https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/checksums.txt>, signed in <https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/checksums.txt.sigstore.json>. The maintainer verified that signature with `cosign verify-blob` on 2026-12-30 (`Verified OK`): the certificate's identity is the release workflow `https://github.com/betterleaks/betterleaks/.github/workflows/release.yml@refs/tags/v2.0.3`, issued for `https://token.actions.githubusercontent.com`.
+
+### Moving the pin
+
+In a pull request to keyturn, with a new plugin version:
+
+1. Take the newest stable release that is at least 7 days old ([ADR 0054](../docs/adr/0054-newest-stable-versions-checked-against-the-runtime.md)), and check it for supply-chain risks as that ADR says.
+2. Download `checksums.txt`, its signature, and the four archives. Check each archive against `checksums.txt`, and the signature against the release workflow of `betterleaks/betterleaks` (for example, with `cosign verify-blob`).
+3. Put the version and the four SHA-256 values in `scanners.json`. The gate's tests check that it still reads them.
+4. Run the gate's tests: they plant fake secrets and check that each fails the gate.
+
+### After a finding
+
+A secret in any commit stays in that commit, even after a later commit removes it. So `deliver` stops at a `FAIL secrets` line, or when `task_branch.py push` refuses, and pushes nothing, not even its stop: the stop is committed on the local branch only. It prints what the maintainer runs, and never sends the finding to a role. The maintainer, in a terminal of their own:
+
+1. **Revokes the secret first**, at the service that issued it, and makes a new one if it is still needed. Do this even though nothing was pushed: the agents that ran the task, and their tool's logs, have read it.
+2. Finds where it is from the line `deliver` printed: the kind, the file, and the commit.
+3. Discards the local commits that `origin` does not have: `git fetch origin`, then `git reset --hard refs/remotes/origin/task/<task>`. That takes away the commits with the secret, and the stop.
+4. Resumes the task, telling `resume` the kind and the file (never the value). `resume` records it, and `deliver` does again, from what `origin` has, the step whose run held the secret; the role that runs it is told what was found, and why its earlier run was discarded.
+
+When `task/<task>` is not on `origin` yet (its first push was refused), the task starts again instead: `git switch <the default branch>`, `git branch -D task/<task>`, and start the task again. When the secret is on `origin` already (the gate fails on it in CI, or on a commit that is on `origin`), the maintainer closes the task, and the work starts again as a new task: a pushed branch is never rewritten.
+
+### Letting a finding through
+
+Only for a value that is not a secret (for example, a public example key that a library's documentation uses), and only between tasks: the gate and the push read the file where the task left the default branch, so a fingerprint added while a task runs does not reach it. A task that finds such a value changes the value instead (for example, to one that does not look like a key). The maintainer, outside a task:
+
+1. Writes an accepted ADR in the project that says what the value is and why it is not a secret.
+2. Adds the finding's fingerprint to `keyturn/secret-scan-ignore.txt`, one per line. The fingerprint is the SHA-256 of the value, with no newline: `read -rs value && printf '%s' "$value" | shasum -a 256` prints it without the value going into the shell's history (the gate never prints it, nor the value). A SHA-256 of a short or guessable value can be reversed by trying values, which is why the file is only for values that are not secrets. It is not the value.
+
+A fingerprint names a value, not a place: once it is in the file, that value passes in every file and every commit.
+
+The gate reads that file at the base, never at the head, and protects it for every role, `conventions` too. A role's change to it fails the gate.
+
+A test's fixed credentials ([ADR 0088](../docs/adr/0088-credentials-kept-from-agents-and-the-processes-they-start.md)) are values that do not look like real ones (for example, `test-key`). The developer changes one that the scan finds: tests get no exception.
+
+### What it does not check
+
+- A secret of a kind that no rule of the pinned version knows, and a value split up or encoded so that no rule matches it.
+- What a rule leaves out on purpose: Betterleaks's generic rules (such as `generic-api-key` and `generic-password`) skip some values by what their line looks like, and a few of them by the kind of file. The gate takes out only the filter that skips whole paths before any rule runs (for example, `node_modules/`, `vendor/`, images, and lock files).
+- A secret in a file's name, or in an author's or committer's name or email.
+- A secret in a file that Git takes for binary (a NUL byte near its start, as in images, fonts, databases, and UTF-16 text): Betterleaks reads the commits' patches, and Git gives none for such a file. Such a file does not fail the gate: the gate names it in a `NOT SCANNED: secrets in ...` line and in the log (`secrets_not_scanned`), which `security-review` gets, and the push names it on its output. The images in `keyturn/client/evidence/` (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`), QA's screenshots, are only counted; any other binary file there is named.
+- What Git LFS keeps on its server: only the pointer is committed and scanned.
+- An archive nested deeper than the scanner goes (8 levels), or encrypted.
+- The history before the base: an earlier task's gate checked its own range, and the history from before keyturn is scanned once, by hand, when keyturn is set up ("Scanning the history once", below).
+- What is not committed: the gate checks only commits.
+
+### Scanning the history once
+
+The gate and the push scan only the commits of a task. When keyturn is set up on a project that has history already, the maintainer scans every commit once, by hand, before the first task (keyturn's `github/README.md`, "One-time setup"): from the root of the project's repository,
+
+```sh
+<path to the keyturn plugin>/gates/gate.sh --secrets-history
+```
+
+It installs the pinned scanner as the gate does, scans every commit with no fingerprints, and prints a `PASS secrets` or `FAIL secrets` line, named as the gate names a finding, and a `NOT SCANNED` line for the binary files. Exit 0: nothing found; 1: something found; 2: it could not finish. On a finding, revoke the secret first; the history keeps it, so it counts as published, and the maintainer decides whether to rewrite the history. Nothing runs it again on its own.

@@ -1,6 +1,6 @@
 # 0104. A profile names a check for each kind of security scan, the secret scan is the gate's own, and the gate reports each kind not scanned
 
-- Status: accepted; that the profile fixes no version for a scanner, that its `install` text says how its download is verified, that the gate does not install it, and that each scan's pull request decides how its tool is installed, superseded by [0120](0120-the-gate-installs-each-scanner-from-a-pinned-checked-release.md)
+- Status: accepted; that the profile fixes no version for a scanner, that its `install` text says how its download is verified, that the gate does not install it, and that each scan's pull request decides how its tool is installed, superseded by [0120](0120-the-gate-installs-each-scanner-from-a-pinned-checked-release.md); for the secret scan, failing on every finding at the head and sending it back to the developer, superseded by [0130](0130-the-gate-s-secret-scan-runs-betterleaks-over-every-commit-of-the-range.md)
 - Date: 2026-12-24
 - Supersedes: the list of profile fields in [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md) (adds `scans` and `scan_ignores`), and the result lines and the log's fields in [0065](0065-gate-marks-failures-only-in-qa-s-folders.md) and [0037](0037-gate-records-tool-versions.md) (adds `NOT SCANNED` and `not_scanned`), and which failing checks [0065](0065-gate-marks-failures-only-in-qa-s-folders.md) marks (a failing scan never is)
 
