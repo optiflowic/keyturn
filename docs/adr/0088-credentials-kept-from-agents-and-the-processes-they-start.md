@@ -1,6 +1,6 @@
 # 0088. The person's credentials are kept from the agents by deny rules, and from the processes they start by their environment, until the sandbox hides them
 
-- Status: accepted; that nothing checks the settings are in place (Consequences) is replaced by [0125](0125-a-script-checks-the-credential-settings-at-the-start-of-each-session.md)
+- Status: accepted; that nothing checks the settings are in place (Consequences) is replaced by [0125](0125-a-script-checks-the-credential-settings-at-the-start-of-each-session.md); hiding the locations with `sandbox.credentials.files` (Consequences, for #119) superseded by [0136](0136-the-sandbox-hides-the-credential-locations-too.md) (`sandbox.filesystem.denyRead`)
 - Date: 2026-12-17
 
 ## Context
