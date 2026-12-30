@@ -153,9 +153,10 @@ class PermissionSettings(unittest.TestCase):
     def test_edits_under_the_plugin_folder_are_denied(self):
         # ADR 0052: an allowed script is only as safe as the script, so the file tools (and the shell writes Claude Code
         # checks against these rules) cannot change it. "/" before the path makes it absolute ("//...").
+        # ADR 0143: the Edit rule alone covers the Write tool, and a Write(path) rule matches nothing.
         deny = self.settings["permissions"]["deny"]
-        for tool in ("Edit", "Write"):
-            self.assertIn(f"{tool}(/{PLUGIN}/**)", deny)
+        self.assertIn(f"Edit(/{PLUGIN}/**)", deny)
+        self.assertFalse([rule for rule in deny if rule.startswith("Write(")])
 
     def test_forks_are_denied(self):
         # ADR 0105: a fork inherits the whole conversation, the maintainer's messages and a translation's original

@@ -37,6 +37,9 @@ class StartSessionTest(unittest.TestCase):
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         self.env.update(GIT_ENV, GH_TOKEN="a-token-value", TMPDIR=str(self.temp / "tmp"))
         self.env.pop("KEYTURN_USAGE_FILE", None)
+        for name in ("LC_ALL", "LC_MESSAGES"):
+            self.env.pop(name, None)
+        self.env["LANG"] = "en_US.UTF-8"
         self.env.pop("CLAUDE_CONFIG_DIR", None)
         (self.temp / "tmp").mkdir()
         patches = [
@@ -91,9 +94,39 @@ class StartSessionTest(unittest.TestCase):
         self.questions = []
         self.prepare()
         self.assertEqual(self.questions, [])  # nothing asked again
-        self.answers = [True] * (len(hosts) - 1)
+        # --ask-again asks about every host, with the answer now, and the new answer replaces it.
+        self.answers = [False] + [True] * (len(hosts) - 1)
         self.prepare(ask_again=True)
-        self.assertEqual(len(self.questions), len(hosts) - 1)
+        self.assertEqual(len(self.questions), len(hosts))
+        self.assertTrue(self.questions[0].endswith("(now: allowed)"))
+        self.assertTrue(all(question.endswith("(now: declined)") for question in self.questions[1:]))
+        self.assertEqual(self.sandbox_file()["hosts"], {"approved": hosts[1:], "declined": hosts[:1]})
+
+    def test_it_speaks_japanese_when_the_environment_does(self):
+        for variables, expected in (({"LANG": "ja_JP.UTF-8"}, "ja"), ({"LC_ALL": "C", "LANG": "ja_JP.UTF-8"}, "en"),
+                                    ({"LC_MESSAGES": "ja_JP", "LANG": "en_US.UTF-8"}, "ja"), ({"LANG": "fr_FR"}, "en"),
+                                    ({"LANG": ""}, "en")):
+            with mock.patch.dict(os.environ, variables):
+                self.assertEqual(start_session.language(), expected, variables)
+        with mock.patch.dict(os.environ, {"LANG": "ja_JP.UTF-8"}):
+            self.answers = [True] * 5
+            self.prepare()
+            self.assertTrue(self.questions[0].startswith("エージェントのコマンドが registry.npmjs.org に接続するのを許しますか？"))
+            with mock.patch.dict(os.environ, {"GH_TOKEN": ""}), self.assertRaises(start_session.Stop) as raised:
+                start_session.prepare(self.root, False)
+            self.assertTrue(str(raised.exception).startswith("GH_TOKEN がありません。"))
+
+    def test_every_language_says_every_message_with_the_same_values(self):
+        import string
+        english = start_session.MESSAGES["en"]
+        for code, table in start_session.MESSAGES.items():
+            self.assertEqual(set(table), set(english), code)
+            for key, text in table.items():
+                names = {name for _, name, _, _ in string.Formatter().parse(text) if name}
+                wanted = {name for _, name, _, _ in string.Formatter().parse(english[key]) if name}
+                self.assertEqual(names, wanted, (code, key))
+        docker = start_session.MESSAGES["ja"]["docker_question"]
+        self.assertTrue(docker.startswith("許すと、エージェントがこの Mac のほとんどすべてを操作できるようになります"))
 
     def test_the_session_settings(self):
         self.commit_config([])
@@ -156,8 +189,8 @@ class StartSessionTest(unittest.TestCase):
             settings = self.prepare()
             self.assertEqual(settings["sandbox"]["network"]["allowUnixSockets"], ["/Users/x/.colima/docker.sock"])
             self.assertEqual(settings["env"]["DOCKER_HOST"], "unix:///Users/x/.colima/docker.sock")
-            self.assertIn("Task t1's History", self.questions[-1])
-            self.assertIn("the sandbox then does almost nothing", self.questions[-1])
+            self.assertIn("Task t1's tests", self.questions[-1])
+            self.assertTrue(self.questions[-1].startswith("If you say yes, the agents can control almost everything on this Mac"))
             self.questions = []
             self.prepare()
             self.assertEqual(self.questions, [])
@@ -175,6 +208,7 @@ class StartSessionTest(unittest.TestCase):
             self.answers = [True]
             self.assertIn("allowUnixSockets", self.prepare(ask_again=True)["sandbox"]["network"])
             self.assertEqual(len(self.questions), 1)
+            self.assertTrue(self.questions[0].endswith("(now: declined)"))
         # On Linux, the socket stays closed, and the session still starts.
         with mock.patch.object(start_session.platform, "system", return_value="Linux"), redirect_stderr(io.StringIO()) as err:
             settings = start_session.session_settings(self.sandbox_after(), Path("/x"))
@@ -247,7 +281,7 @@ class StartSessionTest(unittest.TestCase):
         with mock.patch.object(start_session.platform, "system", return_value="Linux"), \
                 mock.patch.object(start_session.shutil, "which", return_value=None), \
                 mock.patch.object(start_session.Path, "read_text", return_value="Linux version 6 (microsoft-standard-WSL2)"):
-            self.assertIn("bubblewrap and socat", REAL_PLATFORM_PROBLEM() or "")
+            self.assertIn("apt-get install bubblewrap socat", REAL_PLATFORM_PROBLEM() or "")
 
 
 if __name__ == "__main__":
