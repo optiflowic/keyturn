@@ -770,8 +770,10 @@ class GateTest(unittest.TestCase):
                     sys.executable, "-c", f"import pathlib, time; pathlib.Path({str(started)!r}).write_text('x'); "
                                           "time.sleep(60)"]}]))
                 self.commit(f"nothing {signum}")
+                # Ctrl-C reaches the gate as KeyboardInterrupt even when this test runs with SIGINT ignored.
                 process = subprocess.Popen([sys.executable, str(GATE), "--base", self.base, "--profiles", str(self.profiles)],
-                                           cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                           cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                           preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
                 deadline = time.time() + 60
                 while not started.exists() and time.time() < deadline and process.poll() is None:
                     time.sleep(0.1)
@@ -1762,7 +1764,7 @@ class ReleaseServer:
                     self.end_headers()
                     self.wfile.write(server.archive[:-10])
                     self.close_connection = True
-                elif name == "unannounced":  # no length, ended early: curl cannot see it, the checksum does
+                elif name == "unannounced":  # no length, ended early: curl may not see it, the checksum does
                     self.send_response(200)
                     self.send_header("Connection", "close")
                     self.end_headers()
@@ -1869,9 +1871,10 @@ class InstallScannerTest(unittest.TestCase):
         self.assertEqual(self.cache_left(), [])
 
     def test_a_cut_download_is_tried_again_whether_curl_sees_it_or_only_the_checksum_does(self):
-        for name in ("short", "unannounced"):
+        for name, caught_by in (("short", ("curl failed (exit 18)",)), ("unannounced", ("not the pinned", "curl failed"))):
             with self.subTest(name), self.assertRaises(self.gate.SetupError) as raised:
                 self.install(self.at(name))
+            self.assertTrue(any(text in str(raised.exception) for text in caught_by), str(raised.exception))
             self.assertIn("after 3 tries", str(raised.exception))
             self.assertEqual(self.server.hits[name], 3)
         self.assertEqual(self.cache_left(), [])

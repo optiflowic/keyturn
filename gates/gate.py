@@ -997,7 +997,8 @@ def download(name: str, version: str, url: str, archive: Path, expected: str) ->
     """Download the archive with curl into a new partial file next to `archive`, and return that file once its SHA-256 is
     the pinned one (ADR 0139): HTTPS only, redirects included, with no configuration file of the person's. Up to
     DOWNLOAD_TRIES tries in all, on a failed or cut transfer or a checksum that does not match (a server can end a response
-    early without curl seeing it). A failed try leaves nothing in the cache."""
+    early without curl seeing it), each with its own time limit, DOWNLOAD_TIMEOUT. A failed try leaves nothing in the
+    cache."""
     curl = shutil.which("curl", path=ENV.get("PATH"))
     if curl is None:
         raise SetupError([f"curl is not on PATH: the gate downloads {name} {version} with it, from {url}"])
