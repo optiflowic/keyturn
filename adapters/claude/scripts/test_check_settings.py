@@ -3,6 +3,8 @@
 No test reads a credential file, and none is made: the check reads only settings files and the environment.
 """
 
+from __future__ import annotations
+
 import io
 import json
 import os

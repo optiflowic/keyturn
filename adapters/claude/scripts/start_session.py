@@ -133,7 +133,7 @@ def profile_hosts(root: Path) -> list[tuple[str, str]]:
         raise Stop("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
     plugin = Path(__file__).resolve().parents[3]
     found: list[tuple[str, str]] = []
-    for name in sorted({part.get("profile") for part in parts if isinstance(part, dict)} - {None}):
+    for name in sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)}):
         if not (isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)):
             continue
         readme = plugin / "profiles" / name / "README.md"
@@ -153,7 +153,7 @@ def profile_caches(root: Path) -> dict[str, str]:
         raise Stop("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
     plugin = Path(__file__).resolve().parents[3]
     caches: dict[str, str] = {}
-    for name in sorted({part.get("profile") for part in parts if isinstance(part, dict)} - {None}):
+    for name in sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)}):
         profile = plugin / "profiles" / str(name) / "profile.json"
         if not (isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) and profile.is_file()):
             continue

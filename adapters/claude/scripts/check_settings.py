@@ -33,6 +33,7 @@ Exit codes:
 from __future__ import annotations
 
 import errno
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -99,13 +100,17 @@ def uses_bedrock() -> bool:
 
 def gate_cache_folder() -> Path:
     """The gate's cache folder, as the gate itself resolves it (ADR 0138)."""
-    spec = importlib.util.spec_from_file_location("keyturn_gate", ADAPTER.parent.parent / "gates" / "gate.py")
-    if spec is None or spec.loader is None:
+    source = ADAPTER.parent.parent / "gates" / "gate.py"
+    if not source.is_file():
         raise CannotCheck("keyturn's gates/gate.py is missing")
+    loader = importlib.machinery.SourceFileLoader("keyturn_gate", str(source))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise CannotCheck("keyturn's gates/gate.py cannot be loaded")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # its dataclasses look their module up there
     try:
-        spec.loader.exec_module(module)
+        loader.exec_module(module)
     finally:
         del sys.modules[spec.name]
     return module.cache_folder()
@@ -142,6 +147,11 @@ def value_at(data: object, keys: tuple) -> object:
     return data
 
 
+def list_at(data: object, keys: tuple) -> list:
+    value = value_at(data, keys)
+    return value if isinstance(value, list) else []
+
+
 def expand(path: str, home: Path, root: Path) -> Path:
     if path.startswith("~/"):
         return (home / path[2:]).resolve()
@@ -162,17 +172,17 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
         if value_at(box, keys) is not wanted:
             problems.append(f"the session's settings do not set sandbox.{'.'.join(keys)} to {json.dumps(wanted)}")
     shipped = read_json(ENVIRONMENT) or {}
-    domains = value_at(box, ("network", "allowedDomains")) or []
-    for host in value_at(shipped, ("sandbox", "network", "allowedDomains")) or []:
+    domains = list_at(box, ("network", "allowedDomains"))
+    for host in list_at(shipped, ("sandbox", "network", "allowedDomains")):
         if host not in domains:
             problems.append(f"the session's settings do not allow keyturn's host {host}")
-    hidden = [expand(path, home, root) for path in value_at(box, ("filesystem", "denyRead")) or []]
+    hidden = [expand(str(path), home, root) for path in list_at(box, ("filesystem", "denyRead"))]
     for rule in required_rules():
         if rule.startswith("Read(~/"):
             path = expand(rule[5:-1].removesuffix("/**"), home, root)
             if not any(inside(path, folder) for folder in hidden):
                 problems.append(f"sandbox.filesystem.denyRead does not hide {rule[5:-1].removesuffix('/**')}")
-    writable = [expand(path, home, root) for path in value_at(box, ("filesystem", "allowWrite")) or []]
+    writable = [expand(str(path), home, root) for path in list_at(box, ("filesystem", "allowWrite"))]
     if writable != [gate_cache_folder().resolve()]:
         problems.append(f"sandbox.filesystem.allowWrite must be the gate's cache folder alone, {gate_cache_folder()}")
     sockets = value_at(box, ("network", "allowUnixSockets")) or []
