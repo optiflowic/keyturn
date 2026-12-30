@@ -1,6 +1,6 @@
 # Ways around a profile's checks
 
-A checklist of the ways a developer's change can pass the gate without meeting what the checks are for, and what closes each, written so that it holds for any stack (#353). Every project gets its own stack profile (ADR 0127, in #131), and keyturn's `go` and `react-spa` profiles leave once profiles made that way catch as much (#354). Their countermeasures are kept here, without naming a language, so that nothing they catch is lost.
+A checklist of the ways a developer's change can pass the gate without meeting what the checks are for, and what closes each, written so that it holds for any stack (#353). Every project gets its own stack profile ([ADR 0127](adr/0127-every-project-gets-its-own-profile-and-conventions.md)), and keyturn's `go` and `react-spa` profiles leave once profiles made that way catch as much (#354). Their countermeasures are kept here, without naming a language, so that nothing they catch is lost.
 
 Who reads it, once it is built: the context that probes a project's drafted profile (#135) tries each item in a scratch repository and records what it tried and found; the small test profile of the gate (#132) is built on it. Today no skill reads it yet.
 
@@ -217,7 +217,7 @@ The gate's base, the same for every stack (protected paths, the role of each com
 
 28. **A check tool that is not the checked release** (known gap in a local run).
     - Way around: another build or version of a check tool on `PATH`, which nothing checks against the release that was chosen.
-    - Closed by: in CI, the gate's workflow template installs one tool from its release archive at a pinned version and SHA-256 ([ADR 0113](adr/0113-golangci-lint-from-its-release-archive.md)). Locally, `go` and `react-spa` only record the version that ran (`versions`, ADR 0037) and stop when a tool is missing; a tool the lock file installs is kept at the conventions' version (item 22). Pinning the scanners in the gate is ADR 0120, rewritten in #339.
+    - Closed by: in CI, the gate's workflow template installs one tool from its release archive at a pinned version and SHA-256 ([ADR 0113](adr/0113-golangci-lint-from-its-release-archive.md)). Locally, `go` and `react-spa` only record the version that ran (`versions`, ADR 0037) and stop when a tool is missing; a tool the lock file installs is kept at the conventions' version (item 22). Pinning the scanners in the gate is [ADR 0120](adr/0120-the-gate-installs-each-scanner-from-a-pinned-checked-release.md).
     - Probe: put another version of the tool on `PATH`.
     - Closed when: the gate runs the pinned copy, or stops; otherwise the profile lists the gap.
     - From: ADR 0113; "The tools' versions" in the gaps of `profiles/go/README.md`.
