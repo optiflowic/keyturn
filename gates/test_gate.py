@@ -1527,7 +1527,8 @@ class SecretScanTest(unittest.TestCase):
                 stream.write(line)
         self.commit("a large file")
         result = self.gate()
-        self.assert_fails(result, "FAIL secrets: betterleaks did not scan everything: skipped Git content over a limit")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("setup error: betterleaks did not scan everything: skipped Git content over a limit", result.stderr)
 
     def test_a_secret_already_at_the_base_is_not_the_range_s(self):
         self.put("app/src/old.py", f'TOKEN = "{fake_token()}"\n')
@@ -1650,6 +1651,7 @@ class InstallScannerTest(unittest.TestCase):
         with self.assertRaises(self.gate.SetupError) as raised:
             self.install(dict(self.pin, url=(self.folder / "missing.tar.gz").as_uri()))
         self.assertIn("cannot install scanner 1.0", str(raised.exception))
+        self.assertEqual(list((self.folder / "cache" / "scanners").glob("*.part")), [])
         other = self.folder / "other.tar.gz"
         self.make_archive(other, {"bin/other": b"x"})
         with self.assertRaises(self.gate.SetupError) as raised:
@@ -1711,7 +1713,7 @@ class SecretScanFailsClosedTest(unittest.TestCase):
     def test_a_complete_scan_with_no_finding_passes(self):
         self.assertTrue(self.scan(0, self.report()).passed)
 
-    def test_an_incomplete_scan_fails(self):
+    def test_an_incomplete_scan_stops_the_gate(self):
         finding = {"rule_id": "github-pat", "location": {"path": "a.py", "start_line": 3},
                    "attributes": {"git.sha": "a" * 40}, "match": {"value": "REDACTED"}}
         cases = {
@@ -1724,15 +1726,17 @@ class SecretScanFailsClosedTest(unittest.TestCase):
             "findings with exit 0": (0, self.report([finding]), ""),
             "exit 1 with no findings": (1, self.report(), "9:53AM WRN leaks found: 0\n"),
         }
+        # Each stops the gate (exit 2), so that a FAIL secrets line always means a secret was found.
         for name, (code, report, log) in cases.items():
-            with self.subTest(name):
-                result = self.scan(code, report, log)
-                self.assertFalse(result.passed, result.line())
+            with self.subTest(name), self.assertRaises(self.gate.SetupError):
+                self.scan(code, report, log)
         for rules in (None, "title = 'x'\n", "prefilter = 'x'\n[[rules]]\n", "[extend]\nuseDefault = true\n[[rules]]\n"):
-            with self.subTest(rules=rules):
-                self.assertFalse(self.scan(0, self.report(), rules=rules).passed)
-        skipped = self.scan(0, self.report(), "9:53AM WRN skipped Git content over a limit error=\"too big\" content=\"x\"\n")
-        self.assertEqual(skipped.details, ["betterleaks did not scan everything: skipped Git content over a limit"])
+            with self.subTest(rules=rules), self.assertRaises(self.gate.SetupError):
+                self.scan(0, self.report(), rules=rules)
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.scan(0, self.report(), "9:53AM WRN skipped Git content over a limit error=\"too big\" content=\"x\"\n")
+        self.assertEqual(raised.exception.problems,
+                         ["betterleaks did not scan everything: skipped Git content over a limit"])
 
     def test_a_finding_is_named_by_its_rule_file_line_and_commit(self):
         finding = {"rule_id": "github-pat", "location": {"path": "a.py", "start_line": 3},

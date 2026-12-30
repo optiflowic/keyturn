@@ -37,7 +37,7 @@ A secret in any commit of the range stays in that commit, even after a later com
 Only for a value that is not a secret (for example, a public example key that a library's documentation uses). The maintainer, outside a task:
 
 1. Writes an accepted ADR in the project that says what the value is and why it is not a secret.
-2. Adds the finding's fingerprint to `keyturn/secret-scan-ignore.txt`, one per line. The fingerprint is the SHA-256 of the value, with no newline: `printf '%s' '<the value>' | shasum -a 256` prints it (the gate never prints it, nor the value). It is not the value.
+2. Adds the finding's fingerprint to `keyturn/secret-scan-ignore.txt`, one per line. The fingerprint is the SHA-256 of the value, with no newline: `read -rs value && printf '%s' "$value" | shasum -a 256` prints it without the value going into the shell's history (the gate never prints it, nor the value). A SHA-256 of a short or guessable value can be reversed by trying values, which is why the file is only for values that are not secrets. It is not the value.
 
 A fingerprint names a value, not a place: once it is in the file, that value passes in every file and every commit.
 
@@ -50,5 +50,8 @@ A test's fixed credentials ([ADR 0088](../docs/adr/0088-credentials-kept-from-ag
 - A secret of a kind that no rule of the pinned version knows, and a value split up or encoded so that no rule matches it.
 - What a rule leaves out on purpose: Betterleaks's generic rules (such as `generic-api-key` and `generic-password`) skip some values by what their line looks like, and a few of them by the kind of file. The gate takes out only the filter that skips whole paths before any rule runs (for example, `node_modules/`, `vendor/`, images, and lock files).
 - A secret in a file's name, or in an author's or committer's name or email.
+- A secret in a file that Git takes for binary (a NUL byte near its start, as in images, fonts, databases, and UTF-16 text): Betterleaks reads the commits' patches, and Git gives none for such a file. This is open, for the maintainer to decide (#270).
+- What Git LFS keeps on its server: only the pointer is committed and scanned.
+- An archive nested deeper than the scanner goes (8 levels), or encrypted.
 - The history before the base, which an earlier task's gate checked.
 - What is not committed: the gate checks only commits.

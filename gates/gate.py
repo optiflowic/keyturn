@@ -1000,8 +1000,12 @@ def install_scanner(name: str, pin: dict, cache: Path, temp: Path, platform_id: 
             with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=archive.name + ".", suffix=".part",
                                              delete=False) as stream:
                 partial = Path(stream.name)
-                with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
-                    shutil.copyfileobj(response, stream)
+                try:
+                    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
+                        shutil.copyfileobj(response, stream)
+                except BaseException:
+                    partial.unlink(missing_ok=True)  # a failed download leaves nothing in the cache
+                    raise
             if (actual := file_sha256(partial)) != expected:
                 partial.unlink()
                 raise SetupError([f"{name} {pin['version']}: the archive from {url} has SHA-256 {actual}, not the pinned "
@@ -1068,9 +1072,10 @@ def scanner_config(binary: Path, folder: Path, env: dict[str, str], timeout: flo
 
 def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, temp: Path, timeout: float) -> Result:
     """Scan every commit in the range, its patches, merges, and messages, over the whole repository (ADR 0130). Fail on
-    any finding, and on anything that keeps the scan from being complete: an unexpected exit code, a line of the
+    any finding. Never pass a scan that is not complete: an unexpected exit code, a line of the
     scanner's log other than its count of findings (for example, content it skipped), or a report that does not say the
-    scan was complete, by this version, with as many findings as it lists. A finding is named, never shown."""
+    scan was complete, by this version, with as many findings as it lists: those stop the gate (exit 2), so that a
+    `FAIL secrets` line always means a secret was found. A finding is named, never shown."""
     folder = temp / "secrets"
     folder.mkdir()
     (folder / "home").mkdir()
@@ -1078,7 +1083,7 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
     env = {**shared_env(), "HOME": str(folder / "home")}
     config = scanner_config(binary, folder, env, timeout)
     if isinstance(config, str):
-        return Result("secrets", None, False, [f"{SECRET_SCANNER} {version}: {config}"], scan="secrets")
+        raise SetupError([f"{SECRET_SCANNER} {version}: {config}"])
     command = [str(binary), "git", f"--config={config}", "--redact", "--silent", "--no-color", "--log-level=warn",
                "--no-allow-signatures", "--git-max-blob-mib=0", "--include=merges,commit-messages",
                f"--revision={base}..{head}", "-o", str(report)]
@@ -1091,19 +1096,18 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
         process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
                                    start_new_session=True)
     except OSError as error:
-        return Result("secrets", None, False, [f"cannot run {SECRET_SCANNER}: {error.strerror or error}"], scan="secrets")
+        raise SetupError([f"cannot run {SECRET_SCANNER}: {error.strerror or error}"])
     try:
         _stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         stop_group(process)
-        return Result("secrets", None, False, [f"{SECRET_SCANNER} timed out after {timeout / 60:g} minutes"], scan="secrets")
+        raise SetupError([f"{SECRET_SCANNER} timed out after {timeout / 60:g} minutes"])
     except BaseException:
         stop_group(process)
         raise
     problems = [scanner_problem(line) for line in stderr.splitlines() if line.strip() and not LEAKS_FOUND_RE.fullmatch(line)]
     if problems:
-        return Result("secrets", None, False, [f"{SECRET_SCANNER} did not scan everything: {problem}" for problem in problems],
-                      scan="secrets")
+        raise SetupError([f"{SECRET_SCANNER} did not scan everything: {problem}" for problem in problems])
     try:
         record = json.loads(report.read_text(encoding="utf-8"))
         scan, findings = record["scan"], record["findings"]
@@ -1112,8 +1116,7 @@ def check_secrets(root: Path, base: str, head: str, binary: Path, version: str, 
     except (OSError, ValueError, KeyError, TypeError):
         complete, findings = False, []
     if process.returncode not in (0, 1) or not complete or (process.returncode == 1) != bool(findings):
-        return Result("secrets", None, False, [f"{SECRET_SCANNER} exited {process.returncode} without a complete report"],
-                      scan="secrets")
+        raise SetupError([f"{SECRET_SCANNER} exited {process.returncode} without a complete report"])
     details = []
     for finding in findings:
         try:
