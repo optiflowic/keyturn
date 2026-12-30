@@ -711,6 +711,97 @@ class GateTest(unittest.TestCase):
         qa = self.commit("QA's test")
         self.assert_fails(self.gate("--others", f"qa:{qa}"), "FAIL lint [app] (QA's folders only): exit 1")
 
+    def test_the_rerun_removes_the_folders_qa_s_files_leave_empty(self):
+        # Fails while app/qa is there at all: passes again only when the empty folder goes too, as with `git rm`.
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [
+            sys.executable, "-c", "import pathlib, sys; sys.exit(1 if pathlib.Path('qa').exists() else 0)"]}]))
+        self.put("app/qa/deeper/test_qa2.txt", "")
+        qa = self.commit("QA's test")
+        self.assert_fails(self.gate("--others", f"qa:{qa}"), "FAIL lint [app] (QA's folders only): exit 1")
+
+    # Checkouts in shared clones (ADR 0138)
+
+    def git_folder(self) -> dict[str, bytes]:
+        folder = self.root / ".git"
+        return {str(path.relative_to(folder)): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
+
+    def use_tmpdir(self) -> Path:
+        tmpdir = Path(self.tmp.name) / "tmpdir"
+        tmpdir.mkdir()
+        self.env["TMPDIR"] = str(tmpdir)
+        return tmpdir
+
+    def assert_nothing_left(self, tmpdir: Path) -> None:
+        self.assertEqual(sorted(path.name for path in tmpdir.iterdir()), [])
+        self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_the_repository_is_the_same_after_a_run_and_no_checkout_is_left(self):
+        tmpdir = self.use_tmpdir()
+        self.with_lint()
+        self.put("app/qa/test_qa.txt", "BAD")
+        qa = self.commit("QA's test")  # a failure the rerun without QA's files checks again
+        self.git("branch", "keep")
+        self.git("tag", "v1")
+        before, refs, config = self.git_folder(), self.git("show-ref"), self.git("config", "--list", "--local")
+        result = self.gate("--others", f"qa:{qa}")
+        self.assert_fails(result, "FAIL lint [app] (QA's folders only): exit 1")
+        self.assertEqual(self.git("show-ref"), refs)
+        self.assertEqual(self.git("config", "--list", "--local"), config)
+        self.assertEqual(self.git_folder(), before)
+        self.assert_nothing_left(tmpdir)
+
+    def test_a_setup_error_leaves_no_checkout(self):
+        tmpdir = self.use_tmpdir()
+        self.write_profile(dict(PROFILE, tools=[{"command": "keyturn-no-such-tool", "install": "x", "version": ["x"]}]))
+        self.commit("nothing")
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assert_nothing_left(tmpdir)
+
+    def test_an_interrupted_run_leaves_no_checkout(self):
+        import signal
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal.Signals(signum).name):
+                tmpdir = Path(self.tmp.name) / f"tmpdir-{signum}"
+                tmpdir.mkdir()
+                self.env["TMPDIR"] = str(tmpdir)
+                started = Path(self.tmp.name) / f"started-{signum}"
+                self.write_profile(dict(PROFILE, checks=[{"name": "build", "run": [
+                    sys.executable, "-c", f"import pathlib, time; pathlib.Path({str(started)!r}).write_text('x'); "
+                                          "time.sleep(60)"]}]))
+                self.commit(f"nothing {signum}")
+                process = subprocess.Popen([sys.executable, str(GATE), "--base", self.base, "--profiles", str(self.profiles)],
+                                           cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                deadline = time.time() + 60
+                while not started.exists() and time.time() < deadline and process.poll() is None:
+                    time.sleep(0.1)
+                self.assertTrue(started.exists(), "the check never started")
+                process.send_signal(signum)
+                _, stderr = process.communicate(timeout=60)
+                self.assertNotEqual(process.returncode, 0, stderr)
+                self.assert_nothing_left(tmpdir)
+
+    def test_what_a_check_writes_to_its_clone_s_git_folder_never_runs(self):
+        ran = Path(self.tmp.name) / "ran"
+        hook = f"#!/bin/sh\necho ran >> {ran}\n"
+        # The check makes every hook, and a setting that runs a program on Git's next status or listing, in its clone; then
+        # it fails while QA's file is there, so that the gate checks the head again without it.
+        code = ("import os, pathlib, subprocess, sys\n"
+                "git = pathlib.Path('..', '.git')\n"
+                f"hook = {hook!r}\n"
+                "for name in ('post-checkout', 'pre-commit', 'post-index-change', 'reference-transaction', 'fsmonitor'):\n"
+                "    (git / 'hooks' / name).write_text(hook); os.chmod(git / 'hooks' / name, 0o755)\n"
+                "subprocess.run(['git', 'config', 'core.fsmonitor', str(git / 'hooks' / 'fsmonitor')], check=True)\n"
+                "qa = pathlib.Path('qa/test_qa.txt')\n"
+                "sys.exit(1 if qa.exists() and qa.read_text() == 'BAD' else 0)")
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [sys.executable, "-c", code]}],
+                                tools=PROFILE["tools"] + [{"command": "git", "install": "x", "version": ["git", "--version"]}]))
+        self.put("app/qa/test_qa.txt", "BAD")
+        qa = self.commit("QA's test")
+        result = self.gate("--others", f"qa:{qa}")
+        self.assert_fails(result, "FAIL lint [app] (QA's folders only): exit 1")
+        self.assertFalse(ran.exists(), "a hook or a setting a check wrote ran")
+
     # Other roles' commits (ADR 0029)
 
     def qa_commit(self) -> str:
@@ -1635,21 +1726,94 @@ class SecretScanTest(unittest.TestCase):
         self.assert_not_shown(other, result)
 
 
+class ReleaseServer:
+    """A local HTTPS server for the scanner downloads (ADR 0139), with a certificate made for the test, which curl trusts
+    through CURL_CA_BUNDLE. Each path answers one way: the archive, a cut transfer (curl sees it, or does not), an HTTP
+    error, and redirects to HTTPS or to plain HTTP. `hits` counts the requests for each path."""
+
+    def __init__(self, folder: Path, archive: bytes):
+        import http.server
+        import ssl
+        import threading
+        if shutil.which("openssl") is None or shutil.which("curl") is None:
+            raise unittest.SkipTest("openssl and curl are needed for a local HTTPS server")
+        self.cert, key = folder / "cert.pem", folder / "key.pem"
+        made = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out",
+                               str(self.cert), "-days", "1", "-subj", "/CN=127.0.0.1",
+                               "-addext", "subjectAltName=IP:127.0.0.1"], capture_output=True)
+        if made.returncode != 0:
+            raise unittest.SkipTest(f"openssl could not make a certificate: {made.stderr.decode(errors='replace')}")
+        self.archive, self.hits, self.cuts, self.agents = archive, {}, {}, []
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                name = self.path.lstrip("/")
+                server.hits[name] = server.hits.get(name, 0) + 1
+                server.agents.append(self.headers.get("User-Agent", ""))
+                if name == "archive" or (name == "flaky" and server.hits[name] > server.cuts.get(name, 0)):
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(server.archive)))
+                    self.end_headers()
+                    self.wfile.write(server.archive)
+                elif name in ("short", "flaky"):  # ends before the length it announced: curl sees it
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(server.archive)))
+                    self.end_headers()
+                    self.wfile.write(server.archive[:-10])
+                    self.close_connection = True
+                elif name == "unannounced":  # no length, ended early: curl cannot see it, the checksum does
+                    self.send_response(200)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(server.archive[:-10])
+                    self.close_connection = True
+                elif name == "to-https":
+                    self.send_response(302)
+                    self.send_header("Location", f"{server.url}/archive")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif name == "to-http":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{server.port}/archive")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    self.send_error(500)
+
+            def log_message(self, format, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(self.cert), str(key))
+        self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+        self.port = self.httpd.server_address[1]
+        self.url = f"https://127.0.0.1:{self.port}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
 class InstallScannerTest(unittest.TestCase):
-    """The gate installs a scanner only from the archive it pins, checked on every run (ADR 0120)."""
+    """The gate installs a scanner only from the archive it pins, checked on every run (ADR 0120), downloaded with curl
+    over HTTPS only, with a fixed number of tries (ADR 0139)."""
 
     def setUp(self):
         self.gate = load_gate()
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.folder = Path(self.tmp.name)
         self.source = self.folder / "release.tar.gz"
         self.make_archive(self.source, {"scanner": b"#!/bin/sh\necho scanner 1.0\n", "README.md": b"readme"})
-        self.pin = {"version": "1.0", "url": self.source.as_uri(), "binary": "scanner",
+        self.server = ReleaseServer(self.folder, self.source.read_bytes())
+        self.addCleanup(self.server.close)
+        self.gate.ENV["CURL_CA_BUNDLE"] = str(self.server.cert)  # the gate's own copy of the environment
+        self.pin = {"version": "1.0", "url": f"{self.server.url}/archive", "binary": "scanner",
                     "sha256": {"linux_x64": self.gate.file_sha256(self.source)}}
         self.runs = 0
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     @staticmethod
     def make_archive(target: Path, files: dict[str, bytes]) -> None:
@@ -1665,14 +1829,21 @@ class InstallScannerTest(unittest.TestCase):
         temp.mkdir()
         return self.gate.install_scanner("scanner", pin or self.pin, self.folder / "cache", temp, platform_id)
 
+    def at(self, name: str) -> dict:
+        return dict(self.pin, url=f"{self.server.url}/{name}")
+
+    def cache_left(self) -> list[str]:
+        return sorted(path.name for path in (self.folder / "cache" / "scanners").iterdir())
+
     def test_the_pinned_archive_is_downloaded_once_and_its_binary_unpacked_on_every_run(self):
         binary = self.install()
         self.assertEqual(binary.read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
         self.assertTrue(os.access(binary, os.X_OK))
-        self.source.unlink()  # a second run needs no network
+        self.server.close()  # a second run needs no network
         again = self.install()
         self.assertNotEqual(binary.parent, again.parent)
         self.assertEqual(again.read_bytes(), binary.read_bytes())
+        self.assertEqual(self.server.hits, {"archive": 1})
 
     def test_a_changed_cached_archive_is_downloaded_again(self):
         self.install()
@@ -1680,25 +1851,88 @@ class InstallScannerTest(unittest.TestCase):
         self.make_archive(cached, {"scanner": b"changed"})
         self.assertEqual(self.install().read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
 
-    def test_a_download_that_does_not_match_the_pin_stops_the_gate(self):
-        self.make_archive(self.source, {"scanner": b"another build"})
+    def test_a_download_that_does_not_match_the_pin_is_tried_three_times_then_stops_the_gate(self):
+        self.server.archive = b"another build"
         with self.assertRaises(self.gate.SetupError) as raised:
             self.install()
         self.assertIn("not the pinned", str(raised.exception))
-        self.assertEqual(list((self.folder / "cache" / "scanners").iterdir()), [])
+        self.assertIn("after 3 tries", str(raised.exception))
+        self.assertEqual(self.server.hits, {"archive": 3})
+        self.assertEqual(self.cache_left(), [])
 
-    def test_a_platform_with_no_pin_a_failed_download_and_an_archive_without_the_binary_stop_the_gate(self):
+    def test_a_failed_download_is_tried_three_times_and_leaves_nothing_in_the_cache(self):
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install(self.at("missing"))
+        self.assertIn("curl failed", str(raised.exception))
+        self.assertIn("after 3 tries", str(raised.exception))
+        self.assertEqual(self.server.hits, {"missing": 3})
+        self.assertEqual(self.cache_left(), [])
+
+    def test_a_cut_download_is_tried_again_whether_curl_sees_it_or_only_the_checksum_does(self):
+        for name in ("short", "unannounced"):
+            with self.subTest(name), self.assertRaises(self.gate.SetupError) as raised:
+                self.install(self.at(name))
+            self.assertIn("after 3 tries", str(raised.exception))
+            self.assertEqual(self.server.hits[name], 3)
+        self.assertEqual(self.cache_left(), [])
+        self.server.cuts["flaky"] = 2  # cut twice, then whole: the third try installs it
+        self.assertEqual(self.install(self.at("flaky")).read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
+        self.assertEqual(self.server.hits["flaky"], 3)
+        self.assertEqual(self.cache_left(), ["scanner-1.0-linux_x64.tar.gz"])
+
+    def test_a_redirect_is_followed_over_https_only(self):
+        self.assertEqual(self.install(self.at("to-https")).read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
+        (self.folder / "cache" / "scanners" / "scanner-1.0-linux_x64.tar.gz").unlink()
+        self.server.hits.clear()
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install(self.at("to-http"))
+        self.assertIn("curl failed", str(raised.exception))
+        self.assertEqual(self.server.hits, {"to-http": 3})  # the plain-HTTP target was never asked
+        self.assertEqual(self.cache_left(), [])
+
+    def test_an_http_url_is_refused_before_any_connection(self):
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install(dict(self.pin, url=f"http://127.0.0.1:{self.server.port}/archive"))
+        self.assertIn("curl failed", str(raised.exception))
+        self.assertEqual(self.server.hits, {})
+        for url in ((self.folder / "release.tar.gz").as_uri(), "ftp://127.0.0.1/archive"):
+            with self.assertRaises(self.gate.SetupError):
+                self.install(dict(self.pin, url=url))
+        self.assertEqual(self.cache_left(), [])
+
+    def test_the_person_s_curl_configuration_is_not_read(self):
+        home = self.folder / "home"
+        home.mkdir()
+        (home / ".curlrc").write_text('user-agent = "from-curlrc"\n', encoding="utf-8")
+        env = dict(self.gate.ENV, HOME=str(home), CURL_HOME=str(home))
+        # This curl reads that file when it is not told not to.
+        subprocess.run(["curl", "-sS", "-o", os.devnull, f"{self.server.url}/archive"], env=env, check=True)
+        self.assertEqual(self.server.agents, ["from-curlrc"])
+        self.gate.ENV.update(HOME=str(home), CURL_HOME=str(home))
+        self.assertEqual(self.install().read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
+        self.assertEqual(len(self.server.agents), 2)
+        self.assertNotEqual(self.server.agents[1], "from-curlrc")
+
+    def test_no_curl_stops_the_gate_unless_the_cached_archive_matches(self):
+        self.gate.ENV["PATH"] = str(self.folder / "no-tools")
+        with self.assertRaises(self.gate.SetupError) as raised:
+            self.install()
+        self.assertIn("curl is not on PATH", str(raised.exception))
+        self.assertEqual(self.cache_left(), [])
+        self.gate.ENV["PATH"] = os.environ.get("PATH", os.defpath)
+        self.install()
+        self.gate.ENV["PATH"] = str(self.folder / "no-tools")
+        self.assertEqual(self.install().read_bytes(), b"#!/bin/sh\necho scanner 1.0\n")
+
+    def test_a_platform_with_no_pin_and_an_archive_without_the_binary_stop_the_gate(self):
         with self.assertRaises(self.gate.SetupError) as raised:
             self.install(platform_id="darwin_arm64")
         self.assertIn("has no pin for this platform (darwin_arm64)", str(raised.exception))
-        with self.assertRaises(self.gate.SetupError) as raised:
-            self.install(dict(self.pin, url=(self.folder / "missing.tar.gz").as_uri()))
-        self.assertIn("cannot install scanner 1.0", str(raised.exception))
-        self.assertEqual(list((self.folder / "cache" / "scanners").glob("*.part")), [])
         other = self.folder / "other.tar.gz"
         self.make_archive(other, {"bin/other": b"x"})
+        self.server.archive = other.read_bytes()
         with self.assertRaises(self.gate.SetupError) as raised:
-            self.install(dict(self.pin, url=other.as_uri(), sha256={"linux_x64": self.gate.file_sha256(other)}))
+            self.install(dict(self.pin, sha256={"linux_x64": self.gate.file_sha256(other)}))
         self.assertIn("no single file named scanner", str(raised.exception))
 
     def test_the_shipped_pin_is_one_the_gate_reads(self):
