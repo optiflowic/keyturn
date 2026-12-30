@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """keyturn's gate: run a project's stack-profile checks and the guardrail checks on a Git range. See ADR 0028.
 
-Usage (from inside the project's repository; the base and the head are checked out in temporary worktrees, so only committed files count):
+Usage (from inside the project's repository; the base and the head are checked out in shared clones in a temporary folder,
+so only committed files count, and nothing is written in the repository, ADR 0138):
   gate.sh --base REV [--head REV] [--others ROLE:COMMIT ...] [--evidence-task TASK] [--log FILE] [--profiles DIR] [--timeout-minutes N]
   gate.sh --task TASK --default-branch REV [--head REV] [--log FILE] [--profiles DIR] [--timeout-minutes N]
     (a task run by deliver, as in CI: the base and the other roles' commits are found from the branch and its state
@@ -43,13 +44,14 @@ a pass, which does not change the exit code (ADR 0104).
 
 A failing check that fails only because of QA's folders (from the design's "QA's tests") is marked on its line, as
 `FAIL <check> [<part>] (QA's folders only): ...`, and with "qa_only" in the log (ADR 0065): a profile check that passes when
-the head is checked again, in a new worktree with QA's files removed, in the same order as the first time (only in a part
+the head is checked again, in a new checkout with QA's files removed, in the same order as the first time (only in a part
 that has some of them, when the part's setup worked and the check did not time out), and a `suppressions` check whose
 every finding is in QA's folders. protected-paths, pinned-tools,
 install-scripts, test-count, and the checks a profile names as security scans are never marked. The exit code stays 1.
 
 Exit codes: 0 every check passed; 1 at least one check failed; 2 the gate could not run (setup error).
-Needs Python 3.9 or later and Git, and, on the first run on a machine, network access to download the secret scanner.
+Needs Python 3.9 or later and Git, and, when it downloads the secret scanner (the first run on a machine, or a new pin),
+curl and network access (ADR 0139).
 Uses only the standard library.
 """
 
@@ -68,7 +70,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -143,6 +144,9 @@ DOCUMENT_ROLES = ("spec", "design", "conventions")
 # The gate's own Git commands get the caller's environment without Git's variables: GIT_DIR, GIT_WORK_TREE, and the like
 # would point git at another repository than the one it is asked about.
 ENV = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+# Replace refs would make the project's repository show another commit than the clones check out, which copy no such
+# refs (ADR 0138): the gate reads every commit as it is, as CI does.
+ENV["GIT_NO_REPLACE_OBJECTS"] = "1"
 
 # What a profile's command gets instead (ADR 0089): the same small environment on every machine and in CI, so that a check
 # does not pass because of the person's settings, credentials, or home folder. A list of what is passed on, never of what is
@@ -704,7 +708,7 @@ def run(command: list[str], cwd: Path, timeout: float, env: dict[str, str], daem
         kept: dict[int, list[re.Pattern]] | None = None) -> tuple[int, str]:
     """Run a profile's command; return its exit code and the end of its output. What it left running is stopped when it
     ends (ADR 0126), except the processes `daemons` (the profile's declaration) names, whose groups go into `kept`, the
-    run's own record, to be stopped when its worktrees are removed. Without `kept`, nothing is kept."""
+    run's own record, to be stopped when its checkouts are removed. Without `kept`, nothing is kept."""
     if not cwd.is_dir():
         return 127, "the part's folder is not there at this commit"
     try:
@@ -845,8 +849,29 @@ def count_tests(part: Part, tree: Path, timeout: float, env: dict[str, str],
     return int(last), ""
 
 
+# What the gate turns off for the Git commands it runs in a clone: its hooks, and a monitor that would start a program.
+GIT_OFF = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
+
+def check_out(root: Path, commit: str, folder: Path) -> None:
+    """Check the commit out, detached, in a new shared clone of the repository in `folder` (ADR 0138). Nothing is written in
+    the repository itself. These, and the rerun's `git rm` (ADR 0140), are the only Git commands the gate runs in a clone,
+    all before any check runs there, and with hooks off: a check can then write to the clone's own Git folder (its hooks, or a setting that runs a program),
+    and nothing the gate runs afterwards reads it."""
+    # A checkout that cannot read a file still exits 0, and the clone cannot fetch what the repository lacks (a partial
+    # clone's missing files): the checks would then run on a tree with files missing.
+    missing = [line[1:] for line in git(root, "rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print", commit).splitlines()
+               if line.startswith("?")]
+    if missing:
+        raise SetupError([f"the repository lacks {len(missing)} of the objects of {commit[:12]} (a partial clone?): fetch "
+                          "them, or clone it without --filter, and run the gate again"])
+    git(root, *GIT_OFF, "clone", "--shared", "--no-checkout", "--quiet", "--", str(root), str(folder))
+    git(folder, *GIT_OFF, "checkout", "--detach", "--quiet", commit)
+
+
 class Trees:
-    """Fresh worktrees of the base and the head, so that only committed files are checked, and each part set up once in each."""
+    """Fresh checkouts of the base and the head, each in a shared clone, so that only committed files are checked, and
+    each part set up once in each."""
 
     def __init__(self, root: Path, base: str | None, head: str, temp: Path, timeout: float,
                  names: tuple[str, ...] = ("base", "head")):
@@ -861,8 +886,8 @@ class Trees:
             trees = [("base", names[0], base), ("head", names[1], head)]
         for key, name, commit in trees:
             self.paths[key] = temp / name
-            git(root, "worktree", "add", "--detach", "--quiet", str(self.paths[key]), commit)
-            # A home folder of its own for each worktree, empty at the start, so that what one leaves there cannot help another.
+            check_out(root, commit, self.paths[key])
+            # A home folder of its own for each checkout, empty at the start, so that what one leaves there cannot help another.
             self.homes[key] = temp / f"{name}-home"
             self.homes[key].mkdir()
         self.prepared: dict[tuple[str, str], str] = {}
@@ -870,9 +895,10 @@ class Trees:
         self.kept: dict[int, list[re.Pattern]] = {}
 
     def remove(self) -> None:
-        stop_kept(self.kept)  # the declared daemons run in these worktrees; none outlives them
-        for path in self.paths.values():
-            subprocess.run(["git", "-C", str(self.root), "worktree", "remove", "--force", str(path)], capture_output=True, env=ENV)
+        stop_kept(self.kept)  # the declared daemons run in these checkouts; none outlives them
+        for folder in [*self.paths.values(), *self.homes.values()]:
+            # What is left (a file a check made read-only) goes with the run's temporary folder.
+            shutil.rmtree(folder, ignore_errors=True)
 
     def env(self, name: str, part: Part) -> dict[str, str]:
         return command_env(part, self.homes[name])
@@ -950,6 +976,7 @@ SHA256_RE = re.compile(r"[0-9a-f]{64}")
 # The one line of the scanner's log that is not a problem: how many findings it wrote to its report.
 LEAKS_FOUND_RE = re.compile(r"\S+ WRN leaks found: \d+")
 DOWNLOAD_TIMEOUT = 300
+DOWNLOAD_TRIES = 3
 
 
 def platform_name() -> str:
@@ -980,6 +1007,42 @@ def file_sha256(file: Path) -> str:
     return digest.hexdigest()
 
 
+def download(name: str, version: str, url: str, archive: Path, expected: str) -> Path:
+    """Download the archive with curl into a new partial file next to `archive`, and return that file once its SHA-256 is
+    the pinned one (ADR 0139): HTTPS only, redirects included, with no configuration file of the person's. Up to
+    DOWNLOAD_TRIES tries in all, on a failed or cut transfer or a checksum that does not match (a server can end a response
+    early without curl seeing it), each with its own time limit, DOWNLOAD_TIMEOUT. A failed try leaves nothing in the
+    cache."""
+    curl = shutil.which("curl", path=ENV.get("PATH"))
+    if curl is None:
+        raise SetupError([f"curl is not on PATH: the gate downloads {name} {version} with it, from {url}"])
+    problem = ""
+    for _ in range(DOWNLOAD_TRIES):
+        partial = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=archive.name + ".", suffix=".part",
+                                             delete=False) as stream:
+                partial = Path(stream.name)
+            # --disable must come first, or curl reads the person's .curlrc before it.
+            result = subprocess.run([curl, "--disable", "--silent", "--show-error", "--fail", "--location",
+                                     "--max-redirs", "5", "--proto", "=https", "--proto-redir", "=https",
+                                     "--max-time", str(DOWNLOAD_TIMEOUT), "--output", str(partial), "--", url],
+                                    stdin=subprocess.DEVNULL, capture_output=True, env=ENV)
+            if result.returncode != 0:
+                error = result.stderr.decode("utf-8", errors="replace").strip()
+                problem = f"curl failed (exit {result.returncode}): {error or 'no output'}"
+            elif (actual := file_sha256(partial)) != expected:
+                problem = f"the archive from {url} has SHA-256 {actual}, not the pinned {expected}"
+            else:
+                return partial
+        except BaseException:
+            if partial is not None:
+                partial.unlink(missing_ok=True)
+            raise
+        partial.unlink(missing_ok=True)
+    raise SetupError([f"{name} {version}: {problem}, after {DOWNLOAD_TRIES} tries: not run"])
+
+
 def install_scanner(name: str, pin: dict, cache: Path, temp: Path, platform_id: str | None = None) -> Path:
     """Check the pinned archive, downloading it into the cache when it is not there or does not match, and unpack its
     binary into a new folder of this run; return the binary's path (ADR 0120). Only the archive is kept: a binary a
@@ -1000,19 +1063,7 @@ def install_scanner(name: str, pin: dict, cache: Path, temp: Path, platform_id: 
         if archive.is_file():
             shutil.copyfile(archive, copy)
         if not copy.is_file() or file_sha256(copy) != expected:
-            with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=archive.name + ".", suffix=".part",
-                                             delete=False) as stream:
-                partial = Path(stream.name)
-                try:
-                    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
-                        shutil.copyfileobj(response, stream)
-                except BaseException:
-                    partial.unlink(missing_ok=True)  # a failed download leaves nothing in the cache
-                    raise
-            if (actual := file_sha256(partial)) != expected:
-                partial.unlink()
-                raise SetupError([f"{name} {pin['version']}: the archive from {url} has SHA-256 {actual}, not the pinned "
-                                  f"{expected}: not run"])
+            partial = download(name, pin["version"], url, archive, expected)
             shutil.copyfile(partial, copy)
             partial.replace(archive)
             if file_sha256(copy) != expected:
@@ -1033,7 +1084,7 @@ def install_scanner(name: str, pin: dict, cache: Path, temp: Path, platform_id: 
         return binary
     except SetupError:
         raise
-    except (OSError, ValueError, tarfile.TarError) as error:  # urllib's errors are OSErrors
+    except (OSError, ValueError, tarfile.TarError) as error:
         raise SetupError([f"cannot install {name} {pin['version']} from {url}: {error}"])
 
 
@@ -1084,7 +1135,8 @@ def scan_secrets(root: Path, ignore_at: str | None, target: list[str], binary: P
     folder = Path(tempfile.mkdtemp(prefix="secrets-", dir=temp))
     (folder / "home").mkdir()
     report = folder / "report.json"
-    env = {**shared_env(), "HOME": str(folder / "home")}
+    # The scanner runs Git itself: it reads the commits as they are, as the gate does (ENV).
+    env = {**shared_env(), "HOME": str(folder / "home"), "GIT_NO_REPLACE_OBJECTS": "1"}
     config = scanner_config(binary, folder, env, timeout)
     if isinstance(config, str):
         raise SetupError([f"{SECRET_SCANNER} {version}: {config}"])
@@ -1190,7 +1242,7 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
                  results: list[Result]) -> None:
     """Mark each failing profile check that passes when the head is checked again without QA's files (ADR 0065).
 
-    The second run is in a new worktree of the head with QA's files (as Git tracks them) removed, and repeats what the
+    The second run is in a new checkout of the head with QA's files (as Git tracks them) removed, and repeats what the
     first run did there, in the same order: each part's setup, its install-scripts comparison, its test count, then every
     check of every part. So a check runs again in the state it first ran in, and never sees what a later check or part
     made the first time (another part's build output, a warm cache). Only a failing check of a part that holds some of
@@ -1204,15 +1256,18 @@ def mark_qa_only(root: Path, head: str, temp: Path, trees: Trees, parts: list[Pa
                and not result.details[0].startswith("exit 124:")]
     if not failing:
         return
-    removed = [path for path in filter(None, git(trees.paths["head"], "ls-files", "-z").split("\0")) if in_qa(path, qa)]
+    # Listed in the project's repository, never in a checkout a check has run in (ADR 0138).
+    tracked = git(root, "ls-tree", "-r", "-z", "--name-only", "--full-tree", head).split("\0")
+    removed = [path for path in filter(None, tracked) if in_qa(path, qa)]
     failing = [result for result in failing
                if result.part is not None and any(by_path[result.part].contains(path) for path in removed)]
     if not failing:
         return
     again = Trees(root, None, head, temp, trees.timeout, names=("without-qa",))
     try:
-        git(again.paths["head"], "--literal-pathspecs", "rm", "-q", "-f", "--pathspec-from-file=-", "--pathspec-file-nul",
-            input_text="\0".join(removed) + "\0")
+        # The clone's last Git command, before any check runs there, with hooks off (ADR 0140).
+        git(again.paths["head"], *GIT_OFF, "--literal-pathspecs", "rm", "-q", "-f", "--pathspec-from-file=-",
+            "--pathspec-file-nul", input_text="\0".join(removed) + "\0")
         for part in parts:  # as check_install_scripts and check_test_count did at the head
             if part.profile["install_scripts"] is not None:
                 unmarked_scripts(again, part)
@@ -1823,7 +1878,7 @@ def main() -> int:
 
 
 def stop_on_signal(signum: int, _frame: object) -> None:
-    """SIGTERM and SIGHUP end the gate as Ctrl-C does, so that a running command's group is stopped and the worktrees are
+    """SIGTERM and SIGHUP end the gate as Ctrl-C does, so that a running command's group is stopped and the checkouts are
     removed: the commands run in sessions of their own, so these signals no longer reach them."""
     raise KeyboardInterrupt(f"signal {signum}")
 
