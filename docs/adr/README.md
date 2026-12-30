@@ -150,7 +150,7 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0132](0132-agents-commands-run-in-the-tool-s-sandbox-in-strict-mode.md) | The agents' commands run in the tool's own sandbox, in strict mode, and the file tools stay under the permission rules | accepted |
 | [0133](0133-the-sandbox-s-network-allow-list-keyturn-s-hosts-and-the-project-s.md) | The sandbox's network allow list is keyturn's hosts, tried, and the hosts the project's own tools need, approved by the maintainer | accepted |
 | [0134](0134-docker-s-socket-only-for-a-project-that-needs-it-with-the-maintainer-s-approval.md) | Docker's socket is opened only for a project whose design uses containers, with the maintainer's approval | accepted |
-| [0135](0135-browsers-run-outside-the-sandbox-and-the-tests-stay-inside.md) | The browsers QA's tests drive run outside the sandbox, started with the person's session, and the tests stay inside | accepted |
+| [0135](0135-browsers-run-outside-the-sandbox-and-the-tests-stay-inside.md) | The browsers QA's tests drive run outside the tool's sandbox, in an OS sandbox of their own, started with the person's session, and the tests stay inside | accepted |
 | [0136](0136-the-sandbox-hides-the-credential-locations-too.md) | The sandbox also hides the credential locations the deny rules name, and `gh` reads an empty configuration | accepted |
 | [0137](0137-the-usage-records-are-out-of-the-agents-reach.md) | The usage records are out of the agents' reach: the sandbox for their commands, deny rules for the file tools | accepted |
 | [0138](0138-the-gate-checks-out-the-base-and-the-head-in-shared-clones.md) | The gate checks out the base and the head in shared clones in a temporary folder, not in worktrees | accepted |
