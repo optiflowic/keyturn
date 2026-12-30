@@ -26,7 +26,7 @@ What Claude Code's sandbox does, from its documentation read on 2026-12-30, and 
 Option 1, by the maintainer's decision.
 
 - `adapters/claude/environment-settings.json` keeps `sandbox.credentials.preset` at its default (`"standard"`), and lists in `sandbox.filesystem.denyRead` every location under the home folder that the `Read` deny rules of `permission-settings.json` name ([ADR 0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md)), so the two lists match. The deny rules stay, since the sandbox does not cover the file tools.
-- `GH_CONFIG_DIR` is set to an empty folder for the session, so that `gh` works with the agents' token (`GH_TOKEN`) and never reads the person's login. `run_role.py` already gives its process an empty `gh` configuration folder ([ADR 0108](0108-reviews-and-back-translations-run-in-a-separate-process.md)).
+- `GH_CONFIG_DIR` is set, by the script that starts the session ([ADR 0132](0132-agents-commands-run-in-the-tool-s-sandbox-in-strict-mode.md)), to an empty folder it creates for that session outside the repository, so that `gh` works with the agents' token (`GH_TOKEN`) and never reads the person's login. `run_role.py` already gives its process an empty `gh` configuration folder ([ADR 0108](0108-reviews-and-back-translations-run-in-a-separate-process.md)).
 - `check_settings.py` checks that each location of the deny rules is also in `denyRead`, and that the preset is not `"none"` ([ADR 0132](0132-agents-commands-run-in-the-tool-s-sandbox-in-strict-mode.md)).
 
 ## Reasons

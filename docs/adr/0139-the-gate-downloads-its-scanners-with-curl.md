@@ -19,8 +19,8 @@ Inside Claude Code's sandbox ([ADR 0132](0132-agents-commands-run-in-the-tool-s-
 
 Option 1, by the maintainer's decision.
 
-- **How it downloads.** The gate runs `curl` by itself, with no configuration file of the person's (`--disable`, given first), only HTTPS for the URL and for every redirect (`--proto =https --proto-redir =https`), failing on an HTTP error (`--fail`), with the same time limit as now, into the same partial file in the cache. A transfer that ends short is an error for curl.
-- **Tries.** Up to 3 tries in all, on a failed or cut transfer, and no more. When all fail, the gate stops with exit 2 and the last error, as a failed download does now.
+- **How it downloads.** The gate runs `curl` by itself, with no configuration file of the person's (`--disable`, given first), following redirects (`--location`, at most 5, `--max-redirs 5`), only HTTPS for the URL and for every redirect (`--proto =https --proto-redir =https`), failing on an HTTP error (`--fail`), with the same time limit as now, into the same partial file in the cache. A transfer that ends short is an error for curl.
+- **Tries.** The gate's own loop, not curl's: up to 3 tries in all, on a failed or cut transfer, and no more. Each try writes a new partial file, removed when the try fails. When all fail, the gate stops with exit 2 and the last error, as a failed download does now.
 - **The checksum.** It is checked on every run, as ADR 0120 says, whether the archive was downloaded or found in the cache. A download is never trusted for having come over HTTPS.
 - **No curl.** When `curl` is not on `PATH`, the gate stops with exit 2 and a setup error that names curl, and says that the scanner is downloaded with it. An archive already in the cache that matches its checksum needs no curl.
 - `task_branch.py`, which uses the gate's installer, follows it unchanged.

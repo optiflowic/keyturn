@@ -19,8 +19,8 @@ In Claude Code's sandbox ([ADR 0132](0132-agents-commands-run-in-the-tool-s-sand
 Option 1, by the maintainer's decision, and #111 closes with it.
 
 - The sandbox's write list never includes `~/.keyturn/`. The only folder it adds outside the working directory is the gate's cache ([ADR 0138](0138-the-gate-checks-out-the-base-and-the-head-in-shared-clones.md)).
-- `permission-settings.json` denies `Edit(~/.keyturn/**)` (which also covers the Write tool).
-- `KEYTURN_USAGE_FILE`, when it is set, must name a file outside every folder the sandbox may write (the working directory, `$TMPDIR`, and the folders the settings add). `check_settings.py` checks that, and that an `Edit` deny rule covers its folder, and fails otherwise. `adapters/claude/README.md` says so where it describes the variable.
+- `permission-settings.json` denies `Edit(~/.keyturn/**)` (which also covers the Write tool). The project's sandbox file, which holds what the maintainer approved for the sandbox ([ADR 0133](0133-the-sandbox-s-network-allow-list-keyturn-s-hosts-and-the-project-s.md)), is under `~/.keyturn/` for the same reason.
+- `KEYTURN_USAGE_FILE`, when it is set, must name a file outside every folder the sandbox may write: the working directory, `$TMPDIR`, the folders in `sandbox.filesystem.allowWrite`, and the folders the tool's documentation says sandboxed commands may write (for Claude Code, on 2026-12-30: `/tmp/claude` and `~/.npm/_logs`). `check_settings.py` checks that, and that an `Edit` deny rule covers its folder, and fails otherwise. `adapters/claude/README.md` says so where it describes the variable.
 
 ## Reasons
 

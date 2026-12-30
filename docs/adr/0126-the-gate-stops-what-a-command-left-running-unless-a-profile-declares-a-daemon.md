@@ -1,6 +1,6 @@
 # 0126. The gate stops what a profile command left running when it ends, unless the profile declares it as a daemon
 
-- Status: accepted
+- Status: accepted; that the trees the gate checks out are worktrees superseded by [0138](0138-the-gate-checks-out-the-base-and-the-head-in-shared-clones.md) (shared clones)
 - Date: 2026-12-28
 - Supersedes: the list of profile fields in [0089](0089-gate-runs-every-check-in-the-same-minimal-environment.md) (adds `daemons`)
 - Relates to: [0028](0028-gate-interface.md), [0104](0104-security-scans-in-the-profiles-and-the-gate.md)
