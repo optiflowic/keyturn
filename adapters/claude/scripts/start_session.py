@@ -12,7 +12,7 @@ Run it in a terminal of your own, from the root of the project's repository. It:
 - asks you, yes or no, about each host the project's profiles say their tools need, and about Docker's socket when the
   task's state file records your decision to open it (ADR 0133, ADR 0134); it keeps the answers in the project's sandbox
   file under ~/.keyturn/sandbox/, which no agent can write (ADR 0137), and asks only about what it has no answer for
-  (`--ask-again` asks again about what you declined);
+  (`--ask-again` asks again about the hosts and the socket you declined);
 - writes the session's settings file under ~/.keyturn/sessions/ from environment-settings.json, the approved hosts and
   socket, the gate's cache folder as this machine resolves it (ADR 0138), the project's profiles' cache variables set to
   folders under it (ADR 0141), an empty `gh` configuration folder (ADR 0136), and, on macOS, the system's certificate file
@@ -46,9 +46,9 @@ MIN_CLAUDE = (2, 1, 341)
 CERT_FILE = "/etc/ssl/cert.pem"
 HOSTS_HEADING = "## Network hosts"
 HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
-SOCKET_QUESTION = ("Open Docker's socket ({socket}) to this project's sandboxed commands? The sandbox then does almost "
-                   "nothing: a command can control Docker, and through it the machine, including the usage records and "
-                   "this project's sandbox file (ADR 0134)")
+SOCKET_QUESTION = ("The design's tests start containers, which need Docker's socket ({socket}) opened to the sandbox; "
+                   "the sandbox then does almost nothing: a command can control Docker, and through it the machine, "
+                   "including the usage records and the project's sandbox file (ADR 0134). Open it?")
 
 
 class Stop(Exception):
@@ -111,10 +111,13 @@ def read_sandbox_file(path: Path, root: Path) -> dict:
 
 
 def write_private(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".new")
-    temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temp.chmod(0o600)
+    if temp.exists():
+        temp.unlink()
+    descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     temp.replace(path)
 
 
@@ -123,19 +126,25 @@ def git_show(root: Path, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def project_profiles(root: Path) -> list[str]:
+    """The profile names of the parts in keyturn/config.json at HEAD."""
+    text = git_show(root, "keyturn/config.json")
+    try:
+        data = json.loads(text) if text else {}
+    except ValueError:
+        raise Stop("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
+    parts = data.get("parts", []) if isinstance(data, dict) else []
+    parts = parts if isinstance(parts, list) else []
+    return sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)
+                   and re.fullmatch(r"[a-z0-9][a-z0-9-]*", part["profile"])})
+
+
 def profile_hosts(root: Path) -> list[tuple[str, str]]:
     """(host, profile) for each host the project's parts' profiles name under "Network hosts", read at HEAD (ADR 0133).
     Until a project has its own profiles (#133, #134), these are keyturn's own profiles' READMEs."""
-    text = git_show(root, "keyturn/config.json")
-    try:
-        parts = json.loads(text).get("parts", []) if text else []
-    except ValueError:
-        raise Stop("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
     plugin = Path(__file__).resolve().parents[3]
     found: list[tuple[str, str]] = []
-    for name in sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)}):
-        if not (isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)):
-            continue
+    for name in project_profiles(root):
         readme = plugin / "profiles" / name / "README.md"
         if not readme.is_file():
             continue  # a project's own profile: its hosts are decided with its tools (#133, #134)
@@ -146,19 +155,12 @@ def profile_hosts(root: Path) -> list[tuple[str, str]]:
 def profile_caches(root: Path) -> dict[str, str]:
     """The cache variables (name: folder) of the project's parts' profiles, read at HEAD, so that the tools the agents run
     in the sandbox keep their caches where sandboxed commands may write (ADR 0141)."""
-    text = git_show(root, "keyturn/config.json")
-    try:
-        parts = json.loads(text).get("parts", []) if text else []
-    except ValueError:
-        raise Stop("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
     plugin = Path(__file__).resolve().parents[3]
     caches: dict[str, str] = {}
-    for name in sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)}):
-        profile = plugin / "profiles" / str(name) / "profile.json"
-        if not (isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) and profile.is_file()):
-            continue
-        data = check_settings.read_json(profile) or {}
-        for variable, folder in (data.get("caches") or {}).items():
+    for name in project_profiles(root):
+        data = check_settings.read_json(plugin / "profiles" / name / "profile.json")
+        found = data.get("caches") if isinstance(data, dict) else None
+        for variable, folder in (found.items() if isinstance(found, dict) else []):
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(folder)):
                 caches[variable] = str(folder)
     return caches
@@ -193,7 +195,10 @@ def ask(question: str) -> bool:
     if not sys.stdin.isatty():
         raise Stop(f"a question needs your answer, and this is not a terminal: run it in a terminal of your own ({question})")
     while True:
-        answer = input(f"{question} [y/n] ").strip().lower()
+        try:
+            answer = input(f"{question} [y/n] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            raise Stop("no answer was given: start again, and answer y or n") from None
         if answer in ("y", "yes"):
             return True
         if answer in ("n", "no"):
@@ -211,14 +216,16 @@ def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
         hosts["approved" if yes else "declined"].append(host)
     task = check_settings.current_task(root)
     if task is None or not check_settings.socket_approved(root, task):
+        # An answer for another task, or one whose decision is gone, opens nothing (ADR 0134).
+        sandbox.pop("docker_socket", None)
         return
+    if platform.system() != "Darwin":
+        raise Stop("opening one socket is a macOS setting; on Linux, run this project in a virtual machine (ADR 0134)")
     socket = docker_socket()
     if socket is None:
         raise Stop("the task records your decision to open Docker's socket, but no local socket was found: start Docker (or set DOCKER_HOST to unix://<socket>), and start again")
-    if platform.system() != "Darwin":
-        raise Stop("opening one socket is a macOS setting; on Linux, run this project in a virtual machine (ADR 0134)")
     current = sandbox.get("docker_socket") or {}
-    if current.get("path") == socket and current.get("task") == task:
+    if current.get("path") == socket and current.get("task") == task and (current.get("approved") or not ask_again):
         return
     sandbox["docker_socket"] = {"path": socket, "task": task, "approved": ask(SOCKET_QUESTION.format(socket=socket))}
 
@@ -276,7 +283,7 @@ def prepare(root: Path, ask_again: bool) -> Path:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Start a keyturn session in the sandbox (ADR 0132).")
-    parser.add_argument("--ask-again", action="store_true", help="ask again about the hosts you declined")
+    parser.add_argument("--ask-again", action="store_true", help="ask again about the hosts and the socket you declined")
     parser.add_argument("claude_options", nargs="*", help="options for claude, after --")
     args = parser.parse_args(argv)
     try:

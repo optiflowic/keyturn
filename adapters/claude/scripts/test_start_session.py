@@ -155,10 +155,34 @@ class StartSessionTest(unittest.TestCase):
             self.answers = [True]
             settings = self.prepare()
             self.assertEqual(settings["sandbox"]["network"]["allowUnixSockets"], ["/Users/x/.colima/docker.sock"])
-            self.assertIn("The sandbox then does almost nothing", self.questions[-1])
+            self.assertIn("the sandbox then does almost nothing", self.questions[-1])
             self.questions = []
             self.prepare()
             self.assertEqual(self.questions, [])
+            # Elsewhere than on that task, the approval opens nothing, and the start does not stop.
+            self.git("switch", "-q", "main")
+            self.assertNotIn("allowUnixSockets", self.prepare()["sandbox"]["network"])
+            self.assertNotIn("docker_socket", self.sandbox_file())
+            # A declined socket is asked again only with --ask-again.
+            self.git("switch", "-q", "task/t1")
+            self.answers = [False]
+            self.assertNotIn("allowUnixSockets", self.prepare()["sandbox"]["network"])
+            self.questions = []
+            self.prepare()
+            self.assertEqual(self.questions, [])
+            self.answers = [True]
+            self.assertIn("allowUnixSockets", self.prepare(ask_again=True)["sandbox"]["network"])
+            self.assertEqual(len(self.questions), 1)
+
+    def test_the_files_it_writes_are_private_and_odd_config_does_not_crash_it(self):
+        (self.root / "keyturn").mkdir(exist_ok=True)
+        (self.root / "keyturn" / "config.json").write_text("[]", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "odd config")
+        self.prepare()
+        for folder in ("sandbox", "sessions"):
+            for name in (self.home / ".keyturn" / folder).iterdir():
+                self.assertEqual(name.stat().st_mode & 0o777, 0o600, name)
 
     def test_a_sandbox_file_of_another_repository_stops_it(self):
         self.commit_config([])
