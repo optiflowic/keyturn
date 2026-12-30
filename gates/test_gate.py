@@ -783,6 +783,36 @@ class GateTest(unittest.TestCase):
                 self.assertNotEqual(process.returncode, 0, stderr)
                 self.assert_nothing_left(tmpdir)
 
+    def test_a_replace_ref_does_not_change_what_the_gate_reads(self):
+        # The head adds a token and breaks the build; a replace ref shows a harmless commit in its place.
+        token = fake_token()
+        self.put("app/src/client.py", f'TOKEN = "{token}"\n')
+        self.put("app/BROKEN", "")
+        head = self.commit("add a client")
+        self.git("rm", "-q", "app/src/client.py", "app/BROKEN")
+        decoy = self.commit("a decoy")
+        self.git("reset", "-q", "--hard", head)
+        self.git("replace", head, decoy)
+        result = self.gate()
+        self.assert_fails(result, "FAIL secrets: github-pat in app/src/client.py:1")
+        self.assert_fails(result, "FAIL build [app]: exit 1")
+        self.assertNotIn(token, result.stdout + result.stderr)
+
+    def test_a_partial_clone_that_lacks_a_file_stops_the_gate(self):
+        self.put("app/src/more.py", "print('more')\n")
+        self.commit("more")
+        self.git("config", "uploadpack.allowFilter", "true")
+        partial = Path(self.tmp.name) / "partial"
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", self.root.as_uri(), str(partial)],
+                       env=self.env, check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(partial), "config", "remote.origin.url", str(Path(self.tmp.name) / "gone")],
+                       env=self.env, check=True)
+        result = subprocess.run([sys.executable, str(GATE), "--base", self.base, "--head", "origin/main",
+                                 "--profiles", str(self.profiles)], cwd=partial, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("lacks", result.stderr)
+        self.assertIn("partial clone", result.stderr)
+
     def test_what_a_check_writes_to_its_clone_s_git_folder_never_runs(self):
         ran = Path(self.tmp.name) / "ran"
         hook = f"#!/bin/sh\necho ran >> {ran}\n"

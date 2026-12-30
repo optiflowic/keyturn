@@ -144,6 +144,9 @@ DOCUMENT_ROLES = ("spec", "design", "conventions")
 # The gate's own Git commands get the caller's environment without Git's variables: GIT_DIR, GIT_WORK_TREE, and the like
 # would point git at another repository than the one it is asked about.
 ENV = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+# Replace refs would make the project's repository show another commit than the clones check out, which copy no such
+# refs (ADR 0138): the gate reads every commit as it is, as CI does.
+ENV["GIT_NO_REPLACE_OBJECTS"] = "1"
 
 # What a profile's command gets instead (ADR 0089): the same small environment on every machine and in CI, so that a check
 # does not pass because of the person's settings, credentials, or home folder. A list of what is passed on, never of what is
@@ -851,8 +854,16 @@ def check_out(root: Path, commit: str, folder: Path) -> None:
     the repository itself. These are the only Git commands the gate runs in a clone, both before any check runs there, and
     with hooks off: a check can then write to the clone's own Git folder (its hooks, or a setting that runs a program),
     and nothing the gate runs afterwards reads it."""
-    git(root, "-c", "core.hooksPath=/dev/null", "clone", "--shared", "--no-checkout", "--quiet", "--", str(root), str(folder))
-    git(folder, "-c", "core.hooksPath=/dev/null", "checkout", "--detach", "--quiet", commit)
+    # A checkout that cannot read a file still exits 0, and the clone cannot fetch what the repository lacks (a partial
+    # clone's missing files): the checks would then run on a tree with files missing.
+    missing = [line[1:] for line in git(root, "rev-list", "--objects", "--no-walk", "--missing=print", commit).splitlines()
+               if line.startswith("?")]
+    if missing:
+        raise SetupError([f"the repository lacks {len(missing)} of the objects of {commit[:12]} (a partial clone?): fetch "
+                          "them, or clone it without --filter, and run the gate again"])
+    off = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+    git(root, *off, "clone", "--shared", "--no-checkout", "--quiet", "--", str(root), str(folder))
+    git(folder, *off, "checkout", "--detach", "--quiet", commit)
 
 
 class Trees:
@@ -1004,10 +1015,11 @@ def download(name: str, version: str, url: str, archive: Path, expected: str) ->
         raise SetupError([f"curl is not on PATH: the gate downloads {name} {version} with it, from {url}"])
     problem = ""
     for _ in range(DOWNLOAD_TRIES):
-        with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=archive.name + ".", suffix=".part",
-                                         delete=False) as stream:
-            partial = Path(stream.name)
+        partial = None
         try:
+            with tempfile.NamedTemporaryFile(dir=archive.parent, prefix=archive.name + ".", suffix=".part",
+                                             delete=False) as stream:
+                partial = Path(stream.name)
             # --disable must come first, or curl reads the person's .curlrc before it.
             result = subprocess.run([curl, "--disable", "--silent", "--show-error", "--fail", "--location",
                                      "--max-redirs", "5", "--proto", "=https", "--proto-redir", "=https",
@@ -1021,7 +1033,8 @@ def download(name: str, version: str, url: str, archive: Path, expected: str) ->
             else:
                 return partial
         except BaseException:
-            partial.unlink(missing_ok=True)
+            if partial is not None:
+                partial.unlink(missing_ok=True)
             raise
         partial.unlink(missing_ok=True)
     raise SetupError([f"{name} {version}: {problem}, after {DOWNLOAD_TRIES} tries: not run"])
@@ -1119,7 +1132,8 @@ def scan_secrets(root: Path, ignore_at: str | None, target: list[str], binary: P
     folder = Path(tempfile.mkdtemp(prefix="secrets-", dir=temp))
     (folder / "home").mkdir()
     report = folder / "report.json"
-    env = {**shared_env(), "HOME": str(folder / "home")}
+    # The scanner runs Git itself: it reads the commits as they are, as the gate does (ENV).
+    env = {**shared_env(), "HOME": str(folder / "home"), "GIT_NO_REPLACE_OBJECTS": "1"}
     config = scanner_config(binary, folder, env, timeout)
     if isinstance(config, str):
         raise SetupError([f"{SECRET_SCANNER} {version}: {config}"])
