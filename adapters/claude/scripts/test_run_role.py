@@ -149,6 +149,21 @@ class RoleCase(unittest.TestCase):
                 code = exit_.code
         return code, stdout.getvalue(), stderr.getvalue()
 
+    def fake_gate(self, exit_code, checks, not_scanned=()):
+        gate = self.temp / "gate.sh"
+        gate.write_text(FAKE_GATE, encoding="utf-8")
+        gate.chmod(0o755)
+        log = self.temp / "gate-log.json"
+        log.write_text(json.dumps({"base": "b", "head": "h", "passed": exit_code == 0, "checks": checks,
+                                   "not_scanned": list(not_scanned)}), encoding="utf-8")
+        patcher = mock.patch.object(run_role, "GATE", gate)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return {"FAKE_GATE_LOG": str(log), "FAKE_GATE_EXIT": str(exit_code)}
+
+    SECRETS_PASSED = {"check": "secrets", "part": None, "passed": True, "qa_only": False, "scan": "secrets",
+                      "details": ["betterleaks 2.0.3: no secret found"]}
+
     def review_args(self, role="review", *extra):
         base, middle, head = self.commits
         return [role, "--base", base, "--head", head, "--documents", middle, *extra]
@@ -234,7 +249,8 @@ class RunRoleTest(RoleCase):
 
     def test_security_review_uses_the_security_definition_and_refuses_a_merge(self):
         scenario = self.good(transcript=[skill_message("security-review")])
-        code, _, err = self.play(scenario, *self.review_args("security-review"))
+        env = self.fake_gate(0, [self.SECRETS_PASSED])
+        code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
         self.assertEqual(code, 0, err)
         stdin = self.seen()["stdin"]
         self.assertTrue(stdin.startswith("/keyturn:security-review "))
@@ -248,8 +264,43 @@ class RunRoleTest(RoleCase):
         self.git("checkout", "-q", "-")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", "side")
         merged = self.git("rev-parse", "HEAD").stdout.strip()
-        args = ["security-review", "--base", self.commits[0], "--head", merged, "--documents", self.commits[1]]
-        self.assertEqual(self.play(scenario, *args)[0], 2)
+        args = ["security-review", "--base", self.commits[0], "--head", merged, "--documents", self.commits[1],
+                "--task", "delivery-1"]
+        self.assertEqual(self.play(scenario, *args, env=env)[0], 2)
+
+    def test_security_review_gets_the_gate_s_scan_results_from_a_gate_it_runs_itself(self):
+        scenario = self.good(transcript=[skill_message("security-review")])
+        failing = {"check": "secrets", "part": None, "passed": False, "qa_only": False, "scan": "secrets",
+                   "details": ["github-pat in app/x.py:3 at aaaaaaaaaaaa"]}
+        sast = {"check": "sast-scan", "part": "app", "passed": True, "qa_only": False, "scan": "sast", "details": []}
+        build = {"check": "build", "part": "app", "passed": True, "qa_only": False, "scan": None, "details": []}
+        gap = {"part": "app", "profile": "fake", "kinds": ["dependencies"]}
+        base, middle, head = self.commits
+        env = self.fake_gate(1, [failing, build, sast], [gap])
+        code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1",
+                                                             "--other", f"implement:{middle}", "--other", f"qa:{middle}"),
+                                 env=env)
+        self.assertEqual(code, 0, err)
+        stdin = self.seen()["stdin"]
+        self.assertIn("<scans>\nFAIL secrets: github-pat in app/x.py:3 at aaaaaaaaaaaa\nPASS sast-scan [app]: ok\n"
+                      "NOT SCANNED [app]: dependencies: the profile fake has no scan for these, so they were not checked\n"
+                      "</scans>", stdin)
+        self.assertNotIn("build", stdin.split("<scans>")[1])
+        args = Path(env["FAKE_GATE_LOG"] + ".args").read_text(encoding="utf-8").split("\n")
+        self.assertEqual(args[args.index("--base") + 1:args.index("--base") + 4], [base, "--head", head])
+        self.assertEqual(args[args.index("--evidence-task") + 1], "delivery-1")
+        self.assertEqual(args[args.index("--others") + 1], f"qa:{middle}")  # the developer's own commits are not others
+
+    def test_security_review_needs_its_task_and_a_gate_that_ran_its_secret_scan(self):
+        scenario = self.good(transcript=[skill_message("security-review")])
+        self.assertEqual(self.play(scenario, *self.review_args("security-review"))[0], 2)
+        self.assertEqual(self.play(scenario, *self.review_args("security-review", "--task", "Bad Name"))[0], 2)
+        self.assertEqual(self.play(scenario, *self.review_args("review", "--task", "delivery-1"))[0], 2)
+        for exit_code, checks in ((2, [self.SECRETS_PASSED]), (0, [])):
+            with self.subTest(exit_code=exit_code, checks=checks):
+                env = self.fake_gate(exit_code, checks)
+                code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
+                self.assertEqual(code, 3, err)
 
     def test_no_token_no_memory_and_no_link_to_the_starting_session(self):
         self.assertEqual(self.review(self.good())[0], 0)
@@ -537,18 +588,6 @@ class QaTest(RoleCase):
     def qa(self, *extra, scenario=None, env=None):
         return self.play(scenario or self.good_qa(), "qa", "--task", "delivery-1", "--base", self.commits[0], *extra,
                          env=env)
-
-    def fake_gate(self, exit_code, checks):
-        gate = self.temp / "gate.sh"
-        gate.write_text(FAKE_GATE, encoding="utf-8")
-        gate.chmod(0o755)
-        log = self.temp / "gate-log.json"
-        log.write_text(json.dumps({"base": "b", "head": "h", "passed": exit_code == 0, "checks": checks}),
-                       encoding="utf-8")
-        patcher = mock.patch.object(run_role, "GATE", gate)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return {"FAKE_GATE_LOG": str(log), "FAKE_GATE_EXIT": str(exit_code)}
 
     def test_qa_takes_only_its_inputs(self):
         self.commit_state(["started"])

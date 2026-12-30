@@ -113,7 +113,8 @@ You run inside keyturn's `deliver`, as its `{role}` step. This is all you are gi
 {extra}"""
 SECURITY_EXTRA = """\
 - No commit in the range merges a default-branch parent (checked).
-- The gate has no scan results yet (no profile names one, and the secret scan is not built, ADR 0104).
+- The gate's scan results, from the gate this script ran on the range (ADR 0104, ADR 0130):
+{scans}
 """
 BACK_TRANSLATION_PROMPT = """\
 Translate the English text in <english> into the language whose code is {lang}.
@@ -217,7 +218,8 @@ def review_prompt(role: str, skill: str, args: argparse.Namespace) -> str:
     if role == "security-review":
         if git("rev-list", "--merges", f"{base}..{head}").stdout.strip():
             raise CannotStart(f"a commit in {base}..{head} is a merge; the security review never runs on one")
-        extra = SECURITY_EXTRA
+        gate_others = [given for given in args.other or [] if given.partition(":")[0] != "implement"]
+        extra = SECURITY_EXTRA.format(scans=block("scans", tool_lines(scan_lines(args.task, base, head, gate_others))))
     text = REVIEW_PROMPT.format(role=role, base=base, head=head, others=", ".join(others) or "none",
                                 documents=documents, answer=answer, rerun=rerun, extra=extra)
     return f"/keyturn:{skill} {text}"
@@ -420,6 +422,40 @@ def gate_lines(task: str, base: str, head: str, others: list, fixing: bool) -> l
         lines.append(f"FAIL {check.get('check')}{where}{mark}: {summary}")
     if not fixing and any(not check.get("qa_only") for check in failing):
         raise NotNow("gate: other lines: " + " | ".join(line[:200] for line in lines))
+    return lines
+
+
+def scan_lines(task: str, base: str, head: str, others: list) -> list:
+    """Run the gate itself on the range, and take from its own log the line of each check that is a security scan, and
+    each kind it did not scan (gate.py's Result.line() and NOT SCANNED lines). A failing gate gives its lines too: the
+    security role triages them."""
+    with tempfile.TemporaryDirectory(prefix="keyturn-role-gate-") as folder:
+        log = Path(folder) / "gate.json"
+        arguments = [str(GATE), "--base", base, "--head", head, "--evidence-task", task, "--log", str(log)]
+        if others:
+            arguments += ["--others", " ".join(others)]
+        ran = run_gate(arguments, Path(folder))
+        if ran.returncode not in (0, 1):
+            last = (ran.stderr.strip().splitlines() or ran.stdout.strip().splitlines() or ["no output"])[-1]
+            raise NotNow(f"gate: cannot run: exit {ran.returncode}: {last[:200]}")
+        try:
+            record = json.loads(log.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise NotNow(f"gate: cannot run: its log cannot be read: {error}") from None
+    lines = []
+    for check in record.get("checks", []):
+        if isinstance(check, dict) and check.get("scan"):
+            where = f" [{check.get('part')}]" if check.get("part") is not None else ""
+            details = check.get("details") or []
+            summary = "; ".join(str(detail) for detail in details) if details else "ok"
+            lines.append(f"{'PASS' if check.get('passed') else 'FAIL'} {check.get('check')}{where}: {summary}")
+    for gap in record.get("not_scanned", []):
+        if isinstance(gap, dict):
+            kinds = ", ".join(str(kind) for kind in gap.get("kinds") or [])
+            lines.append(f"NOT SCANNED [{gap.get('part')}]: {kinds}: the profile {gap.get('profile')} has no scan for "
+                         "these, so they were not checked")
+    if not any(line.startswith(("PASS secrets", "FAIL secrets")) for line in lines):
+        raise NotNow("gate: its log has no line of the secret scan")
     return lines
 
 
@@ -1066,7 +1102,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--answer", help="review, security-review: the newest answer commit after the head")
     result.add_argument("--earlier-report", help="review, security-review: on a rerun, the earlier report's commit")
     result.add_argument("--english", help="back-translation: .keyturn/i18n/inbound/<lang>/<name>.english.md")
-    result.add_argument("--task", help="qa: the task's name; its state file at HEAD gives the records")
+    result.add_argument("--task", help="qa: the task's name; its state file at HEAD gives the records; security-review: "
+                                       "the task's name, for the gate it runs")
     result.add_argument("--gate", help="qa: run the gate on --base..this commit, and give QA its lines")
     result.add_argument("--fixing", action="store_true", help="qa: QA fixes its tests after the gate failed on them")
     result.add_argument("--ci-run", help="qa, with --fixing: the run of the gate's workflow whose findings QA fixes")
@@ -1081,8 +1118,12 @@ def main(argv: list | None = None) -> int:
         review_inputs = [args.head, args.documents, args.answer, args.earlier_report]
         qa_inputs = [args.task, args.gate, args.fixing, args.ci_run]
         if entry["input"] == "commits":
-            if args.english or any(qa_inputs) or not (args.base and args.head and args.documents):
-                raise CannotStart(f"{args.role} takes --base, --head, and --documents, with --other, --answer, and "
+            # The security role gets the gate's scan results, which the gate gives for the task (its evidence folder).
+            task_needed = args.role == "security-review"
+            if (args.english or any(qa_inputs[1:]) or not (args.base and args.head and args.documents)
+                    or bool(args.task) != task_needed or (task_needed and not TASK.fullmatch(args.task))):
+                raise CannotStart(f"{args.role} takes --base, --head, --documents"
+                                  f"{', and --task' if task_needed else ''}, with --other, --answer, and "
                                   f"--earlier-report when they apply, and nothing else")
         elif entry["input"] == "task":
             if args.english or any(review_inputs) or not (args.task and args.base):
