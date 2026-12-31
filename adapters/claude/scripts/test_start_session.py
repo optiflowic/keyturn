@@ -324,6 +324,22 @@ class StartSessionTest(unittest.TestCase):
             self.prepare(ask_again=True)
         self.assertEqual(json.loads(path.read_text())["browser_tool"], {"approved": False})
 
+    def test_a_host_answered_here_is_saved_with_another_session_s_answer_given_meanwhile(self):
+        path = self.home / ".keyturn" / "sandbox" / f"{start_session.project_key(self.root)}.json"
+
+        def answer_while_another_session_answers(question: str) -> bool:
+            if not self.questions:  # while this session waits for its first answer
+                start_session.save_answers(path, self.root, [
+                    lambda data: start_session.set_host(data, "other.example.com", True)])
+            self.questions.append(question)
+            return False
+
+        with mock.patch.object(start_session, "ask", side_effect=answer_while_another_session_answers):
+            self.prepare()
+        hosts = self.sandbox_file()["hosts"]
+        self.assertEqual(hosts["approved"], ["other.example.com"])
+        self.assertEqual(len(hosts["declined"]), len(self.questions))
+
     def test_only_a_host_marked_right_after_its_name_is_open_to_anyone(self):
         text = ("## Network hosts\n\n- `a.example.com`: says (open to anyone) later\n- `b.example.com` (open to anyone): x\n"
                 "\n## Other\n\n- `c.example.com` (open to anyone): not in the section\n")

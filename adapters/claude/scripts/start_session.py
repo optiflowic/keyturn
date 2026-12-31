@@ -419,6 +419,7 @@ def save_answers(sandbox_path: Path, root: Path, changes: list[Callable[[dict], 
     lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with os.fdopen(os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        os.fchmod(lock.fileno(), 0o600)  # a lock file an earlier version made keeps its mode otherwise
         fresh = read_sandbox_file(sandbox_path, root)
         for change in changes:
             change(fresh)

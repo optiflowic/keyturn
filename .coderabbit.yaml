@@ -29,7 +29,7 @@ reviews:
         - Flag changes that contradict an accepted ADR without a new ADR superseding it.
         - Follow The Art of Readable Code: clear names, simple control flow, small functions, comments that explain why.
         - Flag unused abstractions, speculative extension points, and code that is not needed yet.
-        - Everything committed must be in English.
+        - Everything committed must be in English, except that text a script shows on screen may also come in other languages beside the English it falls back to (docs/adr/0146-text-a-script-shows-on-screen-may-also-come-in-other-languages.md).
         - Nothing from .keyturn/ may be committed or quoted (local translations and maintainer notes).
 
     - path: "skills/**/SKILL.md"
