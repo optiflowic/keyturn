@@ -307,6 +307,58 @@ class StartSessionTest(unittest.TestCase):
         self.assertEqual(saved["hosts"]["declined"], ["registry.npmjs.org"])
         self.assertEqual(saved["browser_tool"], {"approved": False})
 
+    def test_prepare_keeps_an_answer_another_session_saved_after_this_one_read_the_file(self):
+        self.commit_config([])
+        self.prepare()
+        path = next((self.home / ".keyturn" / "sandbox").glob("*.json"))
+        read = start_session.read_sandbox_file
+        reads: list[Path] = []
+
+        def read_then_other_session_saves(sandbox_path: Path, root: Path) -> dict:
+            data = read(sandbox_path, root)
+            reads.append(sandbox_path)
+            if len(reads) == 1:  # right after this session's first read
+                start_session.save_answer(sandbox_path, root, "browser_tool", {"approved": False})
+            return data
+
+        with mock.patch.object(start_session, "read_sandbox_file", side_effect=read_then_other_session_saves):
+            self.prepare(ask_again=True)
+        self.assertEqual(json.loads(path.read_text())["browser_tool"], {"approved": False})
+
+    def test_a_host_answered_here_is_saved_with_another_session_s_answer_given_meanwhile(self):
+        path = self.home / ".keyturn" / "sandbox" / f"{start_session.project_key(self.root)}.json"
+
+        def answer_while_another_session_answers(question: str) -> bool:
+            if not self.questions:  # while this session waits for its first answer
+                start_session.save_answers(path, self.root, [
+                    lambda data: start_session.set_host(data, "other.example.com", True)])
+            self.questions.append(question)
+            return False
+
+        with mock.patch.object(start_session, "ask", side_effect=answer_while_another_session_answers):
+            self.prepare()
+        hosts = self.sandbox_file()["hosts"]
+        self.assertEqual(hosts["approved"], ["other.example.com"])
+        self.assertEqual(len(hosts["declined"]), len(self.questions))
+
+    def test_the_latest_answer_wins_when_another_session_answers_the_same_host_before_this_one_finishes(self):
+        self.commit_config([{"path": "web", "profile": "react-spa"}, {"path": "api", "profile": "go"}])
+        path = self.home / ".keyturn" / "sandbox" / f"{start_session.project_key(self.root)}.json"
+        hosts = [host for host, _profile in check_settings.profile_hosts(self.root)]
+        self.assertGreater(len(hosts), 1)
+
+        def answer(question: str) -> bool:
+            if len(self.questions) == 1:  # this session approved the first host; another session declines it now
+                start_session.save_answers(path, self.root, [
+                    lambda data: start_session.set_host(data, hosts[0], False)])
+            self.questions.append(question)
+            return True
+
+        with mock.patch.object(start_session, "ask", side_effect=answer):
+            settings = self.prepare()
+        self.assertIn(hosts[0], self.sandbox_file()["hosts"]["declined"])  # the other session's later decline stays
+        self.assertNotIn(hosts[0], settings["sandbox"]["network"]["allowedDomains"])
+
     def test_only_a_host_marked_right_after_its_name_is_open_to_anyone(self):
         text = ("## Network hosts\n\n- `a.example.com`: says (open to anyone) later\n- `b.example.com` (open to anyone): x\n"
                 "\n## Other\n\n- `c.example.com` (open to anyone): not in the section\n")

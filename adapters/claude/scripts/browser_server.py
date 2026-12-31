@@ -514,8 +514,10 @@ def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool,
     if platform.system() != "Darwin":
         notice(say("browser_linux"))  # bubblewrap is to do the same; not tried yet (ADR 0135)
         return None
+    before = sandbox.get("browser_tool")
     yes = approved(sandbox, tool, ask_again, ask, say)
-    if save is not None:
+    if save is not None and sandbox.get("browser_tool") is not before:
+        # A new answer only: an answer read from the file is never saved again over another session's later one.
         save(sandbox["browser_tool"])  # before anything is installed, and with the other answers kept
     if not yes:
         notice(say("browser_declined", package=tool["package"], version=tool["version"]))
