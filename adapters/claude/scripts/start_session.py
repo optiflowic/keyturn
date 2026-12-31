@@ -32,6 +32,7 @@ Exit codes: claude's (without a browser server, it becomes `claude`); 2 when it 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -399,6 +400,18 @@ def notice(line: str) -> None:
     print(f"start_session: {line}", file=sys.stderr)
 
 
+def save_answer(sandbox_path: Path, root: Path, name: str, value: object) -> None:
+    """Save one answer in the project's sandbox file, under a lock, read again first: another session of the project may
+    have written its own answers since this one read the file."""
+    lock_path = sandbox_path.with_name(sandbox_path.name + ".lock")
+    lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(lock_path, "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fresh = read_sandbox_file(sandbox_path, root)
+        fresh[name] = value
+        write_private(sandbox_path, fresh)
+
+
 def start_browsers(root: Path, key: str, sandbox: dict, settings: dict, ask_again: bool,
                    started: list | None = None) -> browser_server.Server | None:
     """The browser server, when a part's lock file names a browser tool and the maintainer approves it (ADR 0135)."""
@@ -406,8 +419,10 @@ def start_browsers(root: Path, key: str, sandbox: dict, settings: dict, ask_agai
     writable = [Path(str(path)) for path in check_settings.list_at(settings, ("sandbox", "filesystem", "allowWrite"))]
     writable += [Path(os.environ["TMPDIR"])] if os.environ.get("TMPDIR") else []
     writable += [check_settings.expand(path, Path.home(), root) for path in check_settings.TOOL_WRITABLE]
+    sandbox_path = keyturn_folder() / "sandbox" / f"{key}.json"
     server = browser_server.prepare(root, keyturn_folder(), key, sandbox, ask_again, ask, say, deny_read, notice,
-                                    writable, started)
+                                    writable, started,
+                                    lambda answer: save_answer(sandbox_path, root, "browser_tool", answer))
     if server is not None:
         settings.setdefault("env", {}).update(server.env)
     return server
@@ -472,12 +487,6 @@ def main(argv: list[str]) -> int:
             signal.signal(number, stop_and_exit)
         server = start_browsers(root, key, sandbox, settings, args.ask_again, started)
         try:
-            # Read the answers again: another session may have changed them while the browsers were downloaded. Only
-            # this one's answer about the browser tool is added.
-            fresh = read_sandbox_file(sandbox_path, root)
-            if "browser_tool" in sandbox:
-                fresh["browser_tool"] = sandbox["browser_tool"]
-            write_private(sandbox_path, fresh)
             write_private(settings_path, settings)
         except BaseException:
             if server is not None:

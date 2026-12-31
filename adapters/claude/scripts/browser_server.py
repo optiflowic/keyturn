@@ -499,7 +499,8 @@ def hidden_paths(home: Path, deny_read: list[str]) -> list[Path]:
 
 def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool, ask: Callable[[str], bool],
             say: Callable[..., str], deny_read: list[str], notice: Callable[[str], None],
-            writable: list[Path] | None = None, started: list[Server] | None = None) -> Server | None:
+            writable: list[Path] | None = None, started: list[Server] | None = None,
+            save: Callable[[dict], None] | None = None) -> Server | None:
     """Start the project's browser server, or say why none starts and return None (ADR 0135). writable: the folders the
     session's sandboxed commands may write, besides the project and the temporary folders, where no runtime may be."""
     try:
@@ -513,7 +514,10 @@ def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool,
     if platform.system() != "Darwin":
         notice(say("browser_linux"))  # bubblewrap is to do the same; not tried yet (ADR 0135)
         return None
-    if not approved(sandbox, tool, ask_again, ask, say):
+    yes = approved(sandbox, tool, ask_again, ask, say)
+    if save is not None:
+        save(sandbox["browser_tool"])  # before anything is installed, and with the other answers kept
+    if not yes:
         notice(say("browser_declined", package=tool["package"], version=tool["version"]))
         return None
     folder = server_folder(keyturn, key, tool)

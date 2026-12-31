@@ -295,6 +295,18 @@ class StartSessionTest(unittest.TestCase):
                 self.assertRaises(start_session.Stop):
             start_session.prepare(self.root, False)
 
+    def test_an_answer_is_saved_with_the_answers_another_session_wrote_since(self):
+        self.commit_config([])
+        self.prepare()
+        path = next((self.home / ".keyturn" / "sandbox").glob("*.json"))
+        other = json.loads(path.read_text())
+        other["hosts"]["declined"].append("registry.npmjs.org")  # another session's later answer
+        path.write_text(json.dumps(other))
+        start_session.save_answer(path, self.root, "browser_tool", {"approved": False})
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["hosts"]["declined"], ["registry.npmjs.org"])
+        self.assertEqual(saved["browser_tool"], {"approved": False})
+
     def test_only_a_host_marked_right_after_its_name_is_open_to_anyone(self):
         text = ("## Network hosts\n\n- `a.example.com`: says (open to anyone) later\n- `b.example.com` (open to anyone): x\n"
                 "\n## Other\n\n- `c.example.com` (open to anyone): not in the section\n")
