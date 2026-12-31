@@ -333,6 +333,18 @@ class BrowserServerTest(unittest.TestCase):
         self.assertEqual([line.split()[0] for line in notices], ["browser_linux", "browser_declined"])
         self.assertFalse((self.temp / "keyturn").exists())
 
+    def test_prepare_saves_a_new_answer_and_never_one_read_from_the_file(self):
+        self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"}]},
+                     "web/package-lock.json": self.lock()})
+        args = (self.root, self.temp / "keyturn", "key")
+        saved: list[dict] = []
+        sandbox: dict = {}
+        with mock.patch.object(browser_server.platform, "system", return_value="Darwin"):
+            browser_server.prepare(*args, sandbox, False, lambda q: False, say, [], lambda line: None, save=saved.append)
+            self.assertEqual([answer["approved"] for answer in saved], [False])
+            browser_server.prepare(*args, sandbox, False, lambda q: True, say, [], lambda line: None, save=saved.append)
+        self.assertEqual(len(saved), 1)  # the second run read the answer and asked nothing
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -43,6 +44,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -307,7 +309,10 @@ def ask(question: str) -> bool:
             return False
 
 
-def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
+def approve(sandbox: dict, root: Path, ask_again: bool) -> list[Callable[[dict], None]]:
+    """Ask what is not answered yet, and set the answers in sandbox. Returns the changes, each to be made again on the
+    file as it is when it is saved: another session of the project may have written its own answers since."""
+    changes: list[Callable[[dict], None]] = []
     hosts = sandbox["hosts"]
     marked = check_settings.open_hosts(root)
     for host, profile in check_settings.profile_hosts(root):
@@ -317,28 +322,35 @@ def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
         note = say("now_allowed") if now == "approved" else say("now_declined") if now else ""
         extra = say("open_host") if host in marked else ""
         yes = ask(say("host_question", host=host, profile=profile) + extra + note)
-        for key in ("approved", "declined"):
-            hosts[key] = [name for name in hosts[key] if name != host]
-        hosts["approved" if yes else "declined"].append(host)
+        changes.append(functools.partial(set_host, host=host, yes=yes))
+        set_host(sandbox, host, yes)
     task = check_settings.current_task(root)
     if task is None or not check_settings.socket_approved(root, task):
         # An answer for another task, or one whose decision is gone, opens nothing (ADR 0134).
         sandbox.pop("docker_socket", None)
-        return
+        return changes + [lambda data: data.pop("docker_socket", None)]
     if platform.system() != "Darwin":
         sandbox.pop("docker_socket", None)
         print(f"start_session: {say('docker_linux', task=task)}", file=sys.stderr)
-        return
+        return changes + [lambda data: data.pop("docker_socket", None)]
     socket = docker_socket()
     if socket is None:
         raise Stop(say("docker_missing", task=task))
     current = sandbox.get("docker_socket") or {}
     known = current.get("path") == socket and current.get("task") == task and isinstance(current.get("approved"), bool)
     if known and not ask_again:
-        return
+        return changes
     note = (say("now_allowed") if current["approved"] else say("now_declined")) if known else ""
-    sandbox["docker_socket"] = {"path": socket, "task": task,
-                                "approved": ask(say("docker_question", socket=socket, task=task) + note)}
+    answer = {"path": socket, "task": task, "approved": ask(say("docker_question", socket=socket, task=task) + note)}
+    sandbox["docker_socket"] = answer
+    return changes + [lambda data: data.__setitem__("docker_socket", dict(answer))]
+
+
+def set_host(sandbox: dict, host: str, yes: bool) -> None:
+    hosts = sandbox["hosts"]
+    for key in ("approved", "declined"):
+        hosts[key] = [name for name in hosts[key] if name != host]
+    hosts["approved" if yes else "declined"].append(host)
 
 
 def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] | None = None, key: str = "") -> dict:
@@ -384,8 +396,7 @@ def prepare(root: Path, ask_again: bool) -> tuple[Path, dict, Path, dict, str]:
     key = project_key(root)
     sandbox_path = keyturn_folder() / "sandbox" / f"{key}.json"
     sandbox = read_sandbox_file(sandbox_path, root)
-    approve(sandbox, root, ask_again)
-    write_private(sandbox_path, sandbox)
+    sandbox = save_answers(sandbox_path, root, approve(sandbox, root, ask_again))
     settings_path = keyturn_folder() / "sessions" / f"{key}.{os.getpid()}.settings.json"  # one per session
     settings = session_settings(sandbox, settings_path, check_settings.profile_caches(root), key)
     problems = [f"deny rule {rule} is missing from permissions.deny of your user or project settings"
@@ -400,16 +411,23 @@ def notice(line: str) -> None:
     print(f"start_session: {line}", file=sys.stderr)
 
 
-def save_answer(sandbox_path: Path, root: Path, name: str, value: object) -> None:
-    """Save one answer in the project's sandbox file, under a lock, read again first: another session of the project may
-    have written its own answers since this one read the file."""
+def save_answers(sandbox_path: Path, root: Path, changes: list[Callable[[dict], None]]) -> dict:
+    """Make this session's changes on the project's sandbox file, under a lock, read again first: another session of the
+    project may have written its own answers since this one read the file. Every write of the file goes through here.
+    Returns the file as saved."""
     lock_path = sandbox_path.with_name(sandbox_path.name + ".lock")
     lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(lock_path, "w", encoding="utf-8") as lock:
+    with os.fdopen(os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         fresh = read_sandbox_file(sandbox_path, root)
-        fresh[name] = value
+        for change in changes:
+            change(fresh)
         write_private(sandbox_path, fresh)
+    return fresh
+
+
+def save_answer(sandbox_path: Path, root: Path, name: str, value: object) -> None:
+    save_answers(sandbox_path, root, [lambda data: data.__setitem__(name, value)])
 
 
 def start_browsers(root: Path, key: str, sandbox: dict, settings: dict, ask_again: bool,

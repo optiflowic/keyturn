@@ -307,6 +307,23 @@ class StartSessionTest(unittest.TestCase):
         self.assertEqual(saved["hosts"]["declined"], ["registry.npmjs.org"])
         self.assertEqual(saved["browser_tool"], {"approved": False})
 
+    def test_prepare_keeps_an_answer_another_session_saved_after_this_one_read_the_file(self):
+        self.commit_config([])
+        self.prepare()
+        path = next((self.home / ".keyturn" / "sandbox").glob("*.json"))
+        read = start_session.read_sandbox_file
+
+        def read_then_other_session_saves(sandbox_path: Path, root: Path) -> dict:
+            data = read(sandbox_path, root)
+            if not hasattr(read_then_other_session_saves, "done"):
+                read_then_other_session_saves.done = True  # type: ignore[attr-defined]
+                start_session.save_answer(sandbox_path, root, "browser_tool", {"approved": False})
+            return data
+
+        with mock.patch.object(start_session, "read_sandbox_file", side_effect=read_then_other_session_saves):
+            self.prepare(ask_again=True)
+        self.assertEqual(json.loads(path.read_text())["browser_tool"], {"approved": False})
+
     def test_only_a_host_marked_right_after_its_name_is_open_to_anyone(self):
         text = ("## Network hosts\n\n- `a.example.com`: says (open to anyone) later\n- `b.example.com` (open to anyone): x\n"
                 "\n## Other\n\n- `c.example.com` (open to anyone): not in the section\n")
