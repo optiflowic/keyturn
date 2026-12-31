@@ -12,7 +12,7 @@ Run it in a terminal of your own, from the root of the project's repository. It:
 - asks you, yes or no, about each host the project's profiles say their tools need, and about Docker's socket when the
   task's state file records your decision to open it (ADR 0133, ADR 0134); it keeps the answers in the project's sandbox
   file under ~/.keyturn/sandbox/, which no agent can write (ADR 0137), and asks only about what it has no answer for
-  (`--ask-again` asks again about every host and the socket, and shows your answer now);
+  (`--ask-again` asks again about every host, the socket, and the browser tool, and shows your answer now);
 - writes the session's settings file under ~/.keyturn/sessions/ from environment-settings.json, the approved hosts and
   socket, the gate's cache folder as this machine resolves it (ADR 0138), the project's profiles' cache variables set to
   the project's own folders under it (ADR 0141), an empty `gh` configuration folder (ADR 0136), and, on macOS, the system's certificate file
@@ -68,7 +68,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "browser_question": "Start the browser server for QA's tests with {package} {version} (integrity {integrity}), "
                             "the version the {profile} part's lock file names? It is downloaded from the registry and "
                             "runs outside the agents' sandbox, in a sandbox of its own that keeps it from your files and "
-                            "the network. If you say no, QA does not check the screens, and the task stops when it needs "
+                            "the internet; it can still reach services on this Mac itself, and anything on this Mac that "
+                            "knows its address can drive it. If you say no, QA does not check the screens, and the task stops when it needs "
                             "them.",
         "browser_declined": "no browser server: you declined {package} {version} (to approve it, start again with "
                             "--ask-again)",
@@ -80,6 +81,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "browser_unpack": "no browser server: the package holds {name}, which is not a file or a folder",
         "browser_dependencies": "no browser server: {package} needs other packages, which the script does not install",
         "browser_runtime": "no browser server: {runtime} is not on PATH",
+        "browser_runtime_folder": "no browser server: {runtime} is installed in {folder}, which would open your whole "
+                                  "home folder to the server: install it in a folder of its own",
+        "browser_failed": "no browser server: {error}",
         "browser_dry_run": "no browser server: the tool's dry run for {browser} failed or printed no address",
         "browser_source": "no browser server: {browser} would come from {address}, which the profile does not name",
         "browser_install": "no browser server: {browser} could not be downloaded",
@@ -125,7 +129,8 @@ MESSAGES: dict[str, dict[str, str]] = {
                           "始め直し、そのホストに y と答えてください",
         "browser_question": "QA のテストのブラウザのサーバーを、{profile} の部分のロックファイルにある {package} {version}"
                             "（integrity {integrity}）で起動しますか？ レジストリからダウンロードし、エージェントの sandbox "
-                            "の外で、あなたのファイルとネットワークに届かない専用の sandbox の中で動かします。断ると、QA は"
+                            "の外で、あなたのファイルとインターネットに届かない専用の sandbox の中で動かします。ただし、この Mac の中の"
+                            "サービスには届き、アドレスを知るこの Mac の中のものは、それを操作できます。断ると、QA は"
                             "画面を確かめず、画面の確認が要るところでタスクが止まります。",
         "browser_declined": "ブラウザのサーバーはありません。{package} {version} を断ってあります（認めるには、--ask-again "
                             "を付けて始め直してください）",
@@ -138,6 +143,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "browser_dependencies": "ブラウザのサーバーはありません。{package} はほかのパッケージを要しますが、このスクリプトは"
                                 "それを入れません",
         "browser_runtime": "ブラウザのサーバーはありません。{runtime} が PATH にありません",
+        "browser_runtime_folder": "ブラウザのサーバーはありません。{runtime} が {folder} に入っていて、ホームフォルダー全体を"
+                                  "サーバーに開くことになります。専用のフォルダーに入れ直してください",
+        "browser_failed": "ブラウザのサーバーはありません（詳しくは英語で）: {error}",
         "browser_dry_run": "ブラウザのサーバーはありません。{browser} の試しのダウンロード（dry run）が失敗したか、アドレス"
                            "を出しませんでした",
         "browser_source": "ブラウザのサーバーはありません。{browser} が、profile にない {address} から来ることになります",
@@ -405,15 +413,22 @@ def run_claude(command: list[str], server: browser_server.Server | None) -> int:
     # SIG_IGN, so that claude does not inherit an ignored signal.
     for number in (signal.SIGINT, signal.SIGQUIT):
         signal.signal(number, lambda *_: None)
+    started: list[subprocess.Popen] = []
+    received: list[int] = []
+
+    def pass_on(number: int, _frame: object) -> None:
+        if started:
+            started[0].send_signal(number)
+        else:
+            received.append(number)  # before claude started: passed on once it has
+
+    for number in (signal.SIGTERM, signal.SIGHUP):  # before claude starts, so that no signal leaves the server running
+        signal.signal(number, pass_on)
     try:
-        process = subprocess.Popen(command)
-    except OSError:
-        server.stop()
-        raise
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, lambda received, _: process.send_signal(received))
-    try:
-        code = process.wait()
+        started.append(subprocess.Popen(command))
+        for number in received:
+            started[0].send_signal(number)
+        code = started[0].wait()
     finally:
         server.stop()
     return code if code >= 0 else 128 - code

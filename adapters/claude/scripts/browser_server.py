@@ -12,7 +12,8 @@ profile.json; this file names no tool. It:
 - downloads the browsers the profile names for this system with the tool's own command, only when every address the
   tool's dry run prints starts with one of the profile's sources;
 - starts the server under sandbox-exec, with adapters/claude/browser-server.sb, at 127.0.0.1 and a new random path, in a
-  process group of its own, and records its process id, so that the next start stops one left over (ADR 0135).
+  process group of its own, with a home and a temporary folder of the session's own (runs/<the script's process id>/),
+  so that the next start stops what a killed script left, its browsers included, and no other session's (ADR 0135).
 
 The session gets the profile's variables (the address), and KEYTURN_BROWSER_SERVER (`<package>@<version>`) and
 KEYTURN_BROWSER_ADDRESS (`127.0.0.1:<port>`), which check_settings.py reports on.
@@ -46,6 +47,7 @@ REGISTRIES = {"npm": "https://registry.npmjs.org/"}
 SERVER_VARIABLE = "KEYTURN_BROWSER_SERVER"
 ADDRESS_VARIABLE = "KEYTURN_BROWSER_ADDRESS"
 NAME_RE = re.compile(r"(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
+INTEGRITY_RE = re.compile(r"sha512-[A-Za-z0-9+/]{86}==")  # nothing else is shown in the question
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?")
 FIELDS = {"registry", "package", "runtime", "cli", "browsers", "dry_run", "install", "sources", "browsers_variable", "serve",
           "ready", "session_env"}
@@ -134,7 +136,7 @@ def locked(root: Path, folder: str, spec: dict) -> tuple[str, str] | None:
         return None
     version, integrity = entry.get("version"), entry.get("integrity")
     if not (isinstance(version, str) and VERSION_RE.fullmatch(version) and isinstance(integrity, str)
-            and integrity.startswith("sha512-")):
+            and INTEGRITY_RE.fullmatch(integrity)):
         return None
     return version, integrity
 
@@ -194,7 +196,8 @@ def unpack(data: bytes, target: Path) -> None:
     """Unpack an npm tarball's `package/` folder into target: regular files and folders only, nothing outside it."""
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         for member in archive.getmembers():
-            name = member.name.lstrip("./")
+            name = member.name
+            name = name[2:] if name.startswith("./") else name
             if not name.startswith("package/") or name == "package/":
                 continue
             relative = Path(name[len("package/"):])
@@ -234,39 +237,53 @@ def install(folder: Path, tool: dict, get: Callable[[str], bytes] = fetch) -> Pa
     return package
 
 
-def runtime_folder(runtime: str) -> tuple[Path, Path]:
-    """The runtime's program, resolved, and the folder it is installed in (the parent of its bin folder)."""
+def runtime_folder(runtime: str, home: Path) -> tuple[Path, Path]:
+    """The runtime's program, resolved, and the folder it is installed in (the parent of its bin folder), which the
+    server may read. Never the home folder or a folder above it, which would open the whole home folder."""
     found = shutil.which(runtime)
     if found is None:
         raise Problem("browser_runtime", runtime=runtime)
     program = Path(found).resolve()
-    return program, program.parent.parent
+    folder = program.parent.parent
+    if folder == home.resolve() or folder in home.resolve().parents:
+        raise Problem("browser_runtime_folder", runtime=runtime, folder=folder)
+    return program, folder
 
 
-def server_env(folder: Path, program: Path, spec: dict) -> dict[str, str]:
-    """The only environment the tool gets: no variable of the person's, so no download host or proxy of theirs."""
-    home, temp = folder / "home", folder / "tmp"
+def server_env(folder: Path, run: Path, program: Path, spec: dict) -> dict[str, str]:
+    """The only environment the tool gets: no variable of the person's, so no download host or proxy of theirs. Home and
+    temporary folders are the session's own (run), so that its browsers can be told apart from another session's."""
+    home, temp = run / "home", run / "tmp"
     for path in (home, temp, folder / "browsers"):
         path.mkdir(parents=True, exist_ok=True)
     return {"PATH": f"{program.parent}:/usr/bin:/bin", "HOME": str(home), "CFFIXED_USER_HOME": str(home),
             "TMPDIR": str(temp), spec["browsers_variable"]: str(folder / "browsers")}
 
 
-def download_browsers(folder: Path, package: Path, program: Path, spec: dict, system: str,
-                      run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[str]:
-    """Download the browsers the profile names for this system, each only from its sources. Returns their names."""
-    env = server_env(folder, program, spec)
+def download_browsers(folder: Path, run: Path, package: Path, program: Path, spec: dict, system: str,
+                      runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[str]:
+    """Download the browsers the profile names for this system, each only from its sources. Returns their names.
+    It runs the tool outside any sandbox: the tool's folder is one no sandboxed process can write (browser-server.sb)."""
+    env = server_env(folder, run, program, spec)
     names = []
     for browser in spec["browsers"].get(system, []):
         command = [str(program), str(package / spec["cli"])]
-        dry = run(command + spec["dry_run"] + browser, capture_output=True, text=True, env=env, cwd=folder, timeout=300)
+        try:
+            dry = runner(command + spec["dry_run"] + browser, capture_output=True, text=True, env=env, cwd=run,
+                         timeout=300)
+        except (OSError, subprocess.SubprocessError):
+            raise Problem("browser_dry_run", browser=" ".join(browser)) from None
         addresses = re.findall(r"https?://\S+", dry.stdout)
         if dry.returncode != 0 or not addresses:
             raise Problem("browser_dry_run", browser=" ".join(browser))
         stray = [address for address in addresses if not any(address.startswith(s) for s in spec["sources"])]
         if stray:
             raise Problem("browser_source", browser=" ".join(browser), address=stray[0])
-        done = run(command + spec["install"] + browser, capture_output=True, text=True, env=env, cwd=folder, timeout=1800)
+        try:
+            done = runner(command + spec["install"] + browser, capture_output=True, text=True, env=env, cwd=run,
+                          timeout=1800)
+        except (OSError, subprocess.SubprocessError):
+            raise Problem("browser_install", browser=" ".join(browser)) from None
         if done.returncode != 0:
             raise Problem("browser_install", browser=" ".join(browser))
         names.append(" ".join(browser))
@@ -311,93 +328,136 @@ def alive(pid: int) -> bool:
     return True
 
 
+def processes_with(text: str) -> list[int]:
+    """The processes whose command line holds text (a session's own folder), but this one."""
+    shown = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
+    found = []
+    for line in shown.stdout.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if pid.isdigit() and int(pid) != os.getpid() and text in command:
+            found.append(int(pid))
+    return found
+
+
 def stop_group(pid: int, wait: float = 10.0) -> None:
-    """Stop the process group the server leads: SIGTERM, then SIGKILL after `wait` seconds."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(pid, sig)
-        except (ProcessLookupError, PermissionError):
-            return
-        deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
-            try:
-                done, _ = os.waitpid(pid, os.WNOHANG)
-            except ChildProcessError:
-                done = pid if not alive(pid) else 0
-            if done:
-                return
-            time.sleep(0.1)
-
-
-def stop_left_over(folder: Path) -> None:
-    """Stop a server an earlier session left, when the script was killed before it could (its process id file)."""
-    record = folder / "server.pid"
+    """Stop the process group the server leads: SIGTERM, then, after the leader exits or `wait` seconds, SIGKILL to
+    whatever is left in the group."""
     try:
-        pid = int(record.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
         return
-    shown = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
-    if shown.returncode == 0 and str(folder) in shown.stdout:
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        try:
+            done, _ = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            done = pid if not alive(pid) else 0
+        if done:
+            break
+        time.sleep(0.1)
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def stop_run(run: Path) -> bool:
+    """Stop a session's server and every process started from its folder (its browsers, which may lead groups of their
+    own). True when none is left, and the folder is removed then."""
+    try:
+        pid = int((run / "server.pid").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        pid = 0
+    if pid and str(run.parent.parent) in _command(pid):
         stop_group(pid)
-    record.unlink(missing_ok=True)
+    for other in processes_with(str(run)):
+        try:
+            os.kill(other, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    time.sleep(0.2)
+    left = processes_with(str(run)) + ([pid] if pid and alive(pid) and str(run.parent.parent) in _command(pid) else [])
+    if not left:
+        shutil.rmtree(run, ignore_errors=True)
+    return not left
+
+
+def _command(pid: int) -> str:
+    shown = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return shown.stdout if shown.returncode == 0 else ""
+
+
+def stop_left_over(keyturn: Path, key: str) -> None:
+    """Stop the servers earlier sessions of the project left, when their script was killed before it could, at any
+    version: a session's folder whose script (its name) no longer runs. A running session's server is left alone."""
+    for run in sorted((keyturn / "browsers" / key).glob("*/runs/*")):
+        if run.is_dir() and run.name.isdigit() and not alive(int(run.name)):
+            stop_run(run)
 
 
 class Server:
-    """A running server: its process, and what the session's environment gets."""
+    """A running server: its process, its session's folder, and what the session's environment gets."""
 
-    def __init__(self, process: subprocess.Popen, folder: Path, env: dict[str, str]):
-        self.process, self.folder, self.env = process, folder, env
+    def __init__(self, process: subprocess.Popen, run: Path, env: dict[str, str]):
+        self.process, self.run, self.env = process, run, env
 
     def stop(self) -> None:
         if self.process.poll() is None:
             stop_group(self.process.pid)
-        (self.folder / "server.pid").unlink(missing_ok=True)
+        stop_run(self.run)  # its browsers too; the folder is kept for the next start when one is left
 
 
-def start(folder: Path, package: Path, program: Path, runtime: Path, tool: dict, root: Path, keyturn: Path,
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+
+def start(folder: Path, run: Path, package: Path, program: Path, runtime: Path, tool: dict, root: Path, keyturn: Path,
           hidden: list[Path], home: Path) -> Server:
     """Start the server under sandbox-exec, and wait for the line that says it listens (ADR 0135)."""
     spec = tool["spec"]
-    profile = folder / "browser-server.sb"
+    profile = run / "browser-server.sb"
     above = folders_above(home, [folder, runtime])
     profile.write_text(sandbox_profile(hidden, above), encoding="utf-8")
     port, secret = str(free_port()), secrets.token_urlsafe(24)
     values = {"port": port, "secret": secret}
-    parameters = {"HOME_FOLDER": home, "RUNTIME": runtime, "SERVER": folder, "PROJECT": root, "KEYTURN": keyturn}
+    parameters = {"HOME_FOLDER": home, "RUNTIME": runtime, "SERVER": folder, "TOOL": folder / "tool",
+                  "BROWSERS": folder / "browsers", "PROJECT": root, "KEYTURN": keyturn}
     parameters |= {f"HIDDEN_{n}": path for n, path in enumerate(hidden)}
     parameters |= {f"ABOVE_{n}": path for n, path in enumerate(above)}
-    command = ["/usr/bin/sandbox-exec", "-f", str(profile)]
+    command = [SANDBOX_EXEC, "-f", str(profile)]
     for name, value in parameters.items():
         command += ["-D", f"{name}={Path(value).resolve()}"]
     command += [str(program), str(package / spec["cli"]), *fill(spec["serve"], values)]
-    log_path = folder / "server.log"
+    log_path = run / "server.log"
     with open(log_path, "w", encoding="utf-8") as log:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                   env=server_env(folder, program, spec), cwd=folder, start_new_session=True)
-    (folder / "server.pid").write_text(f"{process.pid}\n", encoding="utf-8")
-    server = Server(process, folder, {})
-    deadline = time.monotonic() + READY_SECONDS
-    while time.monotonic() < deadline and process.poll() is None:
-        if spec["ready"] in log_path.read_text(encoding="utf-8", errors="replace"):
-            break
-        time.sleep(0.2)
-    else:
+                                   env=server_env(folder, run, program, spec), cwd=run, start_new_session=True)
+    server = Server(process, run, {})
+    try:
+        (run / "server.pid").write_text(f"{process.pid}\n", encoding="utf-8")
+        deadline = time.monotonic() + READY_SECONDS
+        while time.monotonic() < deadline and process.poll() is None:
+            if spec["ready"] in log_path.read_text(encoding="utf-8", errors="replace"):
+                break
+            time.sleep(0.2)
+        else:
+            raise Problem("browser_start", log=log_path)
+        server.env = {name: value.format(**values) for name, value in spec["session_env"].items()}
+    except BaseException:
         server.stop()
-        raise Problem("browser_start", log=log_path)
-    server.env = {name: value.format(**values) for name, value in spec["session_env"].items()}
+        raise
     server.env[SERVER_VARIABLE] = f"{tool['package']}@{tool['version']}"
     server.env[ADDRESS_VARIABLE] = f"127.0.0.1:{port}"
     return server
 
 
-def hidden_outside(home: Path, deny_read: list[str]) -> list[Path]:
-    """The credential locations of ADR 0136 outside the home folder (the profile denies the whole home folder)."""
+def hidden_paths(home: Path, deny_read: list[str]) -> list[Path]:
+    """Every credential location of ADR 0136, as the sandbox's denyRead names them. Those in the home folder too: the
+    runtime's folder, which the profile opens after denying the home folder, may hold one."""
     found = []
     for entry in deny_read:
-        path = Path(entry) if not entry.startswith("~/") else home / entry[2:]
-        if not path.is_absolute() or home == path or home in path.parents:
-            continue
-        found.append(path)
+        path = home / entry[2:] if entry.startswith("~/") else Path(entry)
+        if path.is_absolute() and path not in found:
+            found.append(path)
     return found
 
 
@@ -405,6 +465,7 @@ def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool,
             say: Callable[..., str], deny_read: list[str], notice: Callable[[str], None]) -> Server | None:
     """Start the project's browser server, or say why none starts and return None (ADR 0135)."""
     try:
+        stop_left_over(keyturn, key)
         tool = wanted(root)
     except Problem as problem:
         notice(say(problem.key, **problem.values))
@@ -418,16 +479,19 @@ def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool,
         notice(say("browser_declined", package=tool["package"], version=tool["version"]))
         return None
     folder = server_folder(keyturn, key, tool)
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    stop_left_over(folder)
+    run = folder / "runs" / str(os.getpid())  # this session's own, named by the script's process id
     try:
+        run.mkdir(mode=0o700, parents=True, exist_ok=True)
         package = install(folder, tool)
-        program, runtime = runtime_folder(tool["spec"]["runtime"])
-        names = download_browsers(folder, package, program, tool["spec"], platform.system())
-        server = start(folder, package, program, runtime, tool, root, keyturn, hidden_outside(Path.home(), deny_read),
+        program, runtime = runtime_folder(tool["spec"]["runtime"], Path.home())
+        names = download_browsers(folder, run, package, program, tool["spec"], platform.system())
+        server = start(folder, run, package, program, runtime, tool, root, keyturn, hidden_paths(Path.home(), deny_read),
                        Path.home())
     except Problem as problem:
         notice(say(problem.key, **problem.values))
+        return None
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
+        notice(say("browser_failed", error=f"{type(error).__name__}: {error}"))
         return None
     notice(say("browser_started", package=tool["package"], version=tool["version"], browsers=", ".join(names)))
     return server

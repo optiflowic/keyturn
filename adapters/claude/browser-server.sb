@@ -1,6 +1,6 @@
 ;; The sandbox the browser server runs in on macOS, outside Claude Code's sandbox (ADR 0135).
 ;; start_session.py runs it as: sandbox-exec -f <this file, filled in> -D HOME_FOLDER=... -D RUNTIME=... -D SERVER=...
-;;   -D PROJECT=... -D KEYTURN=... -D HIDDEN_<n>=... -D ABOVE_<n>=... <the server's command>
+;;   -D TOOL=... -D BROWSERS=... -D PROJECT=... -D KEYTURN=... -D HIDDEN_<n>=... -D ABOVE_<n>=... <the server's command>
 ;; It fills in the two marked lines below: one rule for each HIDDEN_<n>, and one for each ABOVE_<n>.
 ;; In this language a later rule wins over an earlier one, so the order below matters.
 (version 1)
@@ -24,6 +24,9 @@
 
 ;; The server's own folder: the tool, the browsers, and the server's own home and temporary folders.
 (allow file-read* file-write* (subpath (param "SERVER")))
+
+;; But never writing the tool or the browsers: the start script runs the tool outside any sandbox to download them.
+(deny file-write* (subpath (param "TOOL")) (subpath (param "BROWSERS")))
 
 ;; No connection but to the machine itself: no other host, and no local socket file (such as Docker's).
 (deny network-outbound)

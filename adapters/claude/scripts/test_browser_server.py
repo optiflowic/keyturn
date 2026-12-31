@@ -60,7 +60,7 @@ class BrowserServerTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "files")
 
-    def lock(self, version: str = "1.65.1", integrity: str = "sha512-abc") -> dict:
+    def lock(self, version: str = "1.65.1", integrity: str = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==") -> dict:
         return {"packages": {"node_modules/playwright-core": {"version": version, "integrity": integrity}}}
 
     def test_the_react_spa_profile_s_field_is_valid_and_a_bad_one_is_not(self):
@@ -76,15 +76,19 @@ class BrowserServerTest(unittest.TestCase):
         self.commit({"web/package-lock.json": self.lock()})
         tool = browser_server.wanted(self.root)
         assert tool is not None
-        self.assertEqual((tool["package"], tool["version"], tool["integrity"]), ("playwright-core", "1.65.1", "sha512-abc"))
+        self.assertEqual((tool["package"], tool["version"], tool["integrity"]), ("playwright-core", "1.65.1", "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="))
         (self.root / "web" / "package-lock.json").write_text(json.dumps(self.lock("9.9.9")), encoding="utf-8")
         self.assertEqual((browser_server.wanted(self.root) or {}).get("version"), "1.65.1")  # the working tree is not read
         self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"},
                                                         {"path": "admin", "profile": "react-spa"}]},
-                     "admin/package-lock.json": self.lock("1.66.0", "sha512-def")})
+                     "admin/package-lock.json": self.lock("1.66.0", "sha512-" + "B" * 86 + "==")})
         with self.assertRaises(browser_server.Problem) as caught:
             browser_server.wanted(self.root)
         self.assertEqual(caught.exception.key, "browser_versions")
+        self.assertTrue(browser_server.report(self.root).startswith("browser server: none (the parts' lock files"))
+        self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"}]},
+                     "web/package-lock.json": self.lock(integrity="sha512-abc\n\u001b[2Jyes")})
+        self.assertIsNone(browser_server.wanted(self.root))  # a hash that could rewrite the question is not one
         self.commit({"keyturn/config.json": {"parts": [{"path": "api", "profile": "go"}]}})
         self.assertIsNone(browser_server.wanted(self.root))  # a profile without the field
 
@@ -142,15 +146,16 @@ class BrowserServerTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, out, "")
 
         folder, program = self.temp / "server", Path("/usr/bin/node")
-        names = browser_server.download_browsers(folder, folder / "tool", program, SPEC, "Darwin", run)
+        run_folder = folder / "runs" / "1"
+        names = browser_server.download_browsers(folder, run_folder, folder / "tool", program, SPEC, "Darwin", run)
         self.assertEqual(names, ["chromium --only-shell"])
         self.assertEqual([command[2:] for command, _ in calls],
                          [["install", "--dry-run", "chromium", "--only-shell"], ["install", "chromium", "--only-shell"]])
         env = calls[0][1]
         self.assertEqual(env["PLAYWRIGHT_BROWSERS_PATH"], str(folder / "browsers"))
-        self.assertEqual((env["HOME"], env["CFFIXED_USER_HOME"]), (str(folder / "home"),) * 2)
+        self.assertEqual((env["HOME"], env["CFFIXED_USER_HOME"]), (str(run_folder / "home"),) * 2)
         self.assertNotIn("PLAYWRIGHT_DOWNLOAD_HOST", env)
-        self.assertEqual(browser_server.download_browsers(folder, folder, program, SPEC, "Linux", run), [])
+        self.assertEqual(browser_server.download_browsers(folder, run_folder, folder, program, SPEC, "Linux", run), [])
 
         def stray(command, **kwargs):
             out = "Download url: https://cdn.playwright.dev/a.zip\nDownload fallback 1: https://evil.example.com/a.zip\n"
@@ -158,7 +163,7 @@ class BrowserServerTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, out, "")
 
         with self.assertRaises(browser_server.Problem) as caught:
-            browser_server.download_browsers(folder, folder, program, SPEC, "Darwin", stray)
+            browser_server.download_browsers(folder, run_folder, folder, program, SPEC, "Darwin", stray)
         self.assertEqual(caught.exception.values["address"], "https://evil.example.com/a.zip")
 
     def test_the_sandbox_profile_is_filled_in_and_hides_what_lies_outside_the_home_folder(self):
@@ -170,25 +175,77 @@ class BrowserServerTest(unittest.TestCase):
         self.assertNotIn("@", profile)
         self.assertIn('(deny file-read* file-write* (subpath (param "HIDDEN_0")))', profile)
         self.assertIn('(allow file-read-metadata (literal (param "ABOVE_3")))', profile)
+        self.assertLess(profile.index('(subpath (param "RUNTIME"))'), profile.index("HIDDEN_0"))
         self.assertLess(profile.index("HIDDEN_0"), profile.index('(subpath (param "SERVER"))'))
-        self.assertEqual(browser_server.hidden_outside(home, ["~/.aws", "/etc/secret", str(home / "x")]),
-                         [Path("/etc/secret")])
+        self.assertLess(profile.index('(subpath (param "SERVER"))'), profile.index('(deny file-write* (subpath (param "TOOL"))'))
+        self.assertEqual(browser_server.hidden_paths(home, ["~/.aws", "/etc/secret", "relative"]),
+                         [home / ".aws", Path("/etc/secret")])
 
-    def test_a_server_left_by_a_killed_script_is_stopped_and_another_process_is_not(self):
+    def test_a_runtime_in_the_home_folder_itself_or_above_it_is_refused(self):
+        home = self.temp / "home"
+        for program in (home / "bin" / "node", self.temp / "node"):
+            program.parent.mkdir(parents=True, exist_ok=True)
+            program.write_text("#!/bin/sh\n")
+            program.chmod(0o755)
+            with self.subTest(program=program), mock.patch.object(browser_server.shutil, "which", return_value=str(program)):
+                with self.assertRaises(browser_server.Problem) as caught:
+                    browser_server.runtime_folder("node", home)
+                self.assertEqual(caught.exception.key, "browser_runtime_folder")
+        program = home / ".local" / "node" / "bin" / "node"
+        program.parent.mkdir(parents=True)
+        program.write_text("")
+        with mock.patch.object(browser_server.shutil, "which", return_value=str(program)):
+            self.assertEqual(browser_server.runtime_folder("node", home)[1], (home / ".local" / "node").resolve())
+
+    def test_start_waits_for_the_server_and_stopping_leaves_no_process_of_its_folder(self):
         folder = self.temp / "server"
-        folder.mkdir()
-        left = subprocess.Popen(["sh", "-c", f"sleep 60; : {folder}"], start_new_session=True)
-        other = subprocess.Popen(["sleep", "60"], start_new_session=True)
-        self.addCleanup(other.kill)
-        self.addCleanup(left.kill)
-        (folder / "server.pid").write_text(f"{left.pid}\n")
-        browser_server.stop_left_over(folder)
-        self.assertIsNotNone(left.poll())
-        self.assertFalse((folder / "server.pid").exists())
-        (folder / "server.pid").write_text(f"{other.pid}\n")
-        browser_server.stop_left_over(folder)
+        run = folder / "runs" / str(os.getpid())
+        run.mkdir(parents=True)
+        package = folder / "tool" / "fake"
+        package.mkdir(parents=True)
+        # A stand-in for the server: says it listens, and starts a child in a process group of its own, as a browser.
+        (package / "cli.js").write_text(
+            "import os, subprocess, sys, time\n"
+            "subprocess.Popen(['sh', '-c', 'sleep 60; :', os.environ['TMPDIR']], start_new_session=True)\n"
+            "print('Listening on ' + sys.argv[-1], flush=True)\ntime.sleep(60)\n")
+        fake = self.temp / "sandbox-exec"
+        fake.write_text('#!/bin/sh\nwhile [ "$1" = -f ] || [ "$1" = -D ]; do shift 2; done\nexec "$@"\n')
+        fake.chmod(0o755)
+        tool = {"package": "fake", "version": "1.0.0", "spec": {**SPEC, "serve": ["{port}", "/{secret}"]}}
+        with mock.patch.object(browser_server, "SANDBOX_EXEC", str(fake)):
+            server = browser_server.start(folder, run, package, Path(sys.executable), self.temp, tool, self.root,
+                                          self.temp / "keyturn", [], self.temp / "home")
+        self.addCleanup(server.stop)
+        self.assertTrue(server.env["PW_TEST_CONNECT_WS_ENDPOINT"].startswith("ws://127.0.0.1:"))
+        self.assertEqual(server.env["KEYTURN_BROWSER_SERVER"], "fake@1.0.0")
+        time.sleep(0.3)
+        self.assertTrue(browser_server.processes_with(str(run)))
+        server.stop()
+        self.assertEqual(browser_server.processes_with(str(run)), [])
+        self.assertFalse(run.exists())
+
+        (package / "cli.js").write_text("raise SystemExit(1)\n")
+        run.mkdir(parents=True)
+        with mock.patch.object(browser_server, "SANDBOX_EXEC", str(fake)), self.assertRaises(browser_server.Problem) as caught:
+            browser_server.start(folder, run, package, Path(sys.executable), self.temp, tool, self.root,
+                                 self.temp / "keyturn", [], self.temp / "home")
+        self.assertEqual(caught.exception.key, "browser_start")
+
+    def test_a_server_left_by_a_killed_script_is_stopped_and_a_running_session_s_is_not(self):
+        keyturn = self.temp / "keyturn"
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        runs = {name: keyturn / "browsers" / "key" / "tool@1.0.0" / "runs" / name for name in (str(dead.pid), str(os.getpid()))}
+        sleepers = {}
+        for name, run in runs.items():
+            run.mkdir(parents=True)
+            sleepers[name] = subprocess.Popen(["sh", "-c", "sleep 60; :", str(run)], start_new_session=True)
+            self.addCleanup(sleepers[name].kill)
+        browser_server.stop_left_over(keyturn, "key")
         time.sleep(0.2)
-        self.assertIsNone(other.poll())
+        self.assertIsNotNone(sleepers[str(dead.pid)].poll())
+        self.assertFalse(runs[str(dead.pid)].exists())
+        self.assertIsNone(sleepers[str(os.getpid())].poll())  # this process stands for a session that still runs
 
     def test_the_report_compares_the_session_s_server_with_the_lock_file(self):
         self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"}]},

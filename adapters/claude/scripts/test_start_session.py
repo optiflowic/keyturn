@@ -295,6 +295,19 @@ class StartSessionTest(unittest.TestCase):
                 self.assertRaises(start_session.Stop):
             start_session.prepare(self.root, False)
 
+    def test_only_a_host_marked_right_after_its_name_is_open_to_anyone(self):
+        text = ("## Network hosts\n\n- `a.example.com`: says (open to anyone) later\n- `b.example.com` (open to anyone): x\n"
+                "\n## Other\n\n- `c.example.com` (open to anyone): not in the section\n")
+        self.assertEqual(check_settings.readme_open_hosts(text), ["b.example.com"])
+
+    def test_a_claude_stopped_by_a_signal_gives_128_plus_its_number(self):
+        server = mock.Mock()
+        with mock.patch.object(start_session.signal, "signal"):
+            code = start_session.run_claude([sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"],
+                                            server)
+        self.assertEqual(code, 128 + 15)
+        server.stop.assert_called_once()
+
     def test_readme_hosts_reads_only_its_section(self):
         text = "## Tools\n\n- `npm`: x\n\n## Network hosts\n\n- `registry.npmjs.org`: npm\n- `not a host`: x\n\n## Other\n\n- `b.example.com`\n"
         self.assertEqual(check_settings.readme_hosts(text), ["registry.npmjs.org"])
