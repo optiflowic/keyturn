@@ -22,6 +22,7 @@ KEYTURN_BROWSER_ADDRESS (`127.0.0.1:<port>`), which check_settings.py reports on
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import io
 import json
@@ -246,7 +247,8 @@ def install(folder: Path, tool: dict, get: Callable[[str], bytes] = fetch) -> Pa
 TEMPORARY = (Path("/tmp"), Path("/private/tmp"), Path("/var/folders"), Path("/private/var/folders"))
 
 
-def runtime_folder(runtime: str, home: Path, root: Path | None = None) -> tuple[Path, Path]:
+def runtime_folder(runtime: str, home: Path, root: Path | None = None,
+                   writable: list[Path] | None = None) -> tuple[Path, Path]:
     """The runtime's program, resolved, and the folder it is installed in (the parent of its bin folder), which the
     server may read. Never the home folder or a folder above it, which would open the whole home folder."""
     found = shutil.which(runtime)
@@ -257,8 +259,9 @@ def runtime_folder(runtime: str, home: Path, root: Path | None = None) -> tuple[
     if folder == home.resolve() or folder in home.resolve().parents:
         raise Problem("browser_runtime_folder", runtime=runtime, folder=folder)
     # It runs outside every sandbox: never one the agents' commands could have written (the project, a temporary folder).
-    writable = ([root.resolve()] if root else []) + [path.resolve() for path in TEMPORARY if path.exists()]
-    if any(program == path or path in program.parents for path in writable):
+    places = ([root.resolve()] if root else []) + [path.resolve() for path in TEMPORARY if path.exists()]
+    places += [path.resolve() for path in writable or []]
+    if any(program == path or path in program.parents for path in places):
         raise Problem("browser_runtime_place", runtime=runtime, program=program)
     return program, folder
 
@@ -380,10 +383,12 @@ def stop_run(run: Path) -> bool:
     """Stop a session's server and every process started from its folder (its browsers, which may lead groups of their
     own). True when none is left, and the folder is removed then."""
     try:
-        pid = int((run / "server.pid").read_text(encoding="utf-8").strip())
+        pid_text, _, started = (run / "server.pid").read_text(encoding="utf-8").strip().partition(" ")
+        pid = int(pid_text)
     except (OSError, ValueError):
-        pid = 0
-    if pid and str(run.parent.parent) in _command(pid):
+        pid, started = 0, ""
+    same = bool(pid) and str(run.parent.parent) in _command(pid) and started == start_time(pid)
+    if same:
         stop_group(pid)
     for other in processes_with(str(run)):
         try:
@@ -391,10 +396,16 @@ def stop_run(run: Path) -> bool:
         except (ProcessLookupError, PermissionError):
             pass
     time.sleep(0.2)
-    left = processes_with(str(run)) + ([pid] if pid and alive(pid) and str(run.parent.parent) in _command(pid) else [])
+    left = processes_with(str(run)) + ([pid] if same and alive(pid) and started == start_time(pid) else [])
     if not left:
         shutil.rmtree(run, ignore_errors=True)
     return not left
+
+
+def start_time(pid: int) -> str:
+    """When the process started, as ps gives it: with its process id, it names one process, never a later one."""
+    shown = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    return " ".join(shown.stdout.split()) if shown.returncode == 0 else ""
 
 
 def _command(pid: int) -> str:
@@ -448,14 +459,16 @@ def start(folder: Path, run: Path, package: Path, program: Path, runtime: Path, 
                                    env=server_env(folder, run, program, spec), cwd=run, start_new_session=True)
     server = Server(process, run, {})
     try:
-        (run / "server.pid").write_text(f"{process.pid}\n", encoding="utf-8")
+        (run / "server.pid").write_text(f"{process.pid} {start_time(process.pid)}\n", encoding="utf-8")
         deadline = time.monotonic() + READY_SECONDS
         while time.monotonic() < deadline and process.poll() is None:
             if spec["ready"] in log_path.read_text(encoding="utf-8", errors="replace"):
                 break
             time.sleep(0.2)
         else:
-            raise Problem("browser_start", log=log_path)
+            kept = folder / "last-failed-start.log"  # the run's folder is removed when it stops
+            shutil.copyfile(log_path, kept)
+            raise Problem("browser_start", log=kept)
         server.env = {name: value.format(**values) for name, value in spec["session_env"].items()}
     except BaseException:
         server.stop()
@@ -477,8 +490,10 @@ def hidden_paths(home: Path, deny_read: list[str]) -> list[Path]:
 
 
 def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool, ask: Callable[[str], bool],
-            say: Callable[..., str], deny_read: list[str], notice: Callable[[str], None]) -> Server | None:
-    """Start the project's browser server, or say why none starts and return None (ADR 0135)."""
+            say: Callable[..., str], deny_read: list[str], notice: Callable[[str], None],
+            writable: list[Path] | None = None) -> Server | None:
+    """Start the project's browser server, or say why none starts and return None (ADR 0135). writable: the folders the
+    session's sandboxed commands may write, besides the project and the temporary folders, where no runtime may be."""
     try:
         stop_left_over(keyturn, key)
         tool = wanted(root)
@@ -499,9 +514,11 @@ def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool,
         if run.exists():
             shutil.rmtree(run)  # never reused: anything there was left, or put there, by someone else
         run.mkdir(mode=0o700, parents=True)
-        package = install(folder, tool)
-        program, runtime = runtime_folder(tool["spec"]["runtime"], Path.home(), root)
-        names = download_browsers(folder, run, package, program, tool["spec"], platform.system())
+        program, runtime = runtime_folder(tool["spec"]["runtime"], Path.home(), root, writable)
+        with open(folder / ".install.lock", "w", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # one session at a time installs into the shared tool folder
+            package = install(folder, tool)
+            names = download_browsers(folder, run, package, program, tool["spec"], platform.system())
         server = start(folder, run, package, program, runtime, tool, root, keyturn, hidden_paths(Path.home(), deny_read),
                        Path.home())
     except Problem as problem:

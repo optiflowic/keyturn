@@ -245,6 +245,12 @@ class BrowserServerTest(unittest.TestCase):
             browser_server.start(folder, run, package, Path(sys.executable), self.temp, tool, self.root,
                                  self.temp / "keyturn", [], self.temp / "home")
         self.assertEqual(caught.exception.key, "browser_start")
+        self.assertTrue(Path(str(caught.exception.values["log"])).is_file())  # kept after the run's folder is removed
+        with mock.patch.dict(os.environ, {}), mock.patch.object(browser_server.platform, "system", return_value="Linux"):
+            os.environ.pop("KEYTURN_BROWSER_SERVER", None)
+            self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"}]},
+                         "web/package-lock.json": self.lock()})
+            self.assertIn("not tried yet", browser_server.report(self.root))
 
     def test_a_server_left_by_a_killed_script_is_stopped_and_a_running_session_s_is_not(self):
         keyturn = self.temp / "keyturn"
@@ -284,7 +290,8 @@ class BrowserServerTest(unittest.TestCase):
                  ({"KEYTURN_BROWSER_SERVER": "playwright-core@1.65.1", "KEYTURN_BROWSER_ADDRESS": address},
                   "playwright-core@1.65.1, at the lock file's version")]
         for env, expected in cases:
-            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(browser_server.platform, "system", return_value="Darwin"):
                 if not env:
                     os.environ.pop("KEYTURN_BROWSER_SERVER", None)
                 self.assertEqual(browser_server.report(self.root), f"browser server: {expected}")

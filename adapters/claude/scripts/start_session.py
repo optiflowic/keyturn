@@ -402,7 +402,11 @@ def notice(line: str) -> None:
 def start_browsers(root: Path, key: str, sandbox: dict, settings: dict, ask_again: bool) -> browser_server.Server | None:
     """The browser server, when a part's lock file names a browser tool and the maintainer approves it (ADR 0135)."""
     deny_read = [str(path) for path in check_settings.list_at(settings, ("sandbox", "filesystem", "denyRead"))]
-    server = browser_server.prepare(root, keyturn_folder(), key, sandbox, ask_again, ask, say, deny_read, notice)
+    writable = [Path(str(path)) for path in check_settings.list_at(settings, ("sandbox", "filesystem", "allowWrite"))]
+    writable += [Path(os.environ["TMPDIR"])] if os.environ.get("TMPDIR") else []
+    writable += [check_settings.expand(path, Path.home(), root) for path in check_settings.TOOL_WRITABLE]
+    server = browser_server.prepare(root, keyturn_folder(), key, sandbox, ask_again, ask, say, deny_read, notice,
+                                    writable)
     if server is not None:
         settings.setdefault("env", {}).update(server.env)
     return server
@@ -454,9 +458,17 @@ def main(argv: list[str]) -> int:
         declined = check_settings.declined_hosts(root, Path.home())
         if declined:
             notice(say("declined_hosts", hosts=", ".join(declined)))
+        # A signal while the server starts stops it (start() cleans up on any exception) and the script.
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, lambda received, _: sys.exit(128 + received))
         server = start_browsers(root, key, sandbox, settings, args.ask_again)
         try:
-            write_private(sandbox_path, sandbox)
+            # Read the answers again: another session may have changed them while the browsers were downloaded. Only
+            # this one's answer about the browser tool is added.
+            fresh = read_sandbox_file(sandbox_path, root)
+            if "browser_tool" in sandbox:
+                fresh["browser_tool"] = sandbox["browser_tool"]
+            write_private(sandbox_path, fresh)
             write_private(settings_path, settings)
         except BaseException:
             if server is not None:
