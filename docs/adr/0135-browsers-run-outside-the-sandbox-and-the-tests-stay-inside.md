@@ -1,6 +1,6 @@
 # 0135. The browsers QA's tests drive run outside the tool's sandbox, in an OS sandbox of their own, started with the person's session, and the tests stay inside
 
-- Status: accepted
+- Status: accepted; in "The browsers' sandbox", that the profile denies reading the home folder with no exception but the runtime's folder and the server's own superseded by [0145](0145-the-browsers-sandbox-lets-the-server-look-up-the-folders-above-its-own.md) (the folders above them may be looked up, for their metadata only)
 - Date: 2026-12-30
 - Supersedes: in [0069](0069-qa-checks-the-screens-end-to-end-in-a-browser.md), "The browser": that QA downloads the browsers, when the agents run in the sandbox (the script that starts the person's session does, outside it)
 

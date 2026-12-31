@@ -1,6 +1,6 @@
 # 0144. The agents' sandbox allows binding local ports
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-31
 
 ## Context

@@ -1,6 +1,6 @@
 # 0145. The browsers' sandbox lets the server look up the folders above its own, for their metadata only
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-31
 - Supersedes: in [0135](0135-browsers-run-outside-the-sandbox-and-the-tests-stay-inside.md), "The browsers' sandbox": that the profile denies reading the home folder with no exception but the runtime's folder and the server's own
 
