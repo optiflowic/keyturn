@@ -84,6 +84,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "browser_runtime_folder": "no browser server: {runtime} is installed in {folder}, which would open your whole "
                                   "home folder to the server: install it in a folder of its own",
         "browser_failed": "no browser server: {error}",
+        "browser_runtime_place": "no browser server: {runtime} is {program}, in a folder the agents' commands can write: "
+                                 "put an installed one first on PATH",
+        "browser_spec": "no browser server: the {profile} profile's browser_server field is wrong ({problems})",
         "browser_dry_run": "no browser server: the tool's dry run for {browser} failed or printed no address",
         "browser_source": "no browser server: {browser} would come from {address}, which the profile does not name",
         "browser_install": "no browser server: {browser} could not be downloaded",
@@ -146,6 +149,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "browser_runtime_folder": "ブラウザのサーバーはありません。{runtime} が {folder} に入っていて、ホームフォルダー全体を"
                                   "サーバーに開くことになります。専用のフォルダーに入れ直してください",
         "browser_failed": "ブラウザのサーバーはありません（詳しくは英語で）: {error}",
+        "browser_runtime_place": "ブラウザのサーバーはありません。{runtime} が {program} で、エージェントのコマンドが書ける"
+                                 "フォルダーにあります。入れたものを PATH の先頭にしてください",
+        "browser_spec": "ブラウザのサーバーはありません。{profile} の profile の browser_server の欄が違います（{problems}）",
         "browser_dry_run": "ブラウザのサーバーはありません。{browser} の試しのダウンロード（dry run）が失敗したか、アドレス"
                            "を出しませんでした",
         "browser_source": "ブラウザのサーバーはありません。{browser} が、profile にない {address} から来ることになります",

@@ -63,7 +63,7 @@ class Problem(Exception):
 
 
 def spec_problems(spec: object) -> list[str]:
-    """What is wrong with a profile's `browser_server` field (the gate checks it too, with the same rules)."""
+    """What is wrong with a profile's `browser_server` field. The gate checks only that it is an object."""
     if not isinstance(spec, dict):
         return ["must be an object"]
     problems = [f"{key}: unknown field" for key in sorted(set(spec) - FIELDS)]
@@ -114,13 +114,19 @@ def parts(root: Path) -> list[tuple[str, str]]:
 
 
 def profile_spec(name: str) -> dict | None:
-    """A keyturn profile's `browser_server` field, or None. A project's own profiles come with #133 and #134."""
+    """A keyturn profile's `browser_server` field, or None. A project's own profiles come with #133 and #134. A field
+    that is there but wrong is a Problem, so that it is never taken for a profile without one."""
     try:
         data = json.loads((PLUGIN / "profiles" / name / "profile.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     spec = data.get("browser_server") if isinstance(data, dict) else None
-    return spec if spec is not None and not spec_problems(spec) else None
+    if spec is None:
+        return None
+    problems = spec_problems(spec)
+    if problems:
+        raise Problem("browser_spec", profile=name, problems="; ".join(problems))
+    return spec
 
 
 def locked(root: Path, folder: str, spec: dict) -> tuple[str, str] | None:
@@ -237,7 +243,10 @@ def install(folder: Path, tool: dict, get: Callable[[str], bytes] = fetch) -> Pa
     return package
 
 
-def runtime_folder(runtime: str, home: Path) -> tuple[Path, Path]:
+TEMPORARY = (Path("/tmp"), Path("/private/tmp"), Path("/var/folders"), Path("/private/var/folders"))
+
+
+def runtime_folder(runtime: str, home: Path, root: Path | None = None) -> tuple[Path, Path]:
     """The runtime's program, resolved, and the folder it is installed in (the parent of its bin folder), which the
     server may read. Never the home folder or a folder above it, which would open the whole home folder."""
     found = shutil.which(runtime)
@@ -247,6 +256,10 @@ def runtime_folder(runtime: str, home: Path) -> tuple[Path, Path]:
     folder = program.parent.parent
     if folder == home.resolve() or folder in home.resolve().parents:
         raise Problem("browser_runtime_folder", runtime=runtime, folder=folder)
+    # It runs outside every sandbox: never one the agents' commands could have written (the project, a temporary folder).
+    writable = ([root.resolve()] if root else []) + [path.resolve() for path in TEMPORARY if path.exists()]
+    if any(program == path or path in program.parents for path in writable):
+        raise Problem("browser_runtime_place", runtime=runtime, program=program)
     return program, folder
 
 
@@ -329,12 +342,14 @@ def alive(pid: int) -> bool:
 
 
 def processes_with(text: str) -> list[int]:
-    """The processes whose command line holds text (a session's own folder), but this one."""
+    """The processes whose command line holds the folder text, or a path inside it, but this one (runs/12 never matches
+    runs/123)."""
     shown = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
     found = []
     for line in shown.stdout.splitlines():
         pid, _, command = line.strip().partition(" ")
-        if pid.isdigit() and int(pid) != os.getpid() and text in command:
+        if pid.isdigit() and int(pid) != os.getpid() and (text + os.sep in command or command.endswith(text)
+                                                             or text + " " in command):
             found.append(int(pid))
     return found
 
@@ -481,9 +496,11 @@ def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool,
     folder = server_folder(keyturn, key, tool)
     run = folder / "runs" / str(os.getpid())  # this session's own, named by the script's process id
     try:
-        run.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if run.exists():
+            shutil.rmtree(run)  # never reused: anything there was left, or put there, by someone else
+        run.mkdir(mode=0o700, parents=True)
         package = install(folder, tool)
-        program, runtime = runtime_folder(tool["spec"]["runtime"], Path.home())
+        program, runtime = runtime_folder(tool["spec"]["runtime"], Path.home(), root)
         names = download_browsers(folder, run, package, program, tool["spec"], platform.system())
         server = start(folder, run, package, program, runtime, tool, root, keyturn, hidden_paths(Path.home(), deny_read),
                        Path.home())
@@ -511,7 +528,11 @@ def report(root: Path) -> str:
     try:
         tool = wanted(root)
     except Problem as problem:
+        if problem.key == "browser_spec":
+            return f"browser server: none (the {problem.values['profile']} profile's browser_server is wrong: {problem.values['problems']})"
         return f"browser server: none (the parts' lock files name different versions: {problem.values['versions']})"
+    if tool is not None and platform.system() != "Darwin" and not os.environ.get(SERVER_VARIABLE):
+        return "browser server: none (on this system, the browsers' own sandbox is not tried yet, ADR 0135)"
     running = os.environ.get(SERVER_VARIABLE, "")
     address = os.environ.get(ADDRESS_VARIABLE, "")
     if tool is None:

@@ -41,6 +41,10 @@ def say(key: str, **values: object) -> str:
     return key + (" " + json.dumps(values, default=str, sort_keys=True) if values else "")
 
 
+def alive_pid(pid: int) -> bool:
+    return browser_server.alive(pid)
+
+
 class BrowserServerTest(unittest.TestCase):
     def setUp(self):
         self.temp = Path(tempfile.mkdtemp())
@@ -86,6 +90,13 @@ class BrowserServerTest(unittest.TestCase):
             browser_server.wanted(self.root)
         self.assertEqual(caught.exception.key, "browser_versions")
         self.assertTrue(browser_server.report(self.root).startswith("browser server: none (the parts' lock files"))
+        spec_path = browser_server.PLUGIN / "profiles" / "react-spa" / "profile.json"
+        broken = json.loads(spec_path.read_text())
+        broken["browser_server"] = {**SPEC, "registry": "elsewhere"}
+        with mock.patch.object(browser_server, "PLUGIN", self.temp / "plugin"):
+            (self.temp / "plugin" / "profiles" / "react-spa").mkdir(parents=True)
+            (self.temp / "plugin" / "profiles" / "react-spa" / "profile.json").write_text(json.dumps(broken))
+            self.assertIn("browser_server is wrong", browser_server.report(self.root))
         self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"}]},
                      "web/package-lock.json": self.lock(integrity="sha512-abc\n\u001b[2Jyes")})
         self.assertIsNone(browser_server.wanted(self.root))  # a hash that could rewrite the question is not one
@@ -194,8 +205,12 @@ class BrowserServerTest(unittest.TestCase):
         program = home / ".local" / "node" / "bin" / "node"
         program.parent.mkdir(parents=True)
         program.write_text("")
-        with mock.patch.object(browser_server.shutil, "which", return_value=str(program)):
+        with mock.patch.object(browser_server.shutil, "which", return_value=str(program)), \
+                mock.patch.object(browser_server, "TEMPORARY", ()):
             self.assertEqual(browser_server.runtime_folder("node", home)[1], (home / ".local" / "node").resolve())
+        with mock.patch.object(browser_server.shutil, "which", return_value=str(program)), self.assertRaises(browser_server.Problem) as caught:
+            browser_server.runtime_folder("node", home)  # in a temporary folder, which sandboxed commands can write
+        self.assertEqual(caught.exception.key, "browser_runtime_place")
 
     def test_start_waits_for_the_server_and_stopping_leaves_no_process_of_its_folder(self):
         folder = self.temp / "server"
@@ -241,11 +256,17 @@ class BrowserServerTest(unittest.TestCase):
             run.mkdir(parents=True)
             sleepers[name] = subprocess.Popen(["sh", "-c", "sleep 60; :", str(run)], start_new_session=True)
             self.addCleanup(sleepers[name].kill)
+        near = keyturn / "browsers" / "key" / "tool@1.0.0" / "runs" / (str(dead.pid) + "0")  # runs/12 is not runs/120
+        near.mkdir(parents=True)
+        nearby = subprocess.Popen(["sh", "-c", "sleep 60; :", str(near / "tmp")], start_new_session=True)
+        self.addCleanup(nearby.kill)
         browser_server.stop_left_over(keyturn, "key")
         time.sleep(0.2)
         self.assertIsNotNone(sleepers[str(dead.pid)].poll())
         self.assertFalse(runs[str(dead.pid)].exists())
         self.assertIsNone(sleepers[str(os.getpid())].poll())  # this process stands for a session that still runs
+        if not alive_pid(int(near.name)):
+            self.assertFalse(near.exists())  # its own script is gone too: stopped as its own folder
 
     def test_the_report_compares_the_session_s_server_with_the_lock_file(self):
         self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"}]},

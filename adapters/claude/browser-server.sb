@@ -28,6 +28,9 @@
 ;; But never writing the tool or the browsers: the start script runs the tool outside any sandbox to download them.
 (deny file-write* (subpath (param "TOOL")) (subpath (param "BROWSERS")))
 
+;; Nor the runtime, wherever it is installed (outside the home folder, the default above allows writing it).
+(deny file-write* (subpath (param "RUNTIME")))
+
 ;; No connection but to the machine itself: no other host, and no local socket file (such as Docker's).
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:*"))
