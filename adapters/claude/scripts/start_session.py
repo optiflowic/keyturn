@@ -17,10 +17,16 @@ Run it in a terminal of your own, from the root of the project's repository. It:
   socket, the gate's cache folder as this machine resolves it (ADR 0138), the project's profiles' cache variables set to
   the project's own folders under it (ADR 0141), an empty `gh` configuration folder (ADR 0136), and, on macOS, the system's certificate file
   for `gh` (ADR 0133);
+- when a part's lock file names the browser tool of its profile (`browser_server` in profile.json), asks you about that
+  version and hash, installs it outside the project, and starts the browser server in a sandbox of its own, giving the
+  session its address (ADR 0135, browser_server.py); when none starts, it says why in one line, and the session starts
+  without it;
 - then runs `claude --settings <that file>`, with the options after `--` (for example `--plugin-dir <path>`), and the
-  environment it was started with, `GH_TOKEN` included.
+  environment it was started with, `GH_TOKEN` included. With a browser server, claude runs as its child, and the server
+  stops when claude exits or the script gets SIGTERM or SIGHUP. Killed with SIGKILL, the script leaves the server
+  running, and the next start for the same project stops it.
 
-Exit codes: it becomes `claude` when it starts it; 2 when it stops before that.
+Exit codes: claude's (without a browser server, it becomes `claude`); 2 when it stops before starting it.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import browser_server  # noqa: E402
 import check_settings  # noqa: E402
 
 # The oldest Claude Code whose sandbox has every setting the session's file uses (sandbox.credentials, ADR 0136).
@@ -53,6 +61,30 @@ MESSAGES: dict[str, dict[str, str]] = {
         "docker_question": "If you say yes, the agents can control almost everything on this Mac, including the usage "
                            "records and this project's answers. Let the agents' commands use Docker ({socket})? Task "
                            "{task}'s tests need it to start containers. If you say no, the task stays stopped.",
+        "open_host": " Anyone can make a place to store files there, so allowing it also opens a way for the agents to "
+                     "send files out. You can decline it first, and allow it only when a download fails.",
+        "declined_hosts": "you declined {hosts}: a download from one of them fails. To allow one, start again with "
+                          "--ask-again, and answer y for it",
+        "browser_question": "Start the browser server for QA's tests with {package} {version} (integrity {integrity}), "
+                            "the version the {profile} part's lock file names? It is downloaded from the registry and "
+                            "runs outside the agents' sandbox, in a sandbox of its own that keeps it from your files and "
+                            "the network. If you say no, QA does not check the screens, and the task stops when it needs "
+                            "them.",
+        "browser_declined": "no browser server: you declined {package} {version} (to approve it, start again with "
+                            "--ask-again)",
+        "browser_versions": "no browser server: the parts' lock files name different versions ({versions}): make them "
+                            "the same",
+        "browser_linux": "no browser server: on Linux, the browsers' own sandbox is not tried yet (ADR 0135)",
+        "browser_download": "no browser server: {url} could not be downloaded ({error})",
+        "browser_hash": "no browser server: what {url} sent does not match the approved integrity hash",
+        "browser_unpack": "no browser server: the package holds {name}, which is not a file or a folder",
+        "browser_dependencies": "no browser server: {package} needs other packages, which the script does not install",
+        "browser_runtime": "no browser server: {runtime} is not on PATH",
+        "browser_dry_run": "no browser server: the tool's dry run for {browser} failed or printed no address",
+        "browser_source": "no browser server: {browser} would come from {address}, which the profile does not name",
+        "browser_install": "no browser server: {browser} could not be downloaded",
+        "browser_start": "no browser server: it did not start (see {log})",
+        "browser_started": "the browser server runs {package} {version} ({browsers}); it stops when the session ends",
         "now_allowed": " (now: allowed)",
         "now_declined": " (now: declined)",
         "yes_no": "[y/n]",
@@ -87,6 +119,31 @@ MESSAGES: dict[str, dict[str, str]] = {
         "docker_question": "許すと、エージェントがこの Mac のほとんどすべてを操作できるようになります（使用量の記録や、この"
                            "プロジェクトの答えも含みます）。エージェントのコマンドが Docker（{socket}）を使うのを許しますか？ "
                            "タスク {task} のテストが、コンテナを動かすのに使います。断ると、タスクは止まったままです。",
+        "open_host": " そこは誰でもファイルの置き場所を作れるので、許すと、エージェントがファイルを外へ送れる道にもなります。"
+                     "まず断って、ダウンロードに失敗したときだけ許すこともできます。",
+        "declined_hosts": "{hosts} は断ってあります。そこからのダウンロードは失敗します。許すには、--ask-again を付けて"
+                          "始め直し、そのホストに y と答えてください",
+        "browser_question": "QA のテストのブラウザのサーバーを、{profile} の部分のロックファイルにある {package} {version}"
+                            "（integrity {integrity}）で起動しますか？ レジストリからダウンロードし、エージェントの sandbox "
+                            "の外で、あなたのファイルとネットワークに届かない専用の sandbox の中で動かします。断ると、QA は"
+                            "画面を確かめず、画面の確認が要るところでタスクが止まります。",
+        "browser_declined": "ブラウザのサーバーはありません。{package} {version} を断ってあります（認めるには、--ask-again "
+                            "を付けて始め直してください）",
+        "browser_versions": "ブラウザのサーバーはありません。部分ごとのロックファイルの版が違います（{versions}）。同じ版に"
+                            "してください",
+        "browser_linux": "ブラウザのサーバーはありません。Linux では、ブラウザ専用の sandbox をまだ試していません（ADR 0135）",
+        "browser_download": "ブラウザのサーバーはありません。{url} をダウンロードできませんでした（{error}）",
+        "browser_hash": "ブラウザのサーバーはありません。{url} から届いたものが、認めた integrity と合いません",
+        "browser_unpack": "ブラウザのサーバーはありません。パッケージに、ファイルでもフォルダーでもない {name} があります",
+        "browser_dependencies": "ブラウザのサーバーはありません。{package} はほかのパッケージを要しますが、このスクリプトは"
+                                "それを入れません",
+        "browser_runtime": "ブラウザのサーバーはありません。{runtime} が PATH にありません",
+        "browser_dry_run": "ブラウザのサーバーはありません。{browser} の試しのダウンロード（dry run）が失敗したか、アドレス"
+                           "を出しませんでした",
+        "browser_source": "ブラウザのサーバーはありません。{browser} が、profile にない {address} から来ることになります",
+        "browser_install": "ブラウザのサーバーはありません。{browser} をダウンロードできませんでした",
+        "browser_start": "ブラウザのサーバーはありません。起動しませんでした（{log} を見てください）",
+        "browser_started": "ブラウザのサーバーが {package} {version}（{browsers}）で動いています。セッションが終わると止まります",
         "now_allowed": "（今は許可）",
         "now_declined": "（今は不許可）",
         "yes_no": "[y/n]",
@@ -237,12 +294,14 @@ def ask(question: str) -> bool:
 
 def approve(sandbox: dict, root: Path, ask_again: bool) -> None:
     hosts = sandbox["hosts"]
+    marked = check_settings.open_hosts(root)
     for host, profile in check_settings.profile_hosts(root):
         now = "approved" if host in hosts["approved"] else "declined" if host in hosts["declined"] else None
         if now and not ask_again:
             continue
         note = say("now_allowed") if now == "approved" else say("now_declined") if now else ""
-        yes = ask(say("host_question", host=host, profile=profile) + note)
+        extra = say("open_host") if host in marked else ""
+        yes = ask(say("host_question", host=host, profile=profile) + extra + note)
         for key in ("approved", "declined"):
             hosts[key] = [name for name in hosts[key] if name != host]
         hosts["approved" if yes else "declined"].append(host)
@@ -301,7 +360,7 @@ def session_settings(sandbox: dict, settings_path: Path, caches: dict[str, str] 
     return data
 
 
-def prepare(root: Path, ask_again: bool) -> Path:
+def prepare(root: Path, ask_again: bool) -> tuple[Path, dict, Path, dict, str]:
     for problem in (platform_problem(), claude_problem()):
         if problem:
             raise Stop(problem)
@@ -319,13 +378,50 @@ def prepare(root: Path, ask_again: bool) -> Path:
     problems += check_settings.static_problems(root, Path.home(), settings, settings_path)
     if problems:
         raise Stop(say("settings", problems="; ".join(problems)))
-    write_private(settings_path, settings)
-    return settings_path
+    return settings_path, settings, sandbox_path, sandbox, key
+
+
+def notice(line: str) -> None:
+    print(f"start_session: {line}", file=sys.stderr)
+
+
+def start_browsers(root: Path, key: str, sandbox: dict, settings: dict, ask_again: bool) -> browser_server.Server | None:
+    """The browser server, when a part's lock file names a browser tool and the maintainer approves it (ADR 0135)."""
+    deny_read = [str(path) for path in check_settings.list_at(settings, ("sandbox", "filesystem", "denyRead"))]
+    server = browser_server.prepare(root, keyturn_folder(), key, sandbox, ask_again, ask, say, deny_read, notice)
+    if server is not None:
+        settings.setdefault("env", {}).update(server.env)
+    return server
+
+
+def run_claude(command: list[str], server: browser_server.Server | None) -> int:
+    """Run claude. With no browser server, the script becomes claude. With one, claude runs as a child, and the server is
+    stopped when claude exits, or when the script gets SIGTERM or SIGHUP (passed on to claude first). A SIGKILL of the
+    script leaves the server running, until the next start of a session for the project stops it (ADR 0135)."""
+    if server is None:
+        os.execvp(command[0], command)
+        return 2  # never reached
+    # The terminal sends Ctrl-C and Ctrl-\ to claude too, which handles them: the script only waits. A handler, not
+    # SIG_IGN, so that claude does not inherit an ignored signal.
+    for number in (signal.SIGINT, signal.SIGQUIT):
+        signal.signal(number, lambda *_: None)
+    try:
+        process = subprocess.Popen(command)
+    except OSError:
+        server.stop()
+        raise
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda received, _: process.send_signal(received))
+    try:
+        code = process.wait()
+    finally:
+        server.stop()
+    return code if code >= 0 else 128 - code
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Start a keyturn session in the sandbox (ADR 0132).")
-    parser.add_argument("--ask-again", action="store_true", help="ask again about every host and the socket, showing the answer now")
+    parser.add_argument("--ask-again", action="store_true", help="ask again about every host, the socket, and the browser tool, showing the answer now")
     parser.add_argument("claude_options", nargs="*", help="options for claude, after --")
     args = parser.parse_args(argv)
     if any(option == "--settings" or option.startswith("--settings=") for option in args.claude_options):
@@ -333,17 +429,26 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         root = check_settings.project_root()
-        settings_path = prepare(root, args.ask_again)
+        settings_path, settings, sandbox_path, sandbox, key = prepare(root, args.ask_again)
+        declined = check_settings.declined_hosts(root, Path.home())
+        if declined:
+            notice(say("declined_hosts", hosts=", ".join(declined)))
+        server = start_browsers(root, key, sandbox, settings, args.ask_again)
+        try:
+            write_private(sandbox_path, sandbox)
+            write_private(settings_path, settings)
+        except BaseException:
+            if server is not None:
+                server.stop()
+            raise
     except Stop as error:
-        print(f"start_session: {error}", file=sys.stderr)
+        notice(str(error))
         return 2
     except check_settings.CannotCheck as error:
-        print(f"start_session: {say('cannot_check', error=error)}", file=sys.stderr)
+        notice(say("cannot_check", error=error))
         return 2
-    print(f"start_session: {say('started', path=settings_path)}", file=sys.stderr)
-    command = ["claude", "--settings", str(settings_path), *args.claude_options]
-    os.execvp(command[0], command)
-    return 2  # never reached
+    notice(say("started", path=settings_path))
+    return run_claude(["claude", "--settings", str(settings_path), *args.claude_options], server)
 
 
 if __name__ == "__main__":

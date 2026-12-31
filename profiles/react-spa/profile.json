@@ -26,5 +26,19 @@
   "protected": ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", ".eslintrc", ".eslintrc.*", ".eslintignore", ".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yaml", ".prettierrc.yml", ".prettierrc.toml", ".prettierrc.js", ".prettierrc.mjs", ".prettierrc.cjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", "prettier.config.js", "prettier.config.mjs", "prettier.config.cjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts", ".prettierignore", "tsconfig*.json", "jsconfig*.json", "vitest.config.ts", "vitest.config.mts", "vitest.config.cts", "vitest.config.js", "vitest.config.mjs", "vitest.config.cjs", "vitest.workspace.*", "vitest.setup.*", ".npmrc", "eslint-suppressions.json", ".semgrep.yml", ".semgrep.yaml", ".semgrep/**"],
   "scans": {"sast": null, "dependencies": null},
   "scan_ignores": [],
-  "daemons": []
+  "daemons": [],
+  "browser_server": {
+    "registry": "npm",
+    "package": "playwright-core",
+    "runtime": "node",
+    "cli": "cli.js",
+    "browsers": {"Darwin": [["chromium", "--only-shell"]]},
+    "dry_run": ["install", "--dry-run"],
+    "install": ["install"],
+    "sources": ["https://cdn.playwright.dev/", "https://playwright.download.prss.microsoft.com/"],
+    "browsers_variable": "PLAYWRIGHT_BROWSERS_PATH",
+    "serve": ["run-server", "--host", "127.0.0.1", "--port", "{port}", "--path", "/{secret}"],
+    "ready": "Listening on ",
+    "session_env": {"PW_TEST_CONNECT_WS_ENDPOINT": "ws://127.0.0.1:{port}/{secret}", "PW_TEST_CONNECT_EXPOSE_NETWORK": "<loopback>"}
+  }
 }

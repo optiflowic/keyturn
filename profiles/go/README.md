@@ -40,11 +40,11 @@ Any other development tool, a test library such as `testify` included, is an oth
 
 ## Network hosts
 
-The hosts this profile's tools reach, inside the agents' sandbox ([ADR 0133](../../docs/adr/0133-the-sandbox-s-network-allow-list-keyturn-s-hosts-and-the-project-s.md)). `start_session.py` asks the maintainer about each one, for a project with a part of this profile. Each was seen in use, a redirect target included:
+The hosts this profile's tools reach, inside the agents' sandbox ([ADR 0133](../../docs/adr/0133-the-sandbox-s-network-allow-list-keyturn-s-hosts-and-the-project-s.md)). `start_session.py` asks the maintainer about each one, for a project with a part of this profile. Each was seen in use, a redirect target included. A host marked "(open to anyone)" is one where anyone can make a place to store files: `start_session.py` then tells the maintainer that allowing it also opens a way for the agents to send files out, and that it can be declined first and allowed only when a download fails (the maintainer's decision on #374):
 
 - `proxy.golang.org`: Go's module proxy, for `go mod download`, `go build`, and `go test`.
 - `sum.golang.org`: Go's checksum database, which the go command checks each new module against.
-- `storage.googleapis.com`: where `proxy.golang.org` redirects a larger module's archive (seen for `github.com/klauspost/compress@v1.18.0`; a smaller one, such as `golang.org/x/text@v0.21.0`, comes from the proxy itself). It is Google Cloud Storage: allowing it allows every bucket there.
+- `storage.googleapis.com` (open to anyone): where `proxy.golang.org` redirects a larger module's archive (seen for `github.com/klauspost/compress@v1.18.0`; a smaller one, such as `golang.org/x/text@v0.21.0`, comes from the proxy itself). It is Google Cloud Storage: allowing it allows every bucket there.
 
 ## Installing packages
 

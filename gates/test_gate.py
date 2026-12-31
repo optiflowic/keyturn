@@ -2429,6 +2429,12 @@ class ShippedProfiles(unittest.TestCase):
                 profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
                 self.assertEqual(module.profile_problems(folder.name, profile), [])
                 self.assertTrue((folder / "README.md").is_file())
+        # browser_server is optional, read by the adapter's start script only (ADR 0135); when present, an object.
+        react = json.loads((GATE.parent.parent / "profiles" / "react-spa" / "profile.json").read_text(encoding="utf-8"))
+        self.assertIn("browser_server", react)
+        self.assertEqual(module.profile_problems("react-spa", {**react, "browser_server": {}}), [])
+        self.assertEqual(module.profile_problems("react-spa", {**react, "browser_server": []}),
+                         ["profile react-spa: browser_server: must be an object (see the adapter's browser_server.py)"])
 
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")

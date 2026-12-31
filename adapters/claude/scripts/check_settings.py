@@ -19,6 +19,9 @@ gives its commands, and the settings files Claude Code reads.
   is open only when the task's "History" records the maintainer's decision; the usage records' folder is outside every
   folder sandboxed commands may write, and an `Edit` deny rule covers it; and a write there from this command is refused,
   so the sandbox is on. With Docker's socket open, it prints `docker socket: open`.
+- When it passes, it also prints the profiles' hosts the maintainer declined, with how to allow one
+  (`sandbox hosts declined: ...`), and the browser server the session has, or why it has none, against the version the
+  parts' lock files name (`browser server: ...`, ADR 0135), for `deliver`.
 
 It never opens a credential file, and never asks for one to be read: a missing rule would let the read succeed and
 show the value (the maintainer's decision on #258).
@@ -44,6 +47,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import browser_server  # noqa: E402
 
 ADAPTER = Path(__file__).resolve().parent.parent
 ENVIRONMENT = ADAPTER / "environment-settings.json"
@@ -209,6 +216,17 @@ def profile_hosts(root: Path) -> list[tuple[str, str]]:
     return found
 
 
+def open_hosts(root: Path) -> set[str]:
+    """The hosts of the project's parts' profiles marked `(open to anyone)` (readme_open_hosts)."""
+    plugin = ADAPTER.parent.parent
+    found: set[str] = set()
+    for name in project_profiles(root):
+        readme = plugin / "profiles" / name / "README.md"
+        if readme.is_file():
+            found |= set(readme_open_hosts(readme.read_text(encoding="utf-8")))
+    return found
+
+
 def profile_caches(root: Path) -> dict[str, str]:
     """The cache variables (name: folder) of the project's parts' profiles, read at HEAD, so that the tools the agents run
     in the sandbox keep their caches where sandboxed commands may write (ADR 0141)."""
@@ -221,6 +239,20 @@ def profile_caches(root: Path) -> dict[str, str]:
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(folder)):
                 caches[variable] = str(folder)
     return caches
+
+
+def declined_hosts(root: Path, home: Path) -> list[str]:
+    """The profiles' hosts the maintainer declined for this project, from its sandbox file."""
+    answers = read_json(home / ".keyturn" / "sandbox" / f"{project_key(root)}.json") or {}
+    declined = list_at(answers, ("hosts", "declined"))
+    return [host for host, _ in profile_hosts(root) if host in declined]
+
+
+def readme_open_hosts(text: str) -> list[str]:
+    """The hosts of the "Network hosts" section marked `(open to anyone)`: anyone can make a place there to store files,
+    so allowing one also opens a way for the agents to send files out (the maintainer's decision on #374)."""
+    return [host for host in readme_hosts(text)
+            if re.search(r"^- `" + re.escape(host) + r"` \(open to anyone\)", text, re.MULTILINE)]
 
 
 def readme_hosts(text: str) -> list[str]:
@@ -476,6 +508,11 @@ def main(argv: list | None = None) -> int:
     print("sandbox hosts: " + ", ".join(hosts))
     if socket:
         print("docker socket: open")
+    declined = declined_hosts(root, Path.home())
+    if declined:
+        print(f"sandbox hosts declined: {', '.join(declined)} (a download from one of them fails: to allow it, start the "
+              "session again with start_session.py --ask-again, and answer y for it)")
+    print(browser_server.report(root))
     return 0
 
 

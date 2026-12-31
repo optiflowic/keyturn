@@ -127,6 +127,9 @@ EVIDENCE = "keyturn/client/evidence/{task}/*.png"
 
 PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions", "caches", "pinned", "install_scripts",
                   "source_files", "suppressions", "protected", "scans", "scan_ignores", "daemons"}
+# Fields the gate does not use, which a profile may leave out: how its browser tool serves browsers to QA's tests, read by
+# the adapter's start script (ADR 0135), which checks the rest of it.
+OPTIONAL_PROFILE_FIELDS = {"browser_server"}
 # The kinds of security scan every profile answers for (ADR 0104): each names the check that runs it, or null when the
 # profile has none, which the gate reports as a gap, never as a pass. The secret scan is not one of them: it is the
 # gate's own, one for every stack (ADR 0130).
@@ -376,7 +379,9 @@ def profile_problems(name: str, profile: object) -> list[str]:
     where = f"profile {name}"
     if not isinstance(profile, dict):
         return [f"{where}: must be a JSON object"]
-    problems = [f"{where}: {key}: unknown field" for key in sorted(set(profile) - PROFILE_FIELDS)]
+    problems = [f"{where}: {key}: unknown field" for key in sorted(set(profile) - PROFILE_FIELDS - OPTIONAL_PROFILE_FIELDS)]
+    if "browser_server" in profile and not isinstance(profile["browser_server"], dict):
+        problems.append(f"{where}: browser_server: must be an object (see the adapter's browser_server.py)")
     problems += [f"{where}: {key}: missing" for key in sorted(PROFILE_FIELDS - set(profile))]
     if problems:
         return problems

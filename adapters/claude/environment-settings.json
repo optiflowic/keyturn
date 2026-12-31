@@ -15,6 +15,7 @@
     "allowUnsandboxedCommands": false,
     "network": {
       "strictAllowlist": true,
+      "allowLocalBinding": true,
       "allowedDomains": [
         "github.com",
         "api.github.com",

@@ -71,8 +71,9 @@ class StartSessionTest(unittest.TestCase):
         return self.answers.pop(0)
 
     def prepare(self, ask_again: bool = False) -> dict:
-        path = start_session.prepare(self.root, ask_again)
+        path, settings, *_ = start_session.prepare(self.root, ask_again)
         self.assertEqual(path.parent, self.home / ".keyturn" / "sessions")
+        start_session.write_private(path, settings)
         return json.loads(path.read_text(encoding="utf-8"))
 
     def sandbox_file(self) -> dict:
@@ -266,6 +267,28 @@ class StartSessionTest(unittest.TestCase):
         command = execvp.call_args.args[1]
         self.assertEqual(command[:2], ["claude", "--settings"])
         self.assertEqual(command[3:], ["--plugin-dir", "/p"])
+
+    def test_a_host_marked_open_to_anyone_says_so_and_a_declined_one_says_how_to_allow_it(self):
+        self.commit_config([{"path": "api", "profile": "go"}])
+        self.answers = [True, True, False]
+        self.prepare()
+        marked = [question for question in self.questions if "storage.googleapis.com" in question]
+        self.assertEqual(len(marked), 1)
+        self.assertIn("send files out", marked[0])
+        self.assertTrue(all("send files out" not in q for q in self.questions if "storage.googleapis.com" not in q))
+        self.assertEqual(check_settings.declined_hosts(self.root, self.home), ["storage.googleapis.com"])
+        self.assertIn("--ask-again", start_session.say("declined_hosts", hosts="storage.googleapis.com"))
+
+    def test_with_a_browser_server_claude_is_a_child_and_the_server_stops_when_it_exits(self):
+        server = mock.Mock()
+        with mock.patch.object(start_session.signal, "signal"):
+            code = start_session.run_claude([sys.executable, "-c", "raise SystemExit(3)"], server)
+        self.assertEqual(code, 3)
+        server.stop.assert_called_once()
+        server = mock.Mock()
+        with mock.patch.object(start_session.signal, "signal"), self.assertRaises(OSError):
+            start_session.run_claude([str(self.temp / "no-such-claude")], server)
+        server.stop.assert_called_once()
 
     def test_a_question_outside_a_terminal_stops_it(self):
         with mock.patch.object(start_session, "ask", side_effect=start_session.Stop("a question needs your answer")), \
