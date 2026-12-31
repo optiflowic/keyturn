@@ -71,8 +71,9 @@ class StartSessionTest(unittest.TestCase):
         return self.answers.pop(0)
 
     def prepare(self, ask_again: bool = False) -> dict:
-        path = start_session.prepare(self.root, ask_again)
+        path, settings, *_ = start_session.prepare(self.root, ask_again)
         self.assertEqual(path.parent, self.home / ".keyturn" / "sessions")
+        start_session.write_private(path, settings)
         return json.loads(path.read_text(encoding="utf-8"))
 
     def sandbox_file(self) -> dict:
@@ -267,10 +268,57 @@ class StartSessionTest(unittest.TestCase):
         self.assertEqual(command[:2], ["claude", "--settings"])
         self.assertEqual(command[3:], ["--plugin-dir", "/p"])
 
+    def test_a_host_marked_open_to_anyone_says_so_and_a_declined_one_says_how_to_allow_it(self):
+        self.commit_config([{"path": "api", "profile": "go"}])
+        self.answers = [True, True, False]
+        self.prepare()
+        marked = [question for question in self.questions if "storage.googleapis.com" in question]
+        self.assertEqual(len(marked), 1)
+        self.assertIn("send files out", marked[0])
+        self.assertTrue(all("send files out" not in q for q in self.questions if "storage.googleapis.com" not in q))
+        self.assertEqual(check_settings.declined_hosts(self.root, self.home), ["storage.googleapis.com"])
+        self.assertIn("--ask-again", start_session.say("declined_hosts", hosts="storage.googleapis.com"))
+
+    def test_with_a_browser_server_claude_is_a_child_and_the_server_stops_when_it_exits(self):
+        server = mock.Mock()
+        with mock.patch.object(start_session.signal, "signal"):
+            code = start_session.run_claude([sys.executable, "-c", "raise SystemExit(3)"], server)
+        self.assertEqual(code, 3)
+        server.stop.assert_called_once()
+        server = mock.Mock()
+        with mock.patch.object(start_session.signal, "signal"), self.assertRaises(OSError):
+            start_session.run_claude([str(self.temp / "no-such-claude")], server)
+        server.stop.assert_called_once()
+
     def test_a_question_outside_a_terminal_stops_it(self):
         with mock.patch.object(start_session, "ask", side_effect=start_session.Stop("a question needs your answer")), \
                 self.assertRaises(start_session.Stop):
             start_session.prepare(self.root, False)
+
+    def test_an_answer_is_saved_with_the_answers_another_session_wrote_since(self):
+        self.commit_config([])
+        self.prepare()
+        path = next((self.home / ".keyturn" / "sandbox").glob("*.json"))
+        other = json.loads(path.read_text())
+        other["hosts"]["declined"].append("registry.npmjs.org")  # another session's later answer
+        path.write_text(json.dumps(other))
+        start_session.save_answer(path, self.root, "browser_tool", {"approved": False})
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["hosts"]["declined"], ["registry.npmjs.org"])
+        self.assertEqual(saved["browser_tool"], {"approved": False})
+
+    def test_only_a_host_marked_right_after_its_name_is_open_to_anyone(self):
+        text = ("## Network hosts\n\n- `a.example.com`: says (open to anyone) later\n- `b.example.com` (open to anyone): x\n"
+                "\n## Other\n\n- `c.example.com` (open to anyone): not in the section\n")
+        self.assertEqual(check_settings.readme_open_hosts(text), ["b.example.com"])
+
+    def test_a_claude_stopped_by_a_signal_gives_128_plus_its_number(self):
+        server = mock.Mock()
+        with mock.patch.object(start_session.signal, "signal"):
+            code = start_session.run_claude([sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"],
+                                            server)
+        self.assertEqual(code, 128 + 15)
+        server.stop.assert_called_once()
 
     def test_readme_hosts_reads_only_its_section(self):
         text = "## Tools\n\n- `npm`: x\n\n## Network hosts\n\n- `registry.npmjs.org`: npm\n- `not a host`: x\n\n## Other\n\n- `b.example.com`\n"

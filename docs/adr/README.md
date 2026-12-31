@@ -159,3 +159,5 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0141](0141-the-agents-tool-caches-sit-under-the-gate-s-cache-folder-in-the-sandbox.md) | In the sandbox, each project's tool caches sit in a folder of their own under the gate's cache folder | accepted |
 | [0142](0142-on-linux-a-project-whose-tests-start-containers-is-not-supported-for-now.md) | On Linux, a project whose tests start containers is not supported for now | accepted |
 | [0143](0143-the-plugin-s-folder-is-denied-with-an-edit-rule-alone.md) | The plugin's folder is denied with an `Edit` rule alone | accepted |
+| [0144](0144-the-agents-sandbox-allows-binding-local-ports.md) | The agents' sandbox allows binding local ports | proposed |
+| [0145](0145-the-browsers-sandbox-lets-the-server-look-up-the-folders-above-its-own.md) | The browsers' sandbox lets the server look up the folders above its own, for their metadata only | proposed |
