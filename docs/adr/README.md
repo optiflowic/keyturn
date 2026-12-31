@@ -161,3 +161,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0143](0143-the-plugin-s-folder-is-denied-with-an-edit-rule-alone.md) | The plugin's folder is denied with an `Edit` rule alone | accepted |
 | [0144](0144-the-agents-sandbox-allows-binding-local-ports.md) | The agents' sandbox allows binding local ports | accepted |
 | [0145](0145-the-browsers-sandbox-lets-the-server-look-up-the-folders-above-its-own.md) | The browsers' sandbox lets the server look up the folders above its own, for their metadata only | accepted |
+| [0146](0146-text-a-script-shows-on-screen-may-also-come-in-other-languages.md) | Text a script shows on screen may also come in other languages, beside the English | accepted |

@@ -4,7 +4,7 @@ There are two different contexts: this repository itself, and the projects that 
 
 ## This repository
 
-- Everything in the keyturn repository (code, skills, templates, docs, README) is written in English.
+- Everything in the keyturn repository (code, skills, templates, docs, README) is written in English. The one exception: text a script shows on screen may also come in other languages, chosen by the environment's language, beside the English it falls back to ([ADR 0146](../adr/0146-text-a-script-shows-on-screen-may-also-come-in-other-languages.md)).
 - The maintainer reads it in their own language through local translations (see `localize` below). Translations are never committed.
 
 ## Projects that use keyturn
