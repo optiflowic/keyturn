@@ -312,11 +312,12 @@ class StartSessionTest(unittest.TestCase):
         self.prepare()
         path = next((self.home / ".keyturn" / "sandbox").glob("*.json"))
         read = start_session.read_sandbox_file
+        reads: list[Path] = []
 
         def read_then_other_session_saves(sandbox_path: Path, root: Path) -> dict:
             data = read(sandbox_path, root)
-            if not hasattr(read_then_other_session_saves, "done"):
-                read_then_other_session_saves.done = True  # type: ignore[attr-defined]
+            reads.append(sandbox_path)
+            if len(reads) == 1:  # right after this session's first read
                 start_session.save_answer(sandbox_path, root, "browser_tool", {"approved": False})
             return data
 
