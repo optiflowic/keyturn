@@ -340,6 +340,24 @@ class StartSessionTest(unittest.TestCase):
         self.assertEqual(hosts["approved"], ["other.example.com"])
         self.assertEqual(len(hosts["declined"]), len(self.questions))
 
+    def test_the_latest_answer_wins_when_another_session_answers_the_same_host_before_this_one_finishes(self):
+        self.commit_config([{"path": "web", "profile": "react-spa"}, {"path": "api", "profile": "go"}])
+        path = self.home / ".keyturn" / "sandbox" / f"{start_session.project_key(self.root)}.json"
+        hosts = [host for host, _profile in check_settings.profile_hosts(self.root)]
+        self.assertGreater(len(hosts), 1)
+
+        def answer(question: str) -> bool:
+            if len(self.questions) == 1:  # this session approved the first host; another session declines it now
+                start_session.save_answers(path, self.root, [
+                    lambda data: start_session.set_host(data, hosts[0], False)])
+            self.questions.append(question)
+            return True
+
+        with mock.patch.object(start_session, "ask", side_effect=answer):
+            settings = self.prepare()
+        self.assertIn(hosts[0], self.sandbox_file()["hosts"]["declined"])  # the other session's later decline stays
+        self.assertNotIn(hosts[0], settings["sandbox"]["network"]["allowedDomains"])
+
     def test_only_a_host_marked_right_after_its_name_is_open_to_anyone(self):
         text = ("## Network hosts\n\n- `a.example.com`: says (open to anyone) later\n- `b.example.com` (open to anyone): x\n"
                 "\n## Other\n\n- `c.example.com` (open to anyone): not in the section\n")

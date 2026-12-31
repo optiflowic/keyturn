@@ -309,10 +309,16 @@ def ask(question: str) -> bool:
             return False
 
 
-def approve(sandbox: dict, root: Path, ask_again: bool) -> list[Callable[[dict], None]]:
-    """Ask what is not answered yet, and set the answers in sandbox. Returns the changes, each to be made again on the
-    file as it is when it is saved: another session of the project may have written its own answers since."""
-    changes: list[Callable[[dict], None]] = []
+def approve(sandbox: dict, root: Path, ask_again: bool,
+            save: Callable[[list[Callable[[dict], None]]], object] | None = None) -> None:
+    """Ask what is not answered yet, and set the answers in sandbox. save, when given, saves each answer as soon as it is
+    given, so that the latest answer wins when another session of the project answers the same question meanwhile."""
+
+    def record(change: Callable[[dict], None]) -> None:
+        change(sandbox)
+        if save is not None:
+            save([change])
+
     hosts = sandbox["hosts"]
     marked = check_settings.open_hosts(root)
     for host, profile in check_settings.profile_hosts(root):
@@ -322,28 +328,26 @@ def approve(sandbox: dict, root: Path, ask_again: bool) -> list[Callable[[dict],
         note = say("now_allowed") if now == "approved" else say("now_declined") if now else ""
         extra = say("open_host") if host in marked else ""
         yes = ask(say("host_question", host=host, profile=profile) + extra + note)
-        changes.append(functools.partial(set_host, host=host, yes=yes))
-        set_host(sandbox, host, yes)
+        record(functools.partial(set_host, host=host, yes=yes))
     task = check_settings.current_task(root)
     if task is None or not check_settings.socket_approved(root, task):
         # An answer for another task, or one whose decision is gone, opens nothing (ADR 0134).
-        sandbox.pop("docker_socket", None)
-        return changes + [lambda data: data.pop("docker_socket", None)]
+        record(lambda data: data.pop("docker_socket", None))
+        return
     if platform.system() != "Darwin":
-        sandbox.pop("docker_socket", None)
+        record(lambda data: data.pop("docker_socket", None))
         print(f"start_session: {say('docker_linux', task=task)}", file=sys.stderr)
-        return changes + [lambda data: data.pop("docker_socket", None)]
+        return
     socket = docker_socket()
     if socket is None:
         raise Stop(say("docker_missing", task=task))
     current = sandbox.get("docker_socket") or {}
     known = current.get("path") == socket and current.get("task") == task and isinstance(current.get("approved"), bool)
     if known and not ask_again:
-        return changes
+        return
     note = (say("now_allowed") if current["approved"] else say("now_declined")) if known else ""
     answer = {"path": socket, "task": task, "approved": ask(say("docker_question", socket=socket, task=task) + note)}
-    sandbox["docker_socket"] = answer
-    return changes + [lambda data: data.__setitem__("docker_socket", dict(answer))]
+    record(lambda data: data.__setitem__("docker_socket", dict(answer)))
 
 
 def set_host(sandbox: dict, host: str, yes: bool) -> None:
@@ -396,7 +400,8 @@ def prepare(root: Path, ask_again: bool) -> tuple[Path, dict, Path, dict, str]:
     key = project_key(root)
     sandbox_path = keyturn_folder() / "sandbox" / f"{key}.json"
     sandbox = read_sandbox_file(sandbox_path, root)
-    sandbox = save_answers(sandbox_path, root, approve(sandbox, root, ask_again))
+    approve(sandbox, root, ask_again, lambda changes: save_answers(sandbox_path, root, changes))
+    sandbox = save_answers(sandbox_path, root, [])  # the answers as saved, another session's included
     settings_path = keyturn_folder() / "sessions" / f"{key}.{os.getpid()}.settings.json"  # one per session
     settings = session_settings(sandbox, settings_path, check_settings.profile_caches(root), key)
     problems = [f"deny rule {rule} is missing from permissions.deny of your user or project settings"
@@ -416,14 +421,17 @@ def save_answers(sandbox_path: Path, root: Path, changes: list[Callable[[dict], 
     project may have written its own answers since this one read the file. Every write of the file goes through here.
     Returns the file as saved."""
     lock_path = sandbox_path.with_name(sandbox_path.name + ".lock")
-    lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with os.fdopen(os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        os.fchmod(lock.fileno(), 0o600)  # a lock file an earlier version made keeps its mode otherwise
-        fresh = read_sandbox_file(sandbox_path, root)
-        for change in changes:
-            change(fresh)
-        write_private(sandbox_path, fresh)
+    try:
+        lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            os.fchmod(lock.fileno(), 0o600)  # a lock file an earlier version made keeps its mode otherwise
+            fresh = read_sandbox_file(sandbox_path, root)
+            for change in changes:
+                change(fresh)
+            write_private(sandbox_path, fresh)
+    except OSError as error:
+        raise Stop(say("file_unreadable", error=error)) from None
     return fresh
 
 
