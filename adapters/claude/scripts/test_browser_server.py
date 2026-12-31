@@ -274,6 +274,24 @@ class BrowserServerTest(unittest.TestCase):
         if not alive_pid(int(near.name)):
             self.assertFalse(near.exists())  # its own script is gone too: stopped as its own folder
 
+    def test_a_recorded_server_is_signalled_only_when_its_start_time_and_folder_match(self):
+        run = self.temp / "server" / "runs" / "1"
+        run.mkdir(parents=True)
+        other = subprocess.Popen(["sh", "-c", "sleep 60; :"], start_new_session=True, cwd=run)
+        self.addCleanup(other.kill)
+        time.sleep(0.2)
+        for record in (f"{other.pid}\n", f"{other.pid} Mon Jan  1 00:00:00 2001\n"):  # none, or another process's
+            with self.subTest(record=record), mock.patch.object(browser_server, "stop_group") as stop:
+                run.mkdir(parents=True, exist_ok=True)  # an unmatched record's folder is removed
+                (run / "server.pid").write_text(record)
+                browser_server.stop_run(run)
+                stop.assert_not_called()
+        with mock.patch.object(browser_server, "stop_group") as stop:
+            run.mkdir(parents=True, exist_ok=True)
+            (run / "server.pid").write_text(f"{other.pid} {browser_server.start_time(other.pid)}\n")
+            browser_server.stop_run(run)
+            stop.assert_called_once_with(other.pid)
+
     def test_the_report_compares_the_session_s_server_with_the_lock_file(self):
         self.commit({"keyturn/config.json": {"parts": [{"path": "web", "profile": "react-spa"}]},
                      "web/package-lock.json": self.lock()})

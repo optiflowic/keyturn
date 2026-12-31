@@ -399,14 +399,15 @@ def notice(line: str) -> None:
     print(f"start_session: {line}", file=sys.stderr)
 
 
-def start_browsers(root: Path, key: str, sandbox: dict, settings: dict, ask_again: bool) -> browser_server.Server | None:
+def start_browsers(root: Path, key: str, sandbox: dict, settings: dict, ask_again: bool,
+                   started: list | None = None) -> browser_server.Server | None:
     """The browser server, when a part's lock file names a browser tool and the maintainer approves it (ADR 0135)."""
     deny_read = [str(path) for path in check_settings.list_at(settings, ("sandbox", "filesystem", "denyRead"))]
     writable = [Path(str(path)) for path in check_settings.list_at(settings, ("sandbox", "filesystem", "allowWrite"))]
     writable += [Path(os.environ["TMPDIR"])] if os.environ.get("TMPDIR") else []
     writable += [check_settings.expand(path, Path.home(), root) for path in check_settings.TOOL_WRITABLE]
     server = browser_server.prepare(root, keyturn_folder(), key, sandbox, ask_again, ask, say, deny_read, notice,
-                                    writable)
+                                    writable, started)
     if server is not None:
         settings.setdefault("env", {}).update(server.env)
     return server
@@ -458,10 +459,18 @@ def main(argv: list[str]) -> int:
         declined = check_settings.declined_hosts(root, Path.home())
         if declined:
             notice(say("declined_hosts", hosts=", ".join(declined)))
-        # A signal while the server starts stops it (start() cleans up on any exception) and the script.
+        # A signal from here until claude starts stops the server (start() cleans up on any exception while it starts, and
+        # the handler once prepare has registered it) and the script.
+        started: list[browser_server.Server] = []
+
+        def stop_and_exit(received: int, _frame: object) -> None:
+            for running in started:
+                running.stop()
+            sys.exit(128 + received)
+
         for number in (signal.SIGTERM, signal.SIGHUP):
-            signal.signal(number, lambda received, _: sys.exit(128 + received))
-        server = start_browsers(root, key, sandbox, settings, args.ask_again)
+            signal.signal(number, stop_and_exit)
+        server = start_browsers(root, key, sandbox, settings, args.ask_again, started)
         try:
             # Read the answers again: another session may have changed them while the browsers were downloaded. Only
             # this one's answer about the browser tool is added.

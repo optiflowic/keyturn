@@ -387,7 +387,7 @@ def stop_run(run: Path) -> bool:
         pid = int(pid_text)
     except (OSError, ValueError):
         pid, started = 0, ""
-    same = bool(pid) and str(run.parent.parent) in _command(pid) and started == start_time(pid)
+    same = (bool(pid) and bool(started) and run_of(pid) == str(run.resolve()) and started == start_time(pid))
     if same:
         stop_group(pid)
     for other in processes_with(str(run)):
@@ -397,6 +397,8 @@ def stop_run(run: Path) -> bool:
             pass
     time.sleep(0.2)
     left = processes_with(str(run)) + ([pid] if same and alive(pid) and started == start_time(pid) else [])
+    if pid and not same and alive(pid) and str(run.parent.parent) in _command(pid):
+        left.append(pid)  # a server of this folder that cannot be told apart: kept, and the folder too
     if not left:
         shutil.rmtree(run, ignore_errors=True)
     return not left
@@ -406,6 +408,12 @@ def start_time(pid: int) -> str:
     """When the process started, as ps gives it: with its process id, it names one process, never a later one."""
     shown = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
     return " ".join(shown.stdout.split()) if shown.returncode == 0 else ""
+
+
+def run_of(pid: int) -> str:
+    """The folder the process runs in (the server is started in its run's folder), as lsof gives it, or ""."""
+    shown = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fn", "-p", str(pid)], capture_output=True, text=True)
+    return next((line[1:] for line in shown.stdout.splitlines() if line.startswith("n")), "")
 
 
 def _command(pid: int) -> str:
@@ -491,7 +499,7 @@ def hidden_paths(home: Path, deny_read: list[str]) -> list[Path]:
 
 def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool, ask: Callable[[str], bool],
             say: Callable[..., str], deny_read: list[str], notice: Callable[[str], None],
-            writable: list[Path] | None = None) -> Server | None:
+            writable: list[Path] | None = None, started: list[Server] | None = None) -> Server | None:
     """Start the project's browser server, or say why none starts and return None (ADR 0135). writable: the folders the
     session's sandboxed commands may write, besides the project and the temporary folders, where no runtime may be."""
     try:
@@ -521,6 +529,8 @@ def prepare(root: Path, keyturn: Path, key: str, sandbox: dict, ask_again: bool,
             names = download_browsers(folder, run, package, program, tool["spec"], platform.system())
         server = start(folder, run, package, program, runtime, tool, root, keyturn, hidden_paths(Path.home(), deny_read),
                        Path.home())
+        if started is not None:
+            started.append(server)  # from here on, the caller's signal handler stops it
     except Problem as problem:
         notice(say(problem.key, **problem.values))
         return None
