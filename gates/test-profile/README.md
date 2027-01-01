@@ -16,7 +16,7 @@ Each item of [the checklist of ways around a profile's checks](../../docs/profil
 | 2. A mark that makes a tool skip a whole file | the mark is one of the profile's suppression patterns; a folder needs an ADR | `test_an_adr_that_allows_a_suppression_in_a_folder_passes_it_there_without_its_number`, `test_an_adr_that_allows_a_suppression_in_a_folder_approves_nothing_outside_it` |
 | 3. Hand-written code in an allowed generated folder | none (known gap) | |
 | 4. A bulk-suppression or baseline file | the profile's `protected` files | `test_a_linter_config_the_profile_names_is_protected` |
-| 5. A scanner told to ignore, or no scanner at all | `scan_ignores` protected for every role; `NOT SCANNED` for a kind with no scan | `test_a_scan_s_ignore_file_is_protected`, `test_a_conventions_commit_may_not_change_a_scan_s_ignore_file`, `test_every_kind_of_scan_a_profile_lacks_is_named_and_logged` |
+| 5. A scanner told to ignore, or no scanner at all | `scan_ignores` protected for every role; `NOT SCANNED` for a kind with no scan | `test_a_scan_s_ignore_file_is_protected`, `test_a_conventions_commit_may_not_change_a_scan_s_ignore_file`, `test_a_conventions_commit_cannot_take_a_scan_s_ignore_file_out_to_change_it`, `test_every_kind_of_scan_a_profile_lacks_is_named_and_logged` |
 | 6. A test that passes when it fails | a suppression pattern | `test_a_new_suppression_fails` |
 | 7. A test marked to run alone | a suppression pattern | `test_a_new_suppression_fails` |
 | 8. A skipped or disabled test | a suppression pattern, or the profile's count | `test_a_new_suppression_fails`, `test_a_deleted_test_fails` |
@@ -35,7 +35,7 @@ Each item of [the checklist of ways around a profile's checks](../../docs/profil
 | 21. A package from another source | the profile's lock file, pinned and read | `test_a_developer_change_to_a_pinned_tool_s_version_fails` |
 | 22. A changed tool version | `pinned-tools`, at the reference commit's versions | `test_a_developer_change_to_a_pinned_tool_s_version_fails`, `test_a_pinned_tool_s_version_set_by_conventions_is_kept_by_the_developer` |
 | 23. Code that runs on install | `install-scripts` | `test_a_new_package_with_an_install_script_fails`, `test_an_installed_package_whose_script_the_lock_file_does_not_mark_fails` |
-| 24. A script that stands in for a tool | a project profile's command starts with one of its tools, never a file of the repository; the rest is the probe's | `test_a_project_profile_command_that_is_not_one_of_its_tools_stops_the_gate` |
+| 24. A script that stands in for a tool | a project profile's command starts with one of its tools, never a file of the repository; the rest is the probe's | `test_a_project_profile_command_that_is_not_one_of_its_tools_stops_the_gate`, `test_a_bad_command_in_the_profile_a_conventions_commit_writes_stops_the_gate`, `test_a_relative_path_entry_stops_the_gate_with_a_project_profile` |
 | 25. A committed dependency folder | the profile's checks and `protected` files | `test_a_linter_config_the_profile_names_is_protected` |
 | 26. A changed cache | keyturn's own caches, one per profile | `test_a_check_gets_an_empty_home_folder_and_keyturns_own_cache`, `test_a_cache_folder_that_cannot_be_made_stops_the_gate` |
 | 27. A toolchain the project asks for | none (known gap) | |

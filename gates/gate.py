@@ -176,6 +176,11 @@ FIXED_ENV = {
 }
 
 
+# The names of variables that hold a secret, kept from a project's profile's commands that run with the caller's environment.
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|SESSION|COOKIE"
+                         r"|(?:^|_)AUTH(?:_|$)|(?:^|_)KEY$", re.I)
+
+
 class SetupError(Exception):
     """The gate cannot run. Holds every problem found."""
 
@@ -521,6 +526,12 @@ def command_problems(name: str, profile: dict) -> list[str]:
     return problems
 
 
+def relative_path_entries() -> list[str]:
+    """The entries of PATH that are not absolute folders: with one, a tool's bare name could find a file of the checkout
+    a command runs in, which a project's profile may never run (ADR 0131)."""
+    return [entry or "(empty)" for entry in os.environ.get("PATH", "").split(os.pathsep) if not os.path.isabs(entry)]
+
+
 def load_parts(root: Path, reference: str, where: str, profiles_dir: Path, temp: Path) -> list[Part]:
     """Each part's profile, found by its name (ADR 0131): the project's keyturn/internal/profiles/<name>/profile.json at the
     reference commit when it is there, or else keyturn's own profiles/<name>/profile.json (until #356)."""
@@ -531,7 +542,14 @@ def load_parts(root: Path, reference: str, where: str, profiles_dir: Path, temp:
         project_path = f"{PROJECT_PROFILES}/{name}/profile.json"
         path = profiles_dir / name / "profile.json"
         link = symlink_on(root, reference, project_path)
-        data = None if link else bytes_at(root, reference, project_path)
+        entry_line = "" if link else git(root, "ls-tree", reference, "--", project_path).strip()
+        if entry_line and entry_line.split()[0] not in ("100644", "100755"):
+            problems.append(f"profile {name}: {project_path} at {where} is there but cannot be read as a file")
+            continue
+        data = bytes_at(root, reference, project_path) if entry_line else None
+        if entry_line and data is None:
+            problems.append(f"profile {name}: {project_path} at {where} is there but cannot be read as a file")
+            continue
         if link:
             problems.append(f"profile {name}: {project_path} at {where}: {link} is a symbolic link; the gate reads only the "
                             "committed file")
@@ -558,9 +576,41 @@ def load_parts(root: Path, reference: str, where: str, profiles_dir: Path, temp:
         problems += found
         if not found:
             parts.append(Part(entry["path"], profile, project=data is not None))
+    if not problems and any(part.project for part in parts) and (relative := relative_path_entries()):
+        problems.append(f"PATH has entries that are not absolute folders ({', '.join(relative)}): with a project's own "
+                        "profile, a tool's name could find a file of the repository; take them out of PATH")
     if problems:
         raise SetupError(problems)
     return parts
+
+
+def base_scan_ignores(root: Path, base: str, reference: str, profiles_dir: Path, temp: Path) -> list[str]:
+    """The scan ignore files of the profiles at the base, when the reference is a later commit: a conventions commit may
+    change a profile, but never take a file out of scan_ignores to change it (ADR 0104). None when the base has no
+    profile it can read (the first delivery)."""
+    if reference == base:
+        return []
+    try:
+        parts = load_parts(root, base, "the base", profiles_dir, temp / "base-profiles")
+    except SetupError:
+        return []
+    return [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]]
+
+
+def check_parts_unchanged(root: Path, reference: str, where: str, documents: str, parts: list[dict]) -> None:
+    """`parts` is read at the reference (ADR 0131). A named commit after it that changes them (a spec commit, which may
+    write keyturn/config.json) would leave a part unchecked, so the gate stops instead."""
+    if documents == reference:
+        return
+    text = file_at(root, documents, CONFIG_PATH)
+    try:
+        later = json.loads(text).get("parts") if text is not None else None
+    except (json.JSONDecodeError, AttributeError):
+        later = None
+    if later != parts:
+        raise SetupError([f"{CONFIG_PATH}: \"parts\" at {documents[:12]}, the newest document commit, differ from {where}, "
+                          "where the gate reads them; a change to the parts is committed before conventions, which then "
+                          "runs again"])
 
 
 def qa_folders(root: Path, base: str) -> list[str]:
@@ -651,9 +701,12 @@ def check_versions(parts: list[Part], temp: Path, timeout: float) -> None:
     folder.mkdir()
     home.mkdir()
     problems = []
+    # A project's profile is not reviewed in keyturn's pull requests (ADR 0131): its version commands get the caller's
+    # environment without the variables whose names say they hold a secret.
+    plain = {name: value for name, value in ENV.items() if not SECRET_NAME.search(name)}
     for part in parts:
         for tool in part.profile["tools"]:
-            code, expected = version_of(tool, folder, timeout, ENV)
+            code, expected = version_of(tool, folder, timeout, plain if part.project else ENV)
             if code != 0:
                 problems.append(f"{tool['command']} does not say its version (exit {code}): {expected or 'no output'}")
                 continue
@@ -1805,11 +1858,15 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             reference, where = conventions_commit(root, base, head, others)
             parts = load_parts(root, reference, where, profiles_dir, Path(temp))
             documents = documents_commit(root, base, head, others)
+            check_parts_unchanged(root, reference, where, documents,
+                                  load_config(root, reference, where, Path(temp) / "parts-check"))
             qa = qa_folders(root, documents)
             configs = [f"**/{pattern}" for part in parts for pattern in part.profile["protected"]]
             configs += [in_part(part, name) for part in parts if part.profile["pinned"] for name in part.profile["pinned"]["files"]]
             evidence = [EVIDENCE.format(task=task)] if task is not None else []
             scan_ignores = [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]] + [SECRET_IGNORE]
+            earlier_ignores = base_scan_ignores(root, base, reference, profiles_dir, Path(temp))
+            scan_ignores += earlier_ignores
             check_others(root, base, head, others, qa, configs, evidence, scan_ignores)
             check_tools(parts)
             make_caches(parts)
@@ -1817,7 +1874,8 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             pin = load_pin(SECRET_SCANNER)
             scanner = install_scanner(SECRET_SCANNER, pin, cache_folder(), Path(temp))
             skip = set(others)
-            results = [check_protected(changed_paths(root, base, head, skip), protected_patterns(parts, qa))]
+            protected = protected_patterns(parts, qa) + earlier_ignores
+            results = [check_protected(changed_paths(root, base, head, skip), protected)]
             results.append(check_secrets(root, base, head, scanner, pin["version"], Path(temp), timeout))
             files, images = binary_files(root, [f"{base}..{head}"])
             unscanned = {"files": files, "evidence_images": images}

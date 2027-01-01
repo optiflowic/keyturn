@@ -42,7 +42,13 @@ def load_gate():
 SCANNERS = tempfile.TemporaryDirectory(prefix="keyturn-gate-test-scanners-")
 
 
+PYTHON_SHIM = tempfile.TemporaryDirectory(prefix="keyturn-gate-test-python-")
+
+
 def setUpModule():
+    # The test profile's "python3" is the Python running the tests, for every test, whatever python3 PATH has.
+    (Path(PYTHON_SHIM.name) / "python3").symlink_to(sys.executable)
+    os.environ["PATH"] = f"{PYTHON_SHIM.name}{os.pathsep}{os.environ['PATH']}"
     gate = load_gate()
     with tempfile.TemporaryDirectory() as temp:
         gate.install_scanner(gate.SECRET_SCANNER, gate.load_pin(gate.SECRET_SCANNER), Path(SCANNERS.name), Path(temp))
@@ -50,6 +56,7 @@ def setUpModule():
 
 def tearDownModule():
     SCANNERS.cleanup()
+    PYTHON_SHIM.cleanup()
 
 
 def fake_token() -> str:
@@ -1529,6 +1536,66 @@ class GateTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn(message, result.stderr)
 
+    def test_a_bad_command_in_the_profile_a_conventions_commit_writes_stops_the_gate(self):
+        self.put_profile(dict(PROFILE, checks=[{"name": "build", "run": ["./check.sh"]}]))
+        conventions = self.commit("conventions: a script as the build")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('profile fake: checks: build: "./check.sh" is not the command of one of its tools', result.stderr)
+
+    def test_a_conventions_commit_cannot_take_a_scan_s_ignore_file_out_to_change_it(self):
+        """scan_ignores of the base's profile stay the maintainer's, whatever a conventions commit writes (ADR 0104)."""
+        self.put_profile(dict(PROFILE, scan_ignores=[], protected=[".lintrc", ".scanignore"]))
+        self.put("app/.scanignore", "everything\n")
+        conventions = self.commit("conventions: drop the ignore file from the list, and change it")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{conventions[:12]} (conventions): changes app/.scanignore, which a conventions commit may not", result.stderr)
+        # The developer may not change it either, though the conventions commit's profile no longer names it.
+        self.git("reset", "-q", "--hard", self.base)
+        self.put_profile(dict(PROFILE, scan_ignores=[]))
+        conventions = self.commit("conventions: drop the ignore file from the list")
+        self.put("app/.scanignore", "everything\n")
+        self.commit("developer: change it")
+        self.assert_fails(self.gate("--others", f"conventions:{conventions}"), "FAIL protected-paths: app/.scanignore")
+
+    def test_a_change_to_the_parts_after_the_reference_commit_stops_the_gate(self):
+        """A spec commit may write keyturn/config.json; parts it changes after the reference would go unread (ADR 0131)."""
+        self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True, "parts": [
+            {"path": "app", "profile": "fake"}, {"path": "tool", "profile": "fake"}]}))
+        spec = self.commit("spec: a second part")
+        self.put("tool/BROKEN", "")
+        self.commit("developer")
+        result = self.gate("--others", f"spec:{spec}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f'"parts" at {spec[:12]}, the newest document commit, differ from the base', result.stderr)
+
+    def test_a_project_profile_s_version_command_gets_no_secret_of_the_caller(self):
+        self.write_profile(dict(PROFILE, tools=[{"command": PY, "install": "-", "version": [
+            PY, "-c", "import os; print(sorted(k for k in os.environ if k.endswith('TOKEN')))"]}]))
+        self.env.update(GH_TOKEN="not-a-real-token", MY_SERVICE_TOKEN="x")
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_project_profile_that_is_not_a_file_stops_the_gate(self):
+        def gitlink():
+            self.git("rm", "-q", "--cached", self.PROFILE_PATH)
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},{self.PROFILE_PATH}")
+        self.amend_base(gitlink)
+        (self.root / self.PROFILE_PATH).unlink()
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"profile fake: {self.PROFILE_PATH} at the base is there but cannot be read as a file", result.stderr)
+
+    def test_a_relative_path_entry_stops_the_gate_with_a_project_profile(self):
+        for entry in (".", "node_modules/.bin", ""):
+            with self.subTest(entry=entry):
+                env = dict(self.env, PATH=f"{entry}{os.pathsep}{self.env['PATH']}")
+                result = subprocess.run([sys.executable, str(GATE), "--base", self.base, "--profiles", str(self.profiles)],
+                                        cwd=self.root, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("PATH has entries that are not absolute folders", result.stderr)
+
     def test_another_role_s_commit_that_changes_a_profile_stops_the_gate(self):
         for role in ("spec", "design", "qa", "security-review", "review", "deliver", "merge", "answer"):
             with self.subTest(role):
@@ -1577,7 +1644,8 @@ class GateTest(unittest.TestCase):
                                          'checks: build: "./check.sh" is not the command of one of its tools'),
             "a path in a folder": (dict(PROFILE, setup=[["scripts/setup"]]), 'setup: "scripts/setup" is not the command'),
             "a command not named": (dict(PROFILE, count_tests=["counter"]), 'count_tests: "counter" is not the command'),
-            "an absolute path": (dict(PROFILE, versions=[sys.executable, "--version"]), "versions: "),
+            "an absolute path": (dict(PROFILE, versions=[sys.executable, "--version"]),
+                                 f"versions: {json.dumps(sys.executable)} is not the command of one of its tools"),
             "a tool that is a path": (dict(PROFILE, tools=[{"command": "bin/tool", "install": "-", "version": ["bin/tool"]}]),
                                       'tools: "bin/tool": a tool\'s command is a name found on PATH, never a path'),
             "a lock reader": (dict(PROFILE, pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": ["./read"]}),
