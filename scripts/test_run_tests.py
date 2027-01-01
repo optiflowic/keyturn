@@ -42,7 +42,8 @@ class RunTestsTest(unittest.TestCase):
 
     def run_main(self, *args: str, environment: dict | None = None) -> tuple[int, str]:
         out = io.StringIO()
-        with mock.patch.dict("os.environ", environment or {}), redirect_stdout(out):
+        # Never the caller's GITHUB_ACTIONS: CI sets it for these tests too.
+        with mock.patch.dict("os.environ", {"GITHUB_ACTIONS": "", **(environment or {})}), redirect_stdout(out):
             code = run_tests.main(list(args), root=self.root)
         return code, out.getvalue()
 
@@ -89,9 +90,29 @@ class RunTestsTest(unittest.TestCase):
         self.assertIn("::endgroup::", out)
         self.assertIn("::error::failed: b", out)
 
+    def test_a_file_that_prints_a_ran_line_is_counted_by_its_own_summary(self):
+        self.suite("a", {"test_x.py": PASSING + "print('Ran 99 tests in 1.0s')\n"})
+        code, out = self.run_main("a")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ok   a: 2 tests", out)
+
+    def test_a_command_that_takes_too_long_is_stopped_and_fails_its_suite(self):
+        self.suite("a", {"test_x.py": "import time, unittest\nclass T(unittest.TestCase):\n"
+                                      "    def test_slow(self): time.sleep(30)\n"})
+        code, out = self.run_main("a", "--timeout", "1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("run_tests: stopped after 1 s", out)
+        self.assertIn("FAIL a: 0 tests", out)
+
+    def test_output_that_is_not_utf_8_does_not_stop_the_run(self):
+        self.suite("a", {"test_x.py": PASSING + "import sys\nsys.stdout.buffer.write(b'\\xff\\n')\n"})
+        code, out = self.run_main("a")
+        self.assertEqual(code, 0, out)
+
     def test_wrong_arguments(self):
         self.suite("a", {"test_x.py": PASSING})
-        for args in (["missing"], ["--whole", "missing", "a"], ["--whole", "a"], ["--jobs", "0", "a"]):
+        for args in (["missing"], ["--whole", "missing", "a"], ["--whole", "a"], ["--jobs", "0", "a"],
+                     ["--timeout", "0", "a"]):
             with self.subTest(args=args), redirect_stdout(io.StringIO()), \
                     mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as stop:
                 run_tests.main(args, root=self.root)

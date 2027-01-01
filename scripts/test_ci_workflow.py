@@ -17,11 +17,15 @@ def suites_in_workflow() -> list:
     if not match:
         raise AssertionError("the tests job has no `python scripts/run_tests.py ...` command")
     words = match.group(1).replace("\\\n", " ").split()
-    suites = []
-    for index, word in enumerate(words):
-        if word.startswith("--") or (index and words[index - 1] == "--whole"):
+    suites, index = [], 0
+    while index < len(words):
+        if words[index] in ("--whole", "--jobs", "--timeout"):
+            index += 2  # the option and its value
             continue
-        suites.append(word)
+        if words[index].startswith("-"):
+            raise AssertionError(f"the tests job gives run_tests.py an option this check does not know: {words[index]}")
+        suites.append(words[index])
+        index += 1
     return suites
 
 
