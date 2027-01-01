@@ -48,6 +48,7 @@ import json
 import os
 import platform
 import plistlib
+import pwd
 import re
 import subprocess
 import sys
@@ -93,6 +94,8 @@ MANAGED = {
 # and other names are ignored.
 DROP_INS = "managed-settings.d"
 # macOS configuration profiles (MDM) of the preference domain com.anthropic.claudecode: the computer's, and the user's.
+# The documentation names the domain, not the files: these are where macOS keeps a managed domain's settings, keyturn's
+# reading of it. A domain's settings given another way (the user's own ~/Library/Preferences) are not seen.
 MANAGED_PLISTS = {
     "Darwin": [Path("/Library/Managed Preferences/com.anthropic.claudecode.plist"),
                Path("/Library/Managed Preferences/{user}/com.anthropic.claudecode.plist")],
@@ -354,10 +357,7 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
             if inside(kept, folder) or inside(folder, kept):
                 problems.append(f"{kept}, which holds the usage records or the sandbox's answers, and {folder}, where "
                                 "sandboxed commands may write, overlap: keep them apart (ADR 0137)")
-    managed_only = any(managed and data.get("allowManagedPermissionRulesOnly") is True for _, data, managed in sources)
-    # With allowManagedPermissionRulesOnly, Claude Code ignores every other file's rules, as missing_rules() reads them.
-    rules = [rule for _, data, managed in sources if managed or not managed_only
-             for rule in deny_rules(Path("settings"), data)]
+    rules = counted_rules(sources)
     for folder in {records, (home / ".keyturn").resolve()}:
         relative = f"~/{folder.relative_to(home.resolve())}" if inside(folder, home.resolve()) else "/" + str(folder)
         wanted = f"Edit({relative}/**)"
@@ -414,7 +414,7 @@ def managed_paths(home: Path) -> list:
     """Every managed settings source on this machine, highest first: the server-managed settings' cache, the
     configuration profiles (macOS), the managed file, and its drop-ins."""
     system = platform.system()
-    user = os.environ.get("USER") or home.name
+    user = pwd.getpwuid(os.getuid()).pw_name  # the login, not $USER, which sudo or su may leave another's
     paths = [config_folder(home) / REMOTE_CACHE]
     paths += [Path(str(path).replace("{user}", user)) for path in MANAGED_PLISTS.get(system, [])]
     managed = MANAGED.get(system)
@@ -426,8 +426,11 @@ def managed_paths(home: Path) -> list:
         except FileNotFoundError:
             names = []
         except OSError:
-            names = [""]  # the folder is there, but cannot be listed: reported as a source not read
-        paths += [folder / name for name in names if name == "" or (name.endswith(".json") and not name.startswith("."))]
+            names = None  # the folder is there, but cannot be listed: reported as a source not read
+        if names is None:
+            paths.append(folder)
+        else:
+            paths += [folder / name for name in names if name.endswith(".json") and not name.startswith(".")]
     return paths
 
 
@@ -435,8 +438,8 @@ def read_managed(path: Path) -> dict | None:
     """A managed source's settings, or None when it is not there. One it cannot read raises CannotCheck. The remote
     cache's settings are checked both as the whole file and, when it holds one, as its "settings" object: its layout is
     not documented."""
-    if path.name == "":
-        raise CannotCheck(f"{path} cannot be listed")
+    if path.is_dir():
+        raise CannotCheck(f"{path} cannot be listed" if path.name == DROP_INS else f"{path} is a folder, not a file")
     if path.suffix == ".plist":
         try:
             with path.open("rb") as file:
@@ -467,6 +470,23 @@ def managed_settings(home: Path) -> tuple[list, list]:
         if isinstance(inner, dict):
             found.append((path, inner))
     return found, unread
+
+
+# Keys that choose how the managed sources combine, not a policy of their own.
+CONTROL_KEYS = {"managedSourcesBehavior", "wslInheritsWindowsSettings"}
+
+
+def counted_rules(sources: list) -> list:
+    """The deny rules that count: by default only the highest managed source that sets a policy key applies, so only its
+    rules count, never a lower one's (which would be looser); the others' rules count unless a managed source sets
+    allowManagedPermissionRulesOnly (Claude Code then ignores them)."""
+    managed = [(path, data) for path, data, is_managed in sources if is_managed]
+    first = next((path for path, data in managed if set(data) - CONTROL_KEYS), None)
+    managed_only = any(data.get("allowManagedPermissionRulesOnly") is True for _, data in managed)
+    rules = [rule for path, data in managed if path == first for rule in deny_rules(path, data)]
+    if not managed_only:
+        rules += [rule for path, data, is_managed in sources if not is_managed for rule in deny_rules(path, data)]
+    return rules
 
 
 def all_settings(root: Path, home: Path) -> list:
@@ -540,12 +560,7 @@ def covers(rule: str, wanted: str, home: Path) -> bool:
 
 
 def missing_rules(root: Path, home: Path) -> list:
-    deny, managed_only = [], False
-    for path, data, managed in all_settings(root, home):
-        if managed and data.get("allowManagedPermissionRulesOnly") is True:
-            managed_only = True  # Claude Code then ignores every other file's rules
-        deny.append((managed, deny_rules(path, data)))
-    deny = [rule for is_managed, rules in deny if is_managed or not managed_only for rule in rules]
+    deny = counted_rules(all_settings(root, home))
     return [wanted for wanted in required_rules() if not any(covers(rule, wanted, home) for rule in deny)]
 
 

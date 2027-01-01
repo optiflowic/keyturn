@@ -269,6 +269,21 @@ class StartSessionTest(unittest.TestCase):
         self.assertEqual(command[:2], ["claude", "--settings"])
         self.assertEqual(command[3:], ["--plugin-dir", "/p"])
 
+    def test_main_says_which_managed_source_it_could_not_read(self):
+        self.commit_config([])
+        drop_in = self.temp / "ClaudeCode" / "managed-settings.d" / "10-bad.json"
+        drop_in.parent.mkdir(parents=True)
+        drop_in.write_text("{", encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch.dict(check_settings.MANAGED, {check_settings.platform.system(): drop_in.parent.parent /
+                                                      "managed-settings.json"}), \
+                mock.patch.object(check_settings, "project_root", return_value=self.root), \
+                mock.patch.object(start_session.os, "execvp"), redirect_stderr(err):
+            start_session.main(["--"])
+        self.assertIn("start_session: a managed settings source cannot be read, so the sandbox's settings are not fully "
+                      f"checked: {drop_in} is not JSON", err.getvalue())
+        self.assertIn("サンドボックスの設定は確かめきれていません", start_session.MESSAGES["ja"]["managed_unread"])
+
     def test_a_host_marked_open_to_anyone_says_so_and_a_declined_one_says_how_to_allow_it(self):
         self.commit_config([{"path": "api", "profile": "go"}])
         self.answers = [True, True, False]

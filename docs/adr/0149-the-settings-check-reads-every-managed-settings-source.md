@@ -10,7 +10,7 @@
 Claude Code's documentation ("Managed settings", "Server-managed settings", "Settings"; checked on Claude Code 2.1.352) names, for macOS and Linux:
 
 1. Server-managed settings, fetched from Anthropic at startup and cached in `remote-settings.json` in Claude Code's folder (`~/.claude`, or `CLAUDE_CONFIG_DIR`), applied from the cache for 24 hours.
-2. On macOS, configuration profiles (MDM) of the preference domain `com.anthropic.claudecode`, with the keys of `managed-settings.json`.
+2. On macOS, configuration profiles (MDM) of the preference domain `com.anthropic.claudecode`, with the keys of `managed-settings.json`. The documentation names the domain, not a file: macOS keeps a managed domain's settings in `/Library/Managed Preferences/` (the computer's) and in a folder of the user's name there, which is keyturn's reading, not the documentation's.
 3. `managed-settings.json` (`/Library/Application Support/ClaudeCode/`, `/etc/claude-code/`).
 4. `managed-settings.d/*.json` beside it, merged after it in alphabetical order; hidden files and other names are ignored.
 
@@ -27,13 +27,14 @@ By default (`managedSourcesBehavior: "first-wins"`), only the highest of these t
 Option 1.
 
 - The check reads, highest first, the server-managed settings' cache, the configuration profiles under `/Library/Managed Preferences/` (the computer's, and the user's folder there, on macOS), the managed file, and its drop-ins. In the cache it checks the whole file, and a `settings` object in it too, since the cache's layout is not documented.
-- Each is checked as the managed file was: a weakening value, a value over the session's strict ones, and `allowManagedPermissionRulesOnly` for the deny rules.
+- Each is checked as the managed file was, for a weakening value and a value over the session's strict ones. For the deny rules, which must be there, the stricter reading is the other way: only the rules of the highest managed source that sets a policy key count (a key that only chooses how the sources combine is not one), with the user's and the project's unless a managed source sets `allowManagedPermissionRulesOnly`.
+- The sources not read are named by `check_settings.py` and `start_session.py` only; `run_role.py`'s check of the sandbox does not repeat them, since `deliver` takes them from `check_settings.py`'s output.
 - A source that is there but cannot be read (a file it may not open, a folder it cannot list, a file that is not JSON or not a property list) does not stop it: `check_settings.py` prints `managed settings not checked: <why>` for each and `start_session.py` says it too; the delivery report then says the sandbox's settings were not fully checked, and which source.
-- Server-managed settings that were never cached on the computer cannot be seen; the README says so.
+- Server-managed settings that were never cached on the computer cannot be seen, nor a domain's settings given other than by a configuration profile; the README says so.
 
 ## Reasons
 
-- Checking every source as if it applied is stricter than Claude Code, never looser: a value in a source Claude Code skips stops the check without need, which the person fixes with the organization, but no weakening value passes.
+- Checking every source for a weakening value as if it applied, and counting only the applied source's deny rules, is stricter than Claude Code, never looser: a value in a source Claude Code skips stops the check without need, which the person fixes with the organization, but no weakening value, and no rule Claude Code would not apply, passes.
 - A setting kept from the user is the organization's to keep (the issue leaves changing it out of scope); naming it is what the person and the client can act on.
 
 ## Consequences

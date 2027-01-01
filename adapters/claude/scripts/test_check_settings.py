@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import plistlib
+import pwd
 import os
 import shutil
 import subprocess
@@ -25,6 +26,7 @@ import check_settings  # noqa: E402
 SHIPPED = json.loads(check_settings.ENVIRONMENT.read_text(encoding="utf-8"))
 ENV = SHIPPED["env"]
 REQUIRED = check_settings.required_rules()
+LOGIN = pwd.getpwuid(os.getuid()).pw_name
 
 
 class CheckSettingsTest(unittest.TestCase):
@@ -315,7 +317,7 @@ class CheckSettingsTest(unittest.TestCase):
         folder = self.temp / "ClaudeCode"
         (folder / "managed-settings.d").mkdir(parents=True)
         profiles = self.temp / "Managed Preferences"
-        (profiles / "someone").mkdir(parents=True)
+        (profiles / LOGIN).mkdir(parents=True)
         system = check_settings.platform.system()
         patches = [mock.patch.dict(check_settings.MANAGED, {system: folder / "managed-settings.json"}),
                    mock.patch.dict(check_settings.MANAGED_PLISTS, {system: [
@@ -331,18 +333,18 @@ class CheckSettingsTest(unittest.TestCase):
         folder, profiles = self.managed_sources()
         weak = {"sandbox": {"allowUnsandboxedCommands": True}}
         sources = [folder / "managed-settings.d" / "10-policy.json", profiles / "com.anthropic.claudecode.plist",
-                   profiles / "someone" / "com.anthropic.claudecode.plist", self.home / ".claude" / "remote-settings.json"]
+                   profiles / LOGIN / "com.anthropic.claudecode.plist", self.home / ".claude" / "remote-settings.json"]
         for source in sources:
             with self.subTest(source=source.name):
                 if source.suffix == ".plist":
                     source.write_bytes(plistlib.dumps(weak))
                 else:
                     source.write_text(json.dumps(weak), encoding="utf-8")
-                code, out, _ = self.run_check(dict(ENV, USER="someone"))
+                code, out, _ = self.run_check(dict(ENV, USER="someone-else"))  # the login counts, not $USER
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"{source} sets sandbox.allowUnsandboxedCommands to true, over the session's settings", out)
                 source.unlink()
-        self.assertEqual(self.run_check(dict(ENV, USER="someone"))[0], 0)
+        self.assertEqual(self.run_check()[0], 0)
 
     def test_the_remote_cache_s_settings_object_is_read_too(self):
         self.in_place()
@@ -384,6 +386,31 @@ class CheckSettingsTest(unittest.TestCase):
         code, out, err = self.run_check()
         self.assertEqual(code, 0, out + err)
         self.assertIn("10-bad.json is not JSON", out)
+
+    def test_only_the_highest_managed_source_s_deny_rules_count(self):
+        """Claude Code applies only the highest managed source that sets a policy key, so a lower one's rules are not
+        counted."""
+        folder, _ = self.managed_sources()
+        self.write(folder / "managed-settings.json", REQUIRED)
+        self.assertEqual(self.run_check()[0], 0)
+        self.write(self.home / ".claude" / "remote-settings.json", ["Read(~/.other/**)"])
+        self.write(self.root / ".claude" / "settings.local.json", [])
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing: deny rule", out)
+        (self.home / ".claude" / "remote-settings.json").write_text(json.dumps({"managedSourcesBehavior": "merge"}),
+                                                                      encoding="utf-8")
+        self.assertEqual(self.run_check()[0], 0)  # a control key alone is not a policy
+
+    def test_a_drop_in_folder_it_cannot_list_and_a_profile_that_is_not_a_dictionary_are_said(self):
+        self.in_place()
+        folder, profiles = self.managed_sources()
+        (profiles / "com.anthropic.claudecode.plist").write_bytes(plistlib.dumps(["a list"]))
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+            code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("com.anthropic.claudecode.plist is not a dictionary of settings", out)
+        self.assertIn(f"{folder / 'managed-settings.d'} cannot be listed", out)
 
     def test_a_settings_file_that_is_not_json(self):
         (self.root / ".claude" / "settings.json").write_text("{", encoding="utf-8")
