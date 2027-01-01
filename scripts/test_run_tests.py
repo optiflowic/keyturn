@@ -109,10 +109,22 @@ class RunTestsTest(unittest.TestCase):
         code, out = self.run_main("a")
         self.assertEqual(code, 0, out)
 
+    def test_windows_line_ends_and_a_process_that_cannot_start(self):
+        self.assertEqual(run_tests.text(b"Ran 2 tests in 0.1s\r\n\r\nOK\r\n"), "Ran 2 tests in 0.1s\n\nOK\n")
+        self.assertEqual(run_tests.RAN.findall(run_tests.text(b"Ran 2 tests in 0.1s\r\n\r\nOK\r\n")), ["2"])
+        self.suite("a", {"test_x.py": PASSING})
+        with mock.patch.object(run_tests.subprocess, "run", side_effect=OSError(24, "Too many open files")):
+            code, out = self.run_main("a")
+        self.assertEqual(code, 1, out)
+        self.assertIn("run_tests: could not start: Too many open files", out)
+
     def test_wrong_arguments(self):
         self.suite("a", {"test_x.py": PASSING})
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (self.root / "link").symlink_to(outside)
         for args in (["missing"], ["--whole", "missing", "a"], ["--whole", "a"], ["--jobs", "0", "a"],
-                     ["--timeout", "0", "a"]):
+                     ["--timeout", "0", "a"], ["link"], [str(outside)]):
             with self.subTest(args=args), redirect_stdout(io.StringIO()), \
                     mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as stop:
                 run_tests.main(args, root=self.root)

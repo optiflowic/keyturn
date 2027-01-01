@@ -47,9 +47,16 @@ def run(root: Path, command: list[str], timeout: float) -> tuple[int | None, str
         result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 check=False, timeout=timeout)
     except subprocess.TimeoutExpired as stopped:
-        output = (stopped.output or b"").decode("utf-8", errors="replace")
+        output = text(stopped.output or b"")
         return None, f"{output}\nrun_tests: stopped after {timeout:g} s\n", time.monotonic() - start
-    return result.returncode, result.stdout.decode("utf-8", errors="replace"), time.monotonic() - start
+    except OSError as error:  # the process could not start (too many open files, for example)
+        return None, f"run_tests: could not start: {error.strerror or error}\n", time.monotonic() - start
+    return result.returncode, text(result.stdout), time.monotonic() - start
+
+
+def text(output: bytes) -> str:
+    """A command's output as text, with Windows' line ends as \\n, so that unittest's summary is found on any system."""
+    return output.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
@@ -64,7 +71,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     if args.timeout <= 0:
         parser.error("--timeout must be more than 0")
     for suite in [*args.suites, *args.whole]:
-        if not (root / suite).is_dir():
+        folder = (root / suite).resolve()
+        if not folder.is_dir() or not folder.is_relative_to(root.resolve()):
             parser.error(f"{suite} is not a folder of the repository")
     unknown = sorted(set(args.whole) - set(args.suites))
     if unknown:
