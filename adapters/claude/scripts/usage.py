@@ -310,9 +310,9 @@ def hard_stops(record: dict | None, now: float, hard: float) -> list:
     """
     states = window_states(record, now, max_age_minutes=float("inf"))
     releases = read_releases()
-    return [f"{label} window at {states[name]['used']:.0f}% (limit {hard:g}%), resets at {utc(states[name]['resets_at'])}"
-            for name, label in WINDOWS.items()
-            if "used" in states[name] and states[name]["used"] >= hard and not is_released(releases, name, states[name], "hard")]
+    return [f"{label} window at {state['used']:.0f}% (limit {hard:g}%), resets at {utc(state['resets_at'])}"
+            for name, label in WINDOWS.items() if "used" in (state := states[name])
+            and state["used"] >= hard and not is_released(releases, name, state, "hard")]
 
 
 def hard_limit() -> float:

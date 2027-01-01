@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import fcntl
 import json
 import os
@@ -114,6 +115,10 @@ SANDBOX_CLAIMS = ["KEYTURN_SANDBOX_SETTINGS", "SANDBOX_RUNTIME"]
 PROBE_HOST = "example.com"
 PROBE_ADDRESS = ("192.0.2.1", 443)
 PROBE_SECONDS = 5
+# What the system answers where the sandbox refuses a write or a connection: macOS's sandbox gives EPERM; a read-only
+# mount or a network namespace, as on Linux (not tried yet), gives the others.
+WRITE_REFUSED = {errno.EPERM, errno.EACCES, errno.EROFS}
+CONNECT_REFUSED = {errno.EPERM, errno.EACCES, errno.ENETUNREACH, errno.ENETDOWN, errno.EHOSTUNREACH}
 # What a run that does not count prints of the role's answer and the process's errors.
 MAX_DETAIL_LINES, MAX_DETAIL_CHARS = 40, 300
 LANGUAGE = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{1,8})*")
@@ -774,9 +779,9 @@ def write_denied(folder: Path) -> str | None:
     probe = folder / f".run-role-probe-{os.getpid()}"
     try:
         descriptor = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except PermissionError:
-        return None
     except OSError as error:
+        if error.errno in WRITE_REFUSED:
+            return None
         return f"could not try to write in {folder}: {error.strerror or error}"
     os.close(descriptor)
     probe.unlink(missing_ok=True)
@@ -819,10 +824,11 @@ def direct_refused(address: tuple) -> str | None:
     try:
         with socket.create_connection(address, timeout=PROBE_SECONDS):
             pass
-    except PermissionError:
-        return None
     except OSError as error:
-        return f"a connection to {address[0]} without the proxy was not refused by the system ({error.strerror or type(error).__name__})"
+        if error.errno in CONNECT_REFUSED:
+            return None
+        why = error.strerror or type(error).__name__
+        return f"a connection to {address[0]} without the proxy was not refused by the system ({why})"
     return f"it could connect to {address[0]} without the proxy"
 
 
@@ -834,13 +840,14 @@ def confirm_sandbox() -> bool:
     problems = [problem for problem in (write_denied(Path.home() / ".keyturn"), proxy_refuses(PROBE_HOST),
                                         direct_refused(PROBE_ADDRESS)) if problem]
     if problems:
-        raise CannotStart(f"the environment says this runs inside the sandbox ({', '.join(n for n in SANDBOX_CLAIMS if os.environ.get(n))}), "
-                          f"but it could not be confirmed: {'; '.join(problems)}; start the session with start_session.py, "
-                          "or run this outside any sandbox with neither variable set")
+        claims = ", ".join(name for name in SANDBOX_CLAIMS if os.environ.get(name))
+        raise CannotStart(f"the environment says this runs inside the sandbox ({claims}), but it could not be "
+                          f"confirmed: {'; '.join(problems)}; start the session with start_session.py, or run this "
+                          "outside any sandbox with neither variable set")
     return True
 
 
-def inner_settings(folder: Path, inside: bool) -> str | None:
+def inner_settings(inside: bool) -> str | None:
     """The settings file the process gets, or None for none: environment-settings.json outside the sandbox, as before
     (none with Bedrock); inside, the same environment with the process's own sandbox off, since a sandbox cannot start
     inside another one, and the process runs in the one it inherits (ADR 0147)."""
@@ -853,9 +860,13 @@ def inner_settings(folder: Path, inside: bool) -> str | None:
         raise CannotStart(f"cannot read environment-settings.json: {error}") from None
     if truthy(os.environ.get("CLAUDE_CODE_USE_BEDROCK")):
         data["env"] = {name: value for name, value in (data.get("env") or {}).items() if not name.startswith("AWS_")}
-    data["sandbox"] = {"enabled": False}
-    path = folder / "settings.json"
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    data["sandbox"] = {"enabled": False}  # the whole object: the session's sandbox holds the rest
+    try:
+        STATE["settings"] = tempfile.mkdtemp(prefix="keyturn-role-settings-")
+        path = Path(STATE["settings"]) / "settings.json"
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        raise CannotStart(f"cannot write the process's settings file: {error.strerror or error}") from None
     return str(path)
 
 
@@ -943,7 +954,8 @@ def reported_windows(info: object, now: float) -> dict:
 
 # A variable whose name says it holds a secret, and the forms of the common tokens: hidden in what the script prints of
 # the role's answer and the process's errors. A guard for the plain cases, not a secret scanner.
-SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|AUTH|PROXY", re.I)
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|(?:^|_)AUTH(?:_|$)|PROXY",
+                         re.I)
 SECRET_FORMS = re.compile(
     r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"  # the user and password of an address, such as the sandbox's proxy
     r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
@@ -954,8 +966,11 @@ SECRET_FORMS = re.compile(
 def hidden(text: str) -> str:
     """text with the values of the secret variables in this environment, and the common token forms, replaced."""
     for name, value in os.environ.items():
-        if SECRET_NAME.search(name) and len(value) >= 8 and not value.startswith("/"):  # a path is not a secret
-            text = text.replace(value, "[hidden]")
+        if SECRET_NAME.search(name) and not value.startswith("/"):  # a path is not a secret
+            # The whole value, then each of its lines: a key over several lines may be quoted in part.
+            for piece in [value, *value.splitlines()]:
+                if len(piece.strip()) >= 8:
+                    text = text.replace(piece.strip(), "[hidden]")
     return SECRET_FORMS.sub("[hidden]", text)
 
 
@@ -1086,7 +1101,8 @@ class Run:
                 text = part.get("content")
                 if isinstance(text, list):
                     text = " ".join(str(item.get("text", "")) for item in text if isinstance(item, dict))
-                self.errors.append(f"tool error: {text}")
+                if isinstance(text, str) and text.strip() and len(self.errors) < MAX_DETAIL_LINES:
+                    self.errors.append(f"tool error: {text[:4 * MAX_DETAIL_CHARS]}")
 
     def check_init(self, event: dict) -> None:
         tools = sorted(event.get("tools") or [])
@@ -1111,11 +1127,14 @@ class Run:
         """For a run that does not count: the role's answer and the errors the process reported, on lines of their own
         before the summary line, cut, with secret values hidden."""
         result = self.result or {}
-        lines = [f"run_role: answer: {line}" for line in str(result.get("result") or "").splitlines() if line.strip()]
+        # Hidden before the text is split or its spaces joined, so that a secret value is found whole.
+        lines = [f"run_role: answer: {line}" for line in hidden(str(result.get("result") or "")).splitlines()
+                 if line.strip()]
         errors = result.get("errors")
-        lines += [f"run_role: error: {error}" for error in self.errors + (errors if isinstance(errors, list) else [])]
+        lines += [f"run_role: error: {hidden(str(error))}"
+                  for error in self.errors + (errors if isinstance(errors, list) else [])]
         for line in lines[:MAX_DETAIL_LINES]:
-            line = hidden(" ".join(str(line).split()))
+            line = hidden(" ".join(line.split()))
             print(line if len(line) <= MAX_DETAIL_CHARS else line[:MAX_DETAIL_CHARS] + " [cut]", file=sys.stderr)
         if len(lines) > MAX_DETAIL_LINES:
             print(f"run_role: [{len(lines) - MAX_DETAIL_LINES} more lines of the answer and errors left out]",
@@ -1234,8 +1253,7 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str, ins
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         STATE["gh_config"] = tempfile.mkdtemp(prefix="keyturn-role-gh-")
-        STATE["settings"] = tempfile.mkdtemp(prefix="keyturn-role-settings-")
-        settings = inner_settings(Path(STATE["settings"]), inside)
+        settings = inner_settings(inside)
         process = subprocess.Popen(command(config, claude, settings), cwd=repository,
                                    env=environment(STATE["gh_config"]),
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
@@ -1376,6 +1394,8 @@ def main(argv: list | None = None) -> int:
             usage.usage_file()
         except usage.ConfigError as error:
             raise CannotStart(f"the usage settings are wrong: {error}") from None
+        if reasons := usage.hard_stops(usage.read_record(), time.time(), hard):
+            raise CannotStart(usage_stopped(reasons).replace("so the role was stopped", "so the role was not started"))
         inside = confirm_sandbox()
         LOCK = Lock(common / f"keyturn-run-role-{args.role}.lock")
         for number in SIGNALS:  # before QA's gate, which a signal must stop too

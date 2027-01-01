@@ -4,6 +4,7 @@ The real process is tried as docs/trying-locally.md says (the code-word trial).
 """
 
 import base64
+import errno
 import io
 import json
 import os
@@ -522,6 +523,7 @@ class RunRoleTest(RoleCase):
         self.assertIn("5-hour window at 95% (limit 90%)", err)
         self.assertIn("usage.py release", err)
         # The hook's limit, from the same variable; a wrong value stops it before it starts.
+        self.usage_file.unlink()  # the run above recorded 95%, which would stop the next before it starts
         self.assertNotCounted(self.good(events=[init(), rate(0.6, 0.1), result()]), "limit 50%",
                               env={"KEYTURN_HARD_LIMIT": "50"})
         code, _, err = self.review(self.good(), env={"KEYTURN_HARD_LIMIT": "150"})
@@ -537,16 +539,19 @@ class RunRoleTest(RoleCase):
         self.assertEqual(self.review(self.good(events=[init(), report, result()]))[0], 0)
         release.write_text(json.dumps({"five_hour": {"resets_at": resets, "stop": "soft", "released_at": 1}}),
                            encoding="utf-8")
+        self.usage_file.unlink()  # recorded by the run above; with a soft release alone, it would stop the start
         self.assertNotCounted(self.good(events=[init(), report, result()]), "hard limit")
 
-    def test_a_window_the_report_leaves_out_keeps_the_file_s_value(self):
+    def test_a_window_at_the_hard_limit_in_the_file_starts_nothing(self):
         resets = time.time() + 3600
         high = {"written_at": 1, "windows": {"seven_day": {"used_percentage": 97.0, "resets_at": resets + 86400,
                                                            "recorded_at": time.time() - 7200}}}
         self.usage_file.write_text(json.dumps(high), encoding="utf-8")
-        report = rate(0.2, 0.1)
-        del report["rate_limit_info"]["unifiedWindows"]["seven_day"]
-        self.assertNotCounted(self.good(events=[init(), report, result()]), "7-day window at 97%")
+        code, _, err = self.review(self.good())
+        self.assertEqual(code, 2)
+        self.assertIn("7-day window at 97%", err)
+        self.assertIn("not started", err)
+        self.assertFalse(self.out.exists())
 
     # --- The sandbox (ADR 0147) -----------------------------------------------------------------------------------
 
@@ -597,9 +602,10 @@ class RunRoleTest(RoleCase):
                 self.assertEqual(code, 2)
                 self.assertIn("could not be confirmed: it could write in /home/.keyturn", err)
                 self.assertFalse(self.out.exists())
-        code, _, err = self.review(self.good(), env={"SANDBOX_RUNTIME": "1"})  # the checks as they are, outside
+        with mock.patch.object(run_role, "write_denied", return_value="it could write in /home/.keyturn"):
+            code, _, err = self.review(self.good(), env={"SANDBOX_RUNTIME": "1"})
         self.assertEqual(code, 2)
-        self.assertIn("SANDBOX_RUNTIME", err)
+        self.assertIn("(SANDBOX_RUNTIME)", err)
         self.assertFalse(self.out.exists())
 
     # --- What a run that does not count shows ---------------------------------------------------------------------
@@ -1099,8 +1105,9 @@ class SandboxChecksTest(unittest.TestCase):
         self.assertIn("it could write in", run_role.write_denied(self.temp) or "")
         self.assertEqual(list(self.temp.iterdir()), [])  # the probe is removed
         self.assertIn("could not try to write", run_role.write_denied(self.temp / "missing") or "")
-        with mock.patch.object(run_role.os, "open", side_effect=PermissionError(1, "Operation not permitted")):
-            self.assertIsNone(run_role.write_denied(self.temp))
+        for number in (errno.EPERM, errno.EACCES, errno.EROFS):  # macOS's sandbox; a read-only mount, as on Linux
+            with mock.patch.object(run_role.os, "open", side_effect=OSError(number, os.strerror(number))):
+                self.assertIsNone(run_role.write_denied(self.temp))
 
     def proxy(self, answer):
         """A proxy on this machine that answers every request with the status line given, and keeps what it got."""
@@ -1145,17 +1152,20 @@ class SandboxChecksTest(unittest.TestCase):
             self.assertIn("could not ask the sandbox's proxy", run_role.proxy_refuses("example.com") or "")
 
     def test_a_direct_connection_the_system_refuses_confirms_it(self):
-        with mock.patch.object(run_role.socket, "create_connection", side_effect=PermissionError(1, "denied")):
-            self.assertIsNone(run_role.direct_refused(("192.0.2.1", 443)))
+        for number in (errno.EPERM, errno.ENETUNREACH):  # macOS's sandbox; a network namespace, as on Linux
+            with mock.patch.object(run_role.socket, "create_connection", side_effect=OSError(number, "refused")):
+                self.assertIsNone(run_role.direct_refused(("192.0.2.1", 443)))
         with mock.patch.object(run_role.socket, "create_connection", side_effect=TimeoutError("timed out")):
             self.assertIn("was not refused by the system", run_role.direct_refused(("192.0.2.1", 443)) or "")
         with mock.patch.object(run_role.socket, "create_connection", return_value=mock.MagicMock()):
             self.assertIn("could connect", run_role.direct_refused(("192.0.2.1", 443)) or "")
 
     def test_secret_values_are_hidden(self):
-        with mock.patch.dict(os.environ, {"MY_API_KEY": "abcdefgh1234", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null"}):
-            text = run_role.hidden("key abcdefgh1234 at /dev/null; sk-ant-" + "x" * 30 + " Authorization: Bearer abc")
-        self.assertEqual(text, "key [hidden] at /dev/null; [hidden] [hidden]")
+        with mock.patch.dict(os.environ, {"MY_API_KEY": "abcdefgh1234", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
+                                          "GIT_AUTHOR_NAME": "Some Author", "DEPLOY_KEY_TOKEN": "line-one-1\nline-two-2"}):
+            text = run_role.hidden("key abcdefgh1234 at /dev/null; sk-ant-" + "x" * 30 + " Authorization: Bearer abc"
+                                   " by Some Author; line-two-2")
+        self.assertEqual(text, "key [hidden] at /dev/null; [hidden] [hidden] by Some Author; [hidden]")
 
 
 class ContainersTest(unittest.TestCase):

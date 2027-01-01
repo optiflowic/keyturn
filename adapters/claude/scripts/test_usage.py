@@ -10,8 +10,12 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("usage.py")
+sys.path.insert(0, str(SCRIPT.parent))
+
+import usage  # noqa: E402
 NOW = 1_800_000_000.0  # a fixed "now", in epoch seconds
 HOUR = 3600.0
 
@@ -465,6 +469,47 @@ class UsageTest(unittest.TestCase):
                 result = self.run_script("check", extra_env={"KEYTURN_PLAN_WINDOWS": value})
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("KEYTURN_PLAN_WINDOWS must name", result.stdout)
+
+
+class HardStopsTest(unittest.TestCase):
+    """hard_stops and hard_limit, which the hook and run_role.py share (ADR 0147)."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.env = mock.patch.dict(os.environ, {"KEYTURN_USAGE_FILE": str(Path(self.folder.name) / "usage.json"),
+                                                "KEYTURN_HARD_LIMIT": ""})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.now = 1_800_000_000.0
+
+    def record(self, used, resets_in=3600, recorded_ago=7200):
+        return {"windows": {"five_hour": {"used_percentage": used, "resets_at": self.now + resets_in,
+                                          "recorded_at": self.now - recorded_ago}}}
+
+    def test_a_known_value_at_the_limit_stops_also_when_old(self):
+        self.assertEqual(usage.hard_stops(self.record(95.0), self.now, 90.0),
+                         ["5-hour window at 95% (limit 90%), resets at " + usage.utc(self.now + 3600)])
+        self.assertEqual(usage.hard_stops(self.record(89.0), self.now, 90.0), [])
+
+    def test_a_window_past_its_reset_or_none_does_not_stop(self):
+        self.assertEqual(usage.hard_stops(self.record(95.0, resets_in=-1), self.now, 90.0), [])
+        self.assertEqual(usage.hard_stops(None, self.now, 90.0), [])
+
+    def test_a_hard_release_of_the_same_window_lifts_it_and_a_soft_one_does_not(self):
+        for stop, expected in (("hard", 0), ("soft", 1)):
+            with self.subTest(stop=stop):
+                usage.write_json(usage.release_file(), {"five_hour": {"resets_at": self.now + 3600, "stop": stop}})
+                self.assertEqual(len(usage.hard_stops(self.record(95.0), self.now, 90.0)), expected)
+
+    def test_the_hard_limit_comes_from_the_variable_and_a_wrong_one_is_an_error(self):
+        self.assertEqual(usage.hard_limit(), 90.0)
+        with mock.patch.dict(os.environ, {"KEYTURN_HARD_LIMIT": "75"}):
+            self.assertEqual(usage.hard_limit(), 75.0)
+        for value in ("150", "abc", "0"):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"KEYTURN_HARD_LIMIT": value}):
+                with self.assertRaises(usage.ConfigError):
+                    usage.hard_limit()
 
 
 if __name__ == "__main__":
