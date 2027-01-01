@@ -22,10 +22,11 @@
 
 Option 1:
 
-- **Scan ignore files.** When the reference commit is not the base, the scan ignore files of the profiles at the base (when the base has a profile the gate can read) are kept as protected paths and as files no role's commit may change, with those of the reference commit's profile.
+- **Scan ignore files.** When the reference commit is not the base, the scan ignore files the profiles at the base name (read from their `scan_ignores` alone, so that a base profile that fails another check still keeps them) are kept as protected paths and as files no role's commit may change, with those of the reference commit's profile.
 - **`parts`.** When the newest document commit is later than the reference commit and its `parts` differ from those at the reference, the gate stops with a setup error (exit 2): a change to the parts is committed before `conventions`, which then runs again.
 - **The tools' `version` commands.** For a project's profile, the run that stands for the caller gets the caller's environment without the variables whose names say they hold a secret (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `CREDENTIAL`, `AUTH`, and the like). Keyturn's own profiles keep the caller's environment, as before.
 - **A profile that is not a file.** A project's `profile.json` that is in the tree at the reference commit as anything but a regular file is a setup error.
+- **The `react-spa` profile's own command tests.** ADR 0131 moves the tests of behaviour that read `go` or `react-spa` to the test profile. The two tests that run `react-spa`'s own lock-file commands (`install_scripts.read` and `installed`, in Node.js) test that profile, not the gate, so they cannot move: they stay, with the check of its `browser_server` field, until #356 removes the profile. Every test of the gate's behaviour uses the test profile.
 - **`PATH`.** When a part's profile is the project's, an entry of `PATH` that is not an absolute folder (`.`, `node_modules/.bin`, or an empty one) is a setup error.
 
 ## Reasons

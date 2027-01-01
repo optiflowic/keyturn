@@ -584,17 +584,37 @@ def load_parts(root: Path, reference: str, where: str, profiles_dir: Path, temp:
     return parts
 
 
-def base_scan_ignores(root: Path, base: str, reference: str, profiles_dir: Path, temp: Path) -> list[str]:
-    """The scan ignore files of the profiles at the base, when the reference is a later commit: a conventions commit may
-    change a profile, but never take a file out of scan_ignores to change it (ADR 0104). None when the base has no
-    profile it can read (the first delivery)."""
+def base_scan_ignores(root: Path, base: str, reference: str, profiles_dir: Path) -> list[str]:
+    """The scan ignore files the profiles at the base name, when the reference is a later commit: a conventions commit may
+    change a profile, but never take a file out of scan_ignores to change it (ADR 0104, ADR 0148). Read without the rest
+    of the profiles' checks, so that a base profile that fails another check still keeps its files. None when the base
+    has no configuration or profile (the first delivery)."""
     if reference == base:
         return []
-    try:
-        parts = load_parts(root, base, "the base", profiles_dir, temp / "base-profiles")
-    except SetupError:
-        return []
-    return [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]]
+
+    def json_at(path: str) -> object:
+        text = None if symlink_on(root, base, path) else file_at(root, base, path)
+        try:
+            return json.loads(text) if text is not None else None
+        except json.JSONDecodeError:
+            return None
+
+    config = json_at(CONFIG_PATH)
+    entries = config.get("parts") if isinstance(config, dict) else None
+    patterns: list[str] = []
+    for entry in entries if isinstance(entries, list) else []:
+        name = entry.get("profile") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            continue
+        profile = json_at(f"{PROJECT_PROFILES}/{name}/profile.json")
+        if profile is None:
+            try:
+                profile = json.loads((profiles_dir / name / "profile.json").read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                profile = None
+        ignores = profile.get("scan_ignores") if isinstance(profile, dict) else None
+        patterns += [f"**/{item}" for item in (ignores if isinstance(ignores, list) else []) if isinstance(item, str) and item]
+    return patterns
 
 
 def check_parts_unchanged(root: Path, reference: str, where: str, documents: str, parts: list[dict]) -> None:
@@ -1865,7 +1885,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             configs += [in_part(part, name) for part in parts if part.profile["pinned"] for name in part.profile["pinned"]["files"]]
             evidence = [EVIDENCE.format(task=task)] if task is not None else []
             scan_ignores = [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]] + [SECRET_IGNORE]
-            earlier_ignores = base_scan_ignores(root, base, reference, profiles_dir, Path(temp))
+            earlier_ignores = base_scan_ignores(root, base, reference, profiles_dir)
             scan_ignores += earlier_ignores
             check_others(root, base, head, others, qa, configs, evidence, scan_ignores)
             check_tools(parts)

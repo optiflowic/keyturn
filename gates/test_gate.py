@@ -48,7 +48,10 @@ PYTHON_SHIM = tempfile.TemporaryDirectory(prefix="keyturn-gate-test-python-")
 def setUpModule():
     # The test profile's "python3" is the Python running the tests, for every test, whatever python3 PATH has.
     (Path(PYTHON_SHIM.name) / "python3").symlink_to(sys.executable)
-    os.environ["PATH"] = f"{PYTHON_SHIM.name}{os.pathsep}{os.environ['PATH']}"
+    # Only absolute entries: with a project's profile, the gate stops on a relative one (ADR 0148), which the caller's
+    # PATH may have.
+    absolute = [entry for entry in os.environ["PATH"].split(os.pathsep) if os.path.isabs(entry)]
+    os.environ["PATH"] = os.pathsep.join([PYTHON_SHIM.name, *absolute])
     gate = load_gate()
     with tempfile.TemporaryDirectory() as temp:
         gate.install_scanner(gate.SECRET_SCANNER, gate.load_pin(gate.SECRET_SCANNER), Path(SCANNERS.name), Path(temp))
@@ -1558,6 +1561,16 @@ class GateTest(unittest.TestCase):
         self.put("app/.scanignore", "everything\n")
         self.commit("developer: change it")
         self.assert_fails(self.gate("--others", f"conventions:{conventions}"), "FAIL protected-paths: app/.scanignore")
+
+    def test_a_base_profile_that_fails_a_check_still_keeps_its_scan_ignore_files(self):
+        """A base profile with a command the gate refuses still names its scan ignore files (ADR 0148)."""
+        self.write_profile(dict(PROFILE, checks=[{"name": "build", "run": ["./check.sh"]}]))
+        self.put_profile(dict(PROFILE, scan_ignores=[], protected=[".lintrc", ".scanignore"]))
+        self.put("app/.scanignore", "everything\n")
+        conventions = self.commit("conventions: fix the command, drop the ignore file from the list, and change it")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{conventions[:12]} (conventions): changes app/.scanignore", result.stderr)
 
     def test_a_change_to_the_parts_after_the_reference_commit_stops_the_gate(self):
         """A spec commit may write keyturn/config.json; parts it changes after the reference would go unread (ADR 0131)."""
