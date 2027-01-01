@@ -44,8 +44,11 @@ for fd in range(3, 64):
 json.dump({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "env": dict(os.environ), "fds": inherited},
           open(out, "w"))
 settings = sys.argv[sys.argv.index("--settings") + 1] if "--settings" in sys.argv else None
-if settings:  # a temporary file of the script's own is gone once the run ends
-    json.dump(json.load(open(settings)), open(out + ".settings", "w"))
+if settings:  # a file, or the settings themselves as a JSON string
+    json.dump(json.loads(settings) if settings.startswith("{") else json.load(open(settings)), open(out + ".settings", "w"))
+if scenario.get("stderr"):
+    sys.stderr.write(scenario["stderr"])
+    sys.stderr.flush()
 for event in scenario.get("events", []):
     if event == "sleep":
         time.sleep(30)
@@ -394,8 +397,11 @@ class RunRoleTest(RoleCase):
 
     def test_no_usage_reported(self):
         self.assertNotCounted(self.good(events=[init(), result()]), "reported no usage")
-        odd = rate(five_hour=95.0, seven_day=10.0)  # a 0-100 value instead of a fraction is not read
+        odd = rate(five_hour=-0.1, seven_day=-0.1)  # a negative value is not read
         self.assertNotCounted(self.good(events=[init(), odd, result()]), "reported no usage")
+
+    def test_a_window_past_the_plan_s_limit_stops_the_role(self):
+        self.assertNotCounted(self.good(events=[init(), rate(1.03, 0.1), result()]), "5-hour window at 100%")
 
     def test_no_usage_needed_without_the_plan(self):
         self.assertEqual(self.review(self.good(events=[init(key="ANTHROPIC_API_KEY"), result()]))[0], 0)
@@ -559,6 +565,7 @@ class RunRoleTest(RoleCase):
         """The sandbox claimed, and each check's answer: None (confirmed) unless a test gives a problem."""
         patches = [mock.patch.object(run_role, name, return_value=problems.get(name))
                    for name in ("write_denied", "proxy_refuses", "direct_refused")]
+        patches.append(mock.patch.object(run_role, "session_problems", return_value=problems.get("session_problems", [])))
         for patcher in patches:
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -579,7 +586,7 @@ class RunRoleTest(RoleCase):
         self.assertEqual(given["env"], environment["env"])  # the environment as before
         self.assertEqual(given["autoMemoryEnabled"], environment["autoMemoryEnabled"])
         argv = self.seen()["argv"]
-        self.assertFalse(Path(argv[argv.index("--settings") + 1]).exists())  # the script's own file, removed
+        self.assertTrue(argv[argv.index("--settings") + 1].startswith("{"))  # a string: no file the session could change
         # With Bedrock, the process still gets its sandbox turned off, without the AWS variables.
         self.assertEqual(self.review(self.good(), env=dict(self.inside(), CLAUDE_CODE_USE_BEDROCK="1"))[0], 0)
         given = json.loads(Path(str(self.out) + ".settings").read_text(encoding="utf-8"))
@@ -602,11 +609,27 @@ class RunRoleTest(RoleCase):
                 self.assertEqual(code, 2)
                 self.assertIn("could not be confirmed: it could write in /home/.keyturn", err)
                 self.assertFalse(self.out.exists())
-        with mock.patch.object(run_role, "write_denied", return_value="it could write in /home/.keyturn"):
-            code, _, err = self.review(self.good(), env={"SANDBOX_RUNTIME": "1"})
+        # Another sandbox, which passes every probe, is not the session's: its settings file decides.
+        self.inside(session_problems=["the session was not started with start_session.py"])
+        code, _, err = self.review(self.good(), env={"SANDBOX_RUNTIME": "1"})
         self.assertEqual(code, 2)
-        self.assertIn("(SANDBOX_RUNTIME)", err)
+        self.assertIn("(SANDBOX_RUNTIME), but it could not be confirmed: the session was not started", err)
         self.assertFalse(self.out.exists())
+
+    def test_only_a_settings_file_of_the_start_script_is_the_session_s(self):
+        with mock.patch.dict(os.environ, {"KEYTURN_SANDBOX_SETTINGS": str(self.temp / "made-up.json")}):
+            self.assertIn("where only start_session.py writes", run_role.session_problems(self.repo)[0])
+        sessions = Path.home() / ".keyturn" / "sessions"
+        with mock.patch.dict(os.environ, {"KEYTURN_SANDBOX_SETTINGS": str(sessions / "k.1.settings.json")}), \
+                mock.patch.object(run_role.check_settings, "sandbox_problems", return_value=(["not strict"], False, [])):
+            self.assertEqual(run_role.session_problems(self.repo), ["not strict"])
+
+    def test_the_process_s_own_stderr_is_shown_hidden_and_before_the_summary(self):
+        scenario = self.good(stderr="API error via http://u:" + "s3cr3tpass" * 2 + "@127.0.0.1:1\n", exit=1)
+        err = self.assertNotCounted(scenario, "exited with 1")
+        self.assertIn("run_role: claude: API error via http://[hidden]@127.0.0.1:1", err)
+        self.assertNotIn("s3cr3tpass", err)
+        self.assertIn("does not count", err.strip().splitlines()[-1])
 
     # --- What a run that does not count shows ---------------------------------------------------------------------
 
@@ -1135,7 +1158,8 @@ class SandboxChecksTest(unittest.TestCase):
 
     def test_a_proxy_that_opens_it_or_asks_for_a_password_does_not(self):
         for answer, expected in (("HTTP/1.1 200 Connection established", "opened a tunnel"),
-                                 ("HTTP/1.1 407 Proxy Authentication Required", "asked for a password"),
+                                 ("HTTP/1.1 407 Proxy Authentication Required", "answered 407"),
+                                 ("HTTP/1.1 502 Bad Gateway", "answered 502"),
                                  ("nonsense", "gave no answer")):
             with self.subTest(answer=answer):
                 port, _ = self.proxy(answer)
