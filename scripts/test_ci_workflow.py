@@ -11,12 +11,22 @@ WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def suites_in_workflow() -> list:
-    """The folders the `tests` job runs, from its `for suite in ...; do` line."""
+    """The folders the `tests` job runs, from its `python scripts/run_tests.py ...` command."""
     text = WORKFLOW.read_text(encoding="utf-8")
-    match = re.search(r"for suite in (.*?); do", text, re.DOTALL)
+    match = re.search(r"python scripts/run_tests\.py ((?:\\\n|[^\n])*)", text)
     if not match:
-        raise AssertionError("the tests job has no `for suite in ...; do` line")
-    return match.group(1).replace("\\", " ").split()
+        raise AssertionError("the tests job has no `python scripts/run_tests.py ...` command")
+    words = match.group(1).replace("\\\n", " ").split()
+    suites, index = [], 0
+    while index < len(words):
+        if words[index] in ("--whole", "--jobs", "--timeout"):
+            index += 2  # the option and its value
+            continue
+        if words[index].startswith("-"):
+            raise AssertionError(f"the tests job gives run_tests.py an option this check does not know: {words[index]}")
+        suites.append(words[index])
+        index += 1
+    return suites
 
 
 def folders_with_tests() -> list:
