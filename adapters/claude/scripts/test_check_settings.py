@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import plistlib
 import os
 import shutil
 import subprocess
@@ -33,9 +34,11 @@ class CheckSettingsTest(unittest.TestCase):
         self.home, self.root = self.temp / "home", self.temp / "project"
         (self.home / ".claude").mkdir(parents=True)
         (self.root / ".claude").mkdir(parents=True)
-        self.managed = mock.patch.dict(check_settings.MANAGED, {}, clear=True)
-        self.managed.start()
-        self.addCleanup(self.managed.stop)
+        # Never this machine's managed sources: only files the test writes.
+        for table in (check_settings.MANAGED, check_settings.MANAGED_PLISTS):
+            patcher = mock.patch.dict(table, {}, clear=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.cache = self.home / ".cache" / "keyturn-gate"
         self.tmpdir = self.temp / "tmp"
         self.tmpdir.mkdir()
@@ -304,6 +307,83 @@ class CheckSettingsTest(unittest.TestCase):
         with mock.patch.dict(check_settings.MANAGED, {check_settings.platform.system(): managed}):
             env = dict(ENV, CLAUDE_CONFIG_DIR=str(config))
             self.assertEqual(self.run_check(env)[0], 0)
+
+    # Every managed source (#376)
+
+    def managed_sources(self):
+        """A made-up managed file, its drop-in folder, and a configuration profile, as this machine would have them."""
+        folder = self.temp / "ClaudeCode"
+        (folder / "managed-settings.d").mkdir(parents=True)
+        profiles = self.temp / "Managed Preferences"
+        (profiles / "someone").mkdir(parents=True)
+        system = check_settings.platform.system()
+        patches = [mock.patch.dict(check_settings.MANAGED, {system: folder / "managed-settings.json"}),
+                   mock.patch.dict(check_settings.MANAGED_PLISTS, {system: [
+                       profiles / "com.anthropic.claudecode.plist",
+                       profiles / "{user}" / "com.anthropic.claudecode.plist"]})]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return folder, profiles
+
+    def test_each_managed_source_that_weakens_the_sandbox_is_found(self):
+        self.in_place()
+        folder, profiles = self.managed_sources()
+        weak = {"sandbox": {"allowUnsandboxedCommands": True}}
+        sources = [folder / "managed-settings.d" / "10-policy.json", profiles / "com.anthropic.claudecode.plist",
+                   profiles / "someone" / "com.anthropic.claudecode.plist", self.home / ".claude" / "remote-settings.json"]
+        for source in sources:
+            with self.subTest(source=source.name):
+                if source.suffix == ".plist":
+                    source.write_bytes(plistlib.dumps(weak))
+                else:
+                    source.write_text(json.dumps(weak), encoding="utf-8")
+                code, out, _ = self.run_check(dict(ENV, USER="someone"))
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{source} sets sandbox.allowUnsandboxedCommands to true, over the session's settings", out)
+                source.unlink()
+        self.assertEqual(self.run_check(dict(ENV, USER="someone"))[0], 0)
+
+    def test_the_remote_cache_s_settings_object_is_read_too(self):
+        self.in_place()
+        cache = self.home / ".claude" / "remote-settings.json"
+        cache.write_text(json.dumps({"settings": {"sandbox": {"enabled": False}}}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{cache} sets sandbox.enabled to false", out)
+
+    def test_a_drop_in_s_weakening_key_and_its_rules_only_policy_are_read(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        drop_ins = folder / "managed-settings.d"
+        (drop_ins / "20-net.json").write_text(json.dumps({"sandbox": {"network": {"allowAllUnixSockets": True}}}),
+                                              encoding="utf-8")
+        (drop_ins / ".hidden.json").write_text(json.dumps({"sandbox": {"excludedCommands": ["docker"]}}), encoding="utf-8")
+        (drop_ins / "notes.txt").write_text("{", encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertIn("20-net.json sets sandbox.network.allowAllUnixSockets, which weakens the sandbox", out)
+        self.assertNotIn("excludedCommands", out)  # hidden files and other names are not Claude Code's
+        (drop_ins / "20-net.json").write_text(json.dumps({"allowManagedPermissionRulesOnly": True}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing: deny rule", out)  # the project's rules no longer count
+
+    def test_a_managed_source_it_cannot_read_is_said_and_does_not_stop_it(self):
+        self.in_place()
+        _, profiles = self.managed_sources()
+        plist = profiles / "com.anthropic.claudecode.plist"
+        plist.write_bytes(b"not a property list")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"managed settings not checked: {plist} cannot be read", out)
+
+    def test_a_drop_in_that_is_not_json_cannot_be_checked(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.d" / "10-bad.json").write_text("{", encoding="utf-8")
+        code, out, err = self.run_check()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("10-bad.json is not JSON", out)
 
     def test_a_settings_file_that_is_not_json(self):
         (self.root / ".claude" / "settings.json").write_text("{", encoding="utf-8")

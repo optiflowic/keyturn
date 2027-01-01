@@ -19,6 +19,11 @@ gives its commands, and the settings files Claude Code reads.
   is open only when the task's "History" records the maintainer's decision; the usage records' folder is outside every
   folder sandboxed commands may write, and an `Edit` deny rule covers it; and a write there from this command is refused,
   so the sandbox is on. With Docker's socket open, it prints `docker socket: open`.
+- Managed settings (#376, ADR 0149): it reads every managed source Claude Code's documentation names, as if each
+  applied: the server-managed settings' cache (`remote-settings.json` in Claude Code's folder), the configuration
+  profiles of `com.anthropic.claudecode` (macOS), the managed file, and the `*.json` files of `managed-settings.d/`
+  next to it. One it cannot read is not a stop: it prints `managed settings not checked: <why>` for each, and the
+  delivery report says so.
 - When it passes, it also prints the profiles' hosts the maintainer declined, with how to allow one
   (`sandbox hosts declined: ...`), and the browser server the session has, or why it has none, against the version the
   parts' lock files name (`browser server: ...`, ADR 0135), for `deliver`.
@@ -42,6 +47,7 @@ import importlib.util
 import json
 import os
 import platform
+import plistlib
 import re
 import subprocess
 import sys
@@ -76,10 +82,23 @@ STRICT = [(("enabled",), True), (("failIfUnavailable",), True), (("allowUnsandbo
 TOOL_WRITABLE = ("/tmp/claude", "~/.npm/_logs")
 HOSTS_HEADING = "## Network hosts"
 HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
+# The managed settings sources Claude Code reads (its documentation, "Managed settings" and "Server-managed settings",
+# checked on Claude Code 2.1.352, 2027-01-02, #376). A managed key wins over every other settings file, and, by default,
+# only the highest source that sets one applies; every source is checked here, as if it applied.
 MANAGED = {
     "Darwin": Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
     "Linux": Path("/etc/claude-code/managed-settings.json"),
 }
+# The drop-in folder next to the managed file: its *.json files, merged after it in alphabetical order; hidden files
+# and other names are ignored.
+DROP_INS = "managed-settings.d"
+# macOS configuration profiles (MDM) of the preference domain com.anthropic.claudecode: the computer's, and the user's.
+MANAGED_PLISTS = {
+    "Darwin": [Path("/Library/Managed Preferences/com.anthropic.claudecode.plist"),
+               Path("/Library/Managed Preferences/{user}/com.anthropic.claudecode.plist")],
+}
+# The cache of the server-managed settings, in Claude Code's folder, applied at startup for 24 hours after a fetch.
+REMOTE_CACHE = "remote-settings.json"
 
 
 class CannotCheck(Exception):
@@ -305,7 +324,8 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
         task = current_task(root)
         if task is None or not socket_approved(root, task):
             problems.append("a Unix socket is open, and the task's History has no decision of the maintainer's to open it")
-    files = [(path, read_json(path)) for path in settings_files(root, home)]
+    sources = all_settings(root, home)
+    files = [(path, data) for path, data, _ in sources]
     for path, data in [(session_path, session), *files]:
         other = value_at(data, ("sandbox",)) if data else None
         if not isinstance(other, dict):
@@ -318,9 +338,8 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
             for keys in SESSION_ONLY:
                 if value_at(other, keys):
                     problems.append(f"{path} sets sandbox.{'.'.join(keys)}: only the session's settings file may add them")
-    managed = MANAGED.get(platform.system())
-    for path, data in files:
-        if path == managed and isinstance(value_at(data, ("sandbox",)), dict):
+    for path, data, managed in sources:
+        if managed and isinstance(value_at(data, ("sandbox",)), dict):
             for keys, wanted in STRICT:
                 value = value_at(data, ("sandbox", *keys))
                 if value is not None and value is not wanted:
@@ -335,10 +354,9 @@ def static_problems(root: Path, home: Path, session: dict, session_path: Path) -
             if inside(kept, folder) or inside(folder, kept):
                 problems.append(f"{kept}, which holds the usage records or the sandbox's answers, and {folder}, where "
                                 "sandboxed commands may write, overlap: keep them apart (ADR 0137)")
-    managed_only = any(path == managed and data and data.get("allowManagedPermissionRulesOnly") is True
-                       for path, data in files)
+    managed_only = any(managed and data.get("allowManagedPermissionRulesOnly") is True for _, data, managed in sources)
     # With allowManagedPermissionRulesOnly, Claude Code ignores every other file's rules, as missing_rules() reads them.
-    rules = [rule for path, data in files if data and (path == managed or not managed_only)
+    rules = [rule for _, data, managed in sources if managed or not managed_only
              for rule in deny_rules(Path("settings"), data)]
     for folder in {records, (home / ".keyturn").resolve()}:
         relative = f"~/{folder.relative_to(home.resolve())}" if inside(folder, home.resolve()) else "/" + str(folder)
@@ -382,12 +400,81 @@ def sandbox_problems(root: Path, home: Path) -> tuple[list, bool, list]:
             [str(host) for host in hosts] if isinstance(hosts, list) else [])
 
 
+def config_folder(home: Path) -> Path:
+    return Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else home / ".claude"
+
+
 def settings_files(root: Path, home: Path) -> list:
-    """The settings files Claude Code reads for a session in `root`, as its documentation lists them."""
-    config = Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else home / ".claude"
-    files = [config / "settings.json", root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"]
-    managed = MANAGED.get(platform.system())
-    return ([managed] if managed else []) + files
+    """The settings files of the user and the project that Claude Code reads for a session in `root`."""
+    config = config_folder(home)
+    return [config / "settings.json", root / ".claude" / "settings.json", root / ".claude" / "settings.local.json"]
+
+
+def managed_paths(home: Path) -> list:
+    """Every managed settings source on this machine, highest first: the server-managed settings' cache, the
+    configuration profiles (macOS), the managed file, and its drop-ins."""
+    system = platform.system()
+    user = os.environ.get("USER") or home.name
+    paths = [config_folder(home) / REMOTE_CACHE]
+    paths += [Path(str(path).replace("{user}", user)) for path in MANAGED_PLISTS.get(system, [])]
+    managed = MANAGED.get(system)
+    if managed is not None:
+        paths.append(managed)
+        folder = managed.parent / DROP_INS
+        try:
+            names = sorted(entry.name for entry in folder.iterdir())
+        except FileNotFoundError:
+            names = []
+        except OSError:
+            names = [""]  # the folder is there, but cannot be listed: reported as a source not read
+        paths += [folder / name for name in names if name == "" or (name.endswith(".json") and not name.startswith("."))]
+    return paths
+
+
+def read_managed(path: Path) -> dict | None:
+    """A managed source's settings, or None when it is not there. One it cannot read raises CannotCheck. The remote
+    cache's settings are checked both as the whole file and, when it holds one, as its "settings" object: its layout is
+    not documented."""
+    if path.name == "":
+        raise CannotCheck(f"{path} cannot be listed")
+    if path.suffix == ".plist":
+        try:
+            with path.open("rb") as file:
+                data = plistlib.load(file)
+        except FileNotFoundError:
+            return None
+        except (OSError, plistlib.InvalidFileException, ValueError) as error:
+            raise CannotCheck(f"{path} cannot be read: {getattr(error, 'strerror', None) or error}") from None
+        if not isinstance(data, dict):
+            raise CannotCheck(f"{path} is not a dictionary of settings")
+        return data
+    return read_json(path)
+
+
+def managed_settings(home: Path) -> tuple[list, list]:
+    """The managed sources read, as (path, settings), and one line for each that could not be read."""
+    found, unread = [], []
+    for path in managed_paths(home):
+        try:
+            data = read_managed(path)
+        except CannotCheck as error:
+            unread.append(str(error))
+            continue
+        if data is None:
+            continue
+        found.append((path, data))
+        inner = data.get("settings") if path.name == REMOTE_CACHE else None
+        if isinstance(inner, dict):
+            found.append((path, inner))
+    return found, unread
+
+
+def all_settings(root: Path, home: Path) -> list:
+    """(path, settings, managed) for every settings source Claude Code reads for a session in `root` that this check
+    could read: the managed sources first."""
+    found, _ = managed_settings(home)
+    return [(path, data, True) for path, data in found] + [
+        (path, data, False) for path in settings_files(root, home) if (data := read_json(path)) is not None]
 
 
 def project_root() -> Path:
@@ -454,15 +541,10 @@ def covers(rule: str, wanted: str, home: Path) -> bool:
 
 def missing_rules(root: Path, home: Path) -> list:
     deny, managed_only = [], False
-    files = settings_files(root, home)
-    managed = MANAGED.get(platform.system())
-    for path in files:
-        data = read_json(path)
-        if data is None:
-            continue
-        if path == managed and data.get("allowManagedPermissionRulesOnly") is True:
+    for path, data, managed in all_settings(root, home):
+        if managed and data.get("allowManagedPermissionRulesOnly") is True:
             managed_only = True  # Claude Code then ignores every other file's rules
-        deny.append((path == managed, deny_rules(path, data)))
+        deny.append((managed, deny_rules(path, data)))
     deny = [rule for is_managed, rules in deny if is_managed or not managed_only for rule in rules]
     return [wanted for wanted in required_rules() if not any(covers(rule, wanted, home) for rule in deny)]
 
@@ -494,6 +576,10 @@ def main(argv: list | None = None) -> int:
     except CannotCheck as error:
         print(f"check_settings: {error}", file=sys.stderr)
         return 2
+    _, unread = managed_settings(Path.home())
+    for line in unread:
+        # Not a stop: the organization's settings may be kept from this user. deliver names it in the delivery report.
+        print(f"managed settings not checked: {line}")
     for line in wrong:
         print(f"missing: environment: {line}: start the session again with start_session.py")
     for rule in rules:

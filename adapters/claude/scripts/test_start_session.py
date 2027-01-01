@@ -46,6 +46,7 @@ class StartSessionTest(unittest.TestCase):
             mock.patch.object(Path, "home", return_value=self.home),
             mock.patch.dict(os.environ, self.env, clear=True),
             mock.patch.dict(check_settings.MANAGED, {}, clear=True),
+            mock.patch.dict(check_settings.MANAGED_PLISTS, {}, clear=True),
             mock.patch.object(check_settings, "gate_cache_folder", return_value=self.home / ".cache" / "keyturn-gate"),
             mock.patch.object(start_session, "platform_problem", return_value=None),
             mock.patch.object(start_session, "claude_problem", return_value=None),

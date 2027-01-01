@@ -163,3 +163,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0145](0145-the-browsers-sandbox-lets-the-server-look-up-the-folders-above-its-own.md) | The browsers' sandbox lets the server look up the folders above its own, for their metadata only | accepted |
 | [0146](0146-text-a-script-shows-on-screen-may-also-come-in-other-languages.md) | Text a script shows on screen may also come in other languages, beside the English | accepted |
 | [0147](0147-a-role-s-process-inside-the-session-s-sandbox-runs-in-that-one.md) | A role's process inside the session's sandbox runs in that one, and the script checks the usage and gives the skill itself | accepted |
+| [0149](0149-the-settings-check-reads-every-managed-settings-source.md) | The settings check reads every managed settings source | accepted |
