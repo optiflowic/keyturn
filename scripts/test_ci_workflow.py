@@ -11,12 +11,18 @@ WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def suites_in_workflow() -> list:
-    """The folders the `tests` job runs, from its `for suite in ...; do` line."""
+    """The folders the `tests` job runs, from its `python scripts/run_tests.py ...` command."""
     text = WORKFLOW.read_text(encoding="utf-8")
-    match = re.search(r"for suite in (.*?); do", text, re.DOTALL)
+    match = re.search(r"python scripts/run_tests\.py ((?:\\\n|[^\n])*)", text)
     if not match:
-        raise AssertionError("the tests job has no `for suite in ...; do` line")
-    return match.group(1).replace("\\", " ").split()
+        raise AssertionError("the tests job has no `python scripts/run_tests.py ...` command")
+    words = match.group(1).replace("\\\n", " ").split()
+    suites = []
+    for index, word in enumerate(words):
+        if word.startswith("--") or (index and words[index - 1] == "--whole"):
+            continue
+        suites.append(word)
+    return suites
 
 
 def folders_with_tests() -> list:

@@ -86,21 +86,13 @@ jobs:
           # A cached older release must not stand in for the newest one.
           check-latest: ${{ matrix.python == '3.x' }}
       - name: Run every test suite AGENTS.md lists
+        # All at the same time, each test file of a suite in a process of its own but for the gate's, which runs
+        # whole (#378). scripts/test_ci_workflow.py checks that this list names every folder with tests.
         run: |
-          set -uo pipefail
           python --version
-          failed=""
-          # scripts/test_ci_workflow.py checks that this list names every folder with tests.
-          for suite in scripts gates github/scripts adapters/claude/scripts skills/localize/scripts \
-                       skills/project-config/scripts skills/spec/scripts skills/resume/scripts; do
-            echo "::group::$suite"
-            python -m unittest discover -s "$suite" || failed="$failed $suite"
-            echo "::endgroup::"
-          done
-          if [ -n "$failed" ]; then
-            echo "::error::failed:$failed"
-            exit 1
-          fi
+          python scripts/run_tests.py --whole gates \
+            scripts gates github/scripts adapters/claude/scripts skills/localize/scripts \
+            skills/project-config/scripts skills/spec/scripts skills/resume/scripts
 
   typecheck:
     name: type check
