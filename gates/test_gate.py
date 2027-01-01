@@ -1573,14 +1573,30 @@ class GateTest(unittest.TestCase):
         self.assertIn(f"{conventions[:12]} (conventions): changes app/.scanignore", result.stderr)
 
     def test_a_base_profile_that_cannot_be_read_stops_the_gate_when_a_conventions_commit_is_the_reference(self):
-        """Base data that is there but cannot be read never lets the gate go on without the base's scan ignore files."""
-        self.put(self.PROFILE_PATH, "{")
+        """Base data that is there but cannot be read, or is null, never lets the gate go on without the base's scan ignore
+        files."""
+        for text, said in (("{", "not JSON"), ("null", "not a JSON object")):
+            with self.subTest(text=text):
+                self.put(self.PROFILE_PATH, text)
+                self.amend_base(lambda: self.git("add", "-A"))
+                self.put_profile(PROFILE)
+                conventions = self.commit("conventions: write the profile again")
+                result = self.gate("--others", f"conventions:{conventions}")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f"{self.PROFILE_PATH} at the base is {said}, so the base's scan ignore files cannot be read",
+                              result.stderr)
+                self.git("reset", "-q", "--hard", self.base)
+
+    def test_a_null_configuration_at_the_base_stops_the_gate_when_a_conventions_commit_is_the_reference(self):
+        config = (self.root / "keyturn" / "config.json").read_text(encoding="utf-8")
+        self.put("keyturn/config.json", "null")
         self.amend_base(lambda: self.git("add", "-A"))
+        self.put("keyturn/config.json", config)
         self.put_profile(PROFILE)
-        conventions = self.commit("conventions: write the profile again")
+        conventions = self.commit("conventions: write the configuration and the profile again")
         result = self.gate("--others", f"conventions:{conventions}")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn("at the base is not JSON, so the base's scan ignore files cannot be read", result.stderr)
+        self.assertIn("keyturn/config.json at the base is not a JSON object", result.stderr)
 
     def test_a_change_to_the_parts_after_the_reference_commit_stops_the_gate(self):
         """A spec commit may write keyturn/config.json; parts it changes after the reference would go unread (ADR 0131)."""

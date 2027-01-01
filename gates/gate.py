@@ -593,7 +593,7 @@ def base_scan_ignores(root: Path, base: str, reference: str, profiles_dir: Path)
     if reference == base:
         return []
 
-    def json_at(path: str) -> object:
+    def json_at(path: str) -> dict | None:
         if symlink_on(root, base, path):
             raise SetupError([f"{path} at the base is a link, so the base's scan ignore files cannot be read"])
         entry_line = git(root, "ls-tree", base, "--", path).strip()
@@ -604,16 +604,19 @@ def base_scan_ignores(root: Path, base: str, reference: str, profiles_dir: Path)
             raise SetupError([f"{path} at the base is there but cannot be read as a file, so the base's scan ignore "
                               "files cannot be read"])
         try:
-            return json.loads(data.decode("utf-8"))
+            value = json.loads(data.decode("utf-8"))
         except UnicodeDecodeError:
             raise SetupError([f"{path} at the base is not UTF-8, so the base's scan ignore files cannot be read"]) from None
         except json.JSONDecodeError:
             raise SetupError([f"{path} at the base is not JSON, so the base's scan ignore files cannot be read"]) from None
+        if not isinstance(value, dict):  # null too: None means only that the file is not there
+            raise SetupError([f"{path} at the base is not a JSON object, so the base's scan ignore files cannot be read"])
+        return value
 
     config = json_at(CONFIG_PATH)
     if config is None:
         return []
-    entries = config.get("parts") if isinstance(config, dict) else None
+    entries = config.get("parts")
     if not isinstance(entries, list):
         raise SetupError([f"{CONFIG_PATH} at the base has no list of parts, so the base's scan ignore files cannot be read"])
     patterns: list[str] = []
@@ -627,12 +630,15 @@ def base_scan_ignores(root: Path, base: str, reference: str, profiles_dir: Path)
         if profile is None and keyturn.exists():
             where = str(keyturn)
             try:
-                profile = json.loads(keyturn.read_text(encoding="utf-8"))
+                loaded = json.loads(keyturn.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 raise SetupError([f"{keyturn} cannot be read, so the base's scan ignore files are not known"]) from None
+            if not isinstance(loaded, dict):
+                raise SetupError([f"{keyturn} is not a JSON object, so the base's scan ignore files are not known"])
+            profile = loaded
         if profile is None:
             continue  # no profile for this part at the base
-        ignores = profile.get("scan_ignores") if isinstance(profile, dict) else None
+        ignores = profile.get("scan_ignores")
         if not isinstance(ignores, list) or not all(isinstance(item, str) and item for item in ignores):
             raise SetupError([f"{where} at the base has no list of scan ignore files, so they are not known"])
         patterns += [f"**/{item}" for item in ignores]
