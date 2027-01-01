@@ -412,6 +412,79 @@ class CheckSettingsTest(unittest.TestCase):
         self.assertIn("com.anthropic.claudecode.plist is not a dictionary of settings", out)
         self.assertIn(f"{folder / 'managed-settings.d'} cannot be listed", out)
 
+    def test_rules_below_a_managed_source_it_cannot_read_do_not_count(self):
+        """The source it cannot read may be the one Claude Code applies, so the lower ones' rules do not count."""
+        self.in_place()
+        folder, profiles = self.managed_sources()
+        self.write(folder / "managed-settings.json", REQUIRED)
+        (self.root / ".claude" / "settings.local.json").unlink()
+        self.assertEqual(self.run_check()[0], 0)
+        (profiles / "com.anthropic.claudecode.plist").write_bytes(b"<?xml version='1.0'?><plist><dict><key>a</key>")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("managed settings not checked:", out)  # a cut XML file is a source not read, not a crash
+        self.assertIn("missing: deny rule", out)
+
+    def test_the_managed_file_and_its_drop_ins_are_one_source(self):
+        """Claude Code merges them: rules in a drop-in count with a rules-only policy in the file."""
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"allowManagedPermissionRulesOnly": True}),
+                                                      encoding="utf-8")
+        self.write(folder / "managed-settings.d" / "10-credentials.json", REQUIRED)
+        (self.root / ".claude" / "settings.local.json").unlink()
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_of_two_configuration_profiles_only_the_rules_of_both_count(self):
+        self.in_place()
+        _, profiles = self.managed_sources()
+        (self.root / ".claude" / "settings.local.json").unlink()
+        computer, user = profiles / "com.anthropic.claudecode.plist", profiles / LOGIN / "com.anthropic.claudecode.plist"
+        computer.write_bytes(plistlib.dumps({"permissions": {"deny": REQUIRED}}))
+        self.assertEqual(self.run_check()[0], 0)
+        user.write_bytes(plistlib.dumps({"permissions": {"deny": REQUIRED[1:]}}))
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"missing: deny rule {REQUIRED[0]}", out)
+
+    def test_the_remote_cache_s_metadata_is_not_a_policy(self):
+        """Only its settings object is read for the policy: an empty one with metadata beside it leaves the managed
+        file's rules in force."""
+        self.in_place()
+        folder, _ = self.managed_sources()
+        self.write(folder / "managed-settings.json", REQUIRED)
+        (self.root / ".claude" / "settings.local.json").unlink()
+        (self.home / ".claude" / "remote-settings.json").write_text(
+            json.dumps({"settings": {}, "etag": "x", "permissions": ["scope"]}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+
+    def test_a_managed_source_with_permissions_claude_code_cannot_read_is_a_source_not_read(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"permissions": []}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("managed settings not checked:", out)
+
+    def test_a_file_named_like_the_drop_in_folder_is_not_read(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.d").rmdir()
+        (folder / "managed-settings.d").write_text(json.dumps({"sandbox": {"excludedCommands": ["x"]}}),
+                                                   encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("managed-settings.d", out)
+
+    def test_a_user_with_no_login_name_is_said_and_does_not_crash(self):
+        self.in_place()
+        self.managed_sources()
+        with mock.patch.object(check_settings.pwd, "getpwuid", side_effect=KeyError("uid not found")):
+            code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("this user has no login name", out)
+
     def test_a_settings_file_that_is_not_json(self):
         (self.root / ".claude" / "settings.json").write_text("{", encoding="utf-8")
         code, _, err = self.run_check()

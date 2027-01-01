@@ -1,6 +1,6 @@
 # 0125. A script checks the credential settings at the start of each session, without reading a credential
 
-- Status: accepted
+- Status: accepted; that a managed settings file it cannot read stops the check (exit 2), and that it reads `managed-settings.json` alone of the managed sources, replaced by [0149](0149-the-settings-check-reads-every-managed-settings-source.md)
 - Date: 2026-12-28
 - Replaces part of: [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md) (that nothing checks the settings are in place)
 - Relates to: [0052](0052-permission-rules-allow-the-github-scripts.md), [0020](0020-tool-specific-files-in-adapters.md)

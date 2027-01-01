@@ -501,10 +501,10 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         root = check_settings.project_root()
-        settings_path, settings, sandbox_path, sandbox, key = prepare(root, args.ask_again)
-        _, unread = check_settings.managed_settings(Path.home())
+        _, unread, _ = check_settings.managed_settings(Path.home())  # said before a stop too: it may be the cause
         if unread:
             notice(say("managed_unread", sources="; ".join(unread)))
+        settings_path, settings, sandbox_path, sandbox, key = prepare(root, args.ask_again)
         declined = check_settings.declined_hosts(root, Path.home())
         if declined:
             notice(say("declined_hosts", hosts=", ".join(declined)))
