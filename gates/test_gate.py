@@ -42,7 +42,16 @@ def load_gate():
 SCANNERS = tempfile.TemporaryDirectory(prefix="keyturn-gate-test-scanners-")
 
 
+PYTHON_SHIM = tempfile.TemporaryDirectory(prefix="keyturn-gate-test-python-")
+
+
 def setUpModule():
+    # The test profile's "python3" is the Python running the tests, for every test, whatever python3 PATH has.
+    (Path(PYTHON_SHIM.name) / "python3").symlink_to(sys.executable)
+    # Only absolute entries: with a project's profile, the gate stops on a relative one (ADR 0148), which the caller's
+    # PATH may have.
+    absolute = [entry for entry in os.environ["PATH"].split(os.pathsep) if os.path.isabs(entry)]
+    os.environ["PATH"] = os.pathsep.join([PYTHON_SHIM.name, *absolute])
     gate = load_gate()
     with tempfile.TemporaryDirectory() as temp:
         gate.install_scanner(gate.SECRET_SCANNER, gate.load_pin(gate.SECRET_SCANNER), Path(SCANNERS.name), Path(temp))
@@ -50,32 +59,22 @@ def setUpModule():
 
 def tearDownModule():
     SCANNERS.cleanup()
+    PYTHON_SHIM.cleanup()
 
 
 def fake_token() -> str:
     """A value the secret scan takes for a GitHub token, made when the test runs, so that none is committed (#270)."""
     return "ghp_" + "".join(random.SystemRandom().choice(string.ascii_letters + string.digits) for _ in range(36))
 
-# A stand-in profile that needs only Python: "build" fails while a file named BROKEN exists,
-# and the tests are the files named test_*.txt.
-PROFILE = {
-    "name": "fake",
-    "tools": [{"command": "python3", "install": "install Python 3", "version": ["python3", "--version"]}],
-    "setup": [],
-    "checks": [{"name": "build", "run": [sys.executable, "-c",
-                                         "import pathlib, sys; sys.exit(1 if pathlib.Path('BROKEN').exists() else 0)"]}],
-    "count_tests": [sys.executable, "-c", "import pathlib; print(len(list(pathlib.Path('.').rglob('test_*.txt'))))"],
-    "versions": [sys.executable, "-c", "print('fake 1.0'); print('helper 2.3')"],
-    "caches": {},
-    "pinned": None,
-    "install_scripts": None,
-    "source_files": ["*.py"],
-    "suppressions": [r"#\s*noqa"],
-    "protected": [".lintrc"],
-    "scans": {"sast": None, "dependencies": None},
-    "scan_ignores": [".scanignore"],
-    "daemons": [],
-}
+# The gate's own test profile (ADR 0131): it names no language, and its commands are short Python code run with the
+# Python the gate needs. "build" fails while a file named BROKEN exists, and the tests are the files named test_*.txt.
+# Its README maps each item of docs/profile-bypasses.md to the test that covers it.
+TEST_PROFILE_DIR = Path(__file__).with_name("test-profile")
+PROFILE = json.loads((TEST_PROFILE_DIR / "profile.json").read_text(encoding="utf-8"))
+# A test profile's commands name this tool, not sys.executable: a project's profile runs only the tools it names (ADR 0131).
+PY = "python3"
+# Where a project's own profiles are, in a scratch project.
+PROJECT_PROFILES = "keyturn/internal/profiles"
 
 DESIGN = """# Design
 
@@ -114,12 +113,17 @@ class GateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "project"
+        # keyturn's own profiles (--profiles): none by default, as the project's profile is the one read (ADR 0131).
         self.profiles = Path(self.tmp.name) / "profiles"
-        (self.profiles / "fake").mkdir(parents=True)
-        self.write_profile(PROFILE)
+        self.profiles.mkdir()
         self.root.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CACHE_HOME=str(Path(self.tmp.name) / "cache"))
+        # The test profile's "python3" is the Python running the tests, whatever python3 the machine has on PATH.
+        python = Path(self.tmp.name) / "python"
+        python.mkdir()
+        (python / PY).symlink_to(sys.executable)
+        self.env["PATH"] = f"{python}{os.pathsep}{self.env['PATH']}"
         scanners = Path(self.tmp.name) / "cache" / "keyturn-gate" / "scanners"
         scanners.mkdir(parents=True)
         for archive in (Path(SCANNERS.name) / "scanners").glob("*.tar.gz"):
@@ -133,13 +137,41 @@ class GateTest(unittest.TestCase):
         self.put("app/src/main.py", "print('hello')\n")
         self.put("app/src/test_one.txt", "")
         self.put("app/qa/test_qa.txt", "")
+        self.write_profile(PROFILE)
         self.base = self.commit("base")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def write_profile(self, profile: dict) -> None:
+        """Put the project's profile in the base commit, where the gate reads it when no conventions commit is named
+        (ADR 0131): before the base is made, or by amending it while no commit follows it."""
+        path = f"{PROJECT_PROFILES}/{profile['name']}/profile.json"
+        self.put(path, json.dumps(profile))
+        if getattr(self, "base", None) is None:
+            return
+        if self.git("rev-parse", "HEAD") != self.base:
+            raise AssertionError("write_profile: change the profile before any commit after the base")
+        self.git("add", "--", path)
+        self.git("commit", "-q", "--amend", "--no-edit", "--only", "--", path)
+        self.base = self.git("rev-parse", "HEAD")
+
+    def write_keyturn_profile(self, profile: dict) -> None:
+        """A profile in keyturn's own profiles/ (--profiles), as go and react-spa are until #356, with the project's
+        profile of that name taken out of the base."""
+        (self.profiles / profile["name"]).mkdir(parents=True, exist_ok=True)
         (self.profiles / profile["name"] / "profile.json").write_text(json.dumps(profile), encoding="utf-8")
+        path = f"{PROJECT_PROFILES}/{profile['name']}/profile.json"
+        if (self.root / path).exists():
+            self.amend_base(lambda: self.git("rm", "-q", "--", path))
+
+    def amend_base(self, change) -> None:
+        """Change the base commit itself, while no commit follows it."""
+        if self.git("rev-parse", "HEAD") != self.base:
+            raise AssertionError("amend_base: change the base before any commit after it")
+        change()
+        self.git("commit", "-q", "--amend", "--no-edit", "--allow-empty")
+        self.base = self.git("rev-parse", "HEAD")
 
     def git(self, *args: str) -> str:
         return subprocess.run(["git", *args], cwd=self.root, env=self.env, check=True,
@@ -195,7 +227,7 @@ class GateTest(unittest.TestCase):
         self.assertTrue(result.stdout.splitlines()[-1].startswith("gate: passed"))
 
     def test_versions_that_cannot_be_read_are_recorded_and_do_not_fail_the_gate(self):
-        self.write_profile(dict(PROFILE, versions=[sys.executable, "-c", "import sys; print('no such tool'); sys.exit(3)"]))
+        self.write_profile(dict(PROFILE, versions=[PY, "-c", "import sys; print('no such tool'); sys.exit(3)"]))
         self.commit("nothing")
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -219,7 +251,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(record["not_scanned"], [{"part": "app", "profile": "fake", "kinds": ["sast", "dependencies"]}])
 
     def test_a_scan_runs_as_its_check_and_fails_the_gate(self):
-        scan = {"name": "sast-scan", "run": [sys.executable, "-c",
+        scan = {"name": "sast-scan", "run": [PY, "-c",
                                              "import pathlib, sys; sys.exit(1 if pathlib.Path('UNSAFE').exists() else 0)"]}
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [scan], scans={"sast": "sast-scan", "dependencies": None}))
         self.put("app/UNSAFE", "")
@@ -229,18 +261,20 @@ class GateTest(unittest.TestCase):
         self.assertIn("NOT SCANNED [app]: dependencies: the profile fake", result.stdout)
 
     def test_a_scan_that_times_out_or_is_not_found_fails(self):
-        for run, start in (([sys.executable, "-c", "import time; time.sleep(30)"], "FAIL slow-scan [app]: exit 124"),
+        # A command that is no tool is not found only in keyturn's own profiles: a project's profile may name only its
+        # tools (ADR 0131).
+        for run, start in (([PY, "-c", "import time; time.sleep(30)"], "FAIL slow-scan [app]: exit 124"),
                            (["no-such-scanner-keyturn"], "FAIL slow-scan [app]: exit 127")):
             with self.subTest(run=run):
-                self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
-                                        scans={"sast": "slow-scan", "dependencies": None}))
+                self.write_keyturn_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
+                                                scans={"sast": "slow-scan", "dependencies": None}))
                 self.assert_fails(self.gate("--timeout-minutes", "0.02"), start)
 
     def test_a_timeout_stops_what_the_command_started_too(self):
         # A timeout used to kill only the command, and leave what it started running (#118).
         pid_file = Path(self.tmp.name) / "child.pid"
         child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
-        run = [sys.executable, "-c", "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]); time.sleep(60)",
+        run = [PY, "-c", "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]); time.sleep(60)",
                child, str(pid_file)]
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "slow-scan", "run": run}],
                                 scans={"sast": "slow-scan", "dependencies": None}))
@@ -287,7 +321,7 @@ class GateTest(unittest.TestCase):
         return code + f"sys.exit({exit_code})\n" if exit_code else code, pid_file
 
     def check(self, name: str, *codes: str) -> dict:
-        return {"name": name, "run": [sys.executable, "-c", "import os, subprocess, sys, time\n" + "".join(codes)]}
+        return {"name": name, "run": [PY, "-c", "import os, subprocess, sys, time\n" + "".join(codes)]}
 
     def test_a_command_that_ends_leaves_nothing_running(self):
         # A process left over could hold a port, write files, or serve stale code to a later check (#344, ADR 0126),
@@ -332,13 +366,13 @@ class GateTest(unittest.TestCase):
 
     def test_a_scan_that_exits_0_passes_whatever_it_prints(self):
         # The gate judges a scan by its exit code only; failing on findings and empty scans is the check's duty (ADR 0104).
-        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "quiet", "run": [sys.executable, "-c", "pass"]}],
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "quiet", "run": [PY, "-c", "pass"]}],
                                 scans={"sast": "quiet", "dependencies": None}))
         self.commit("nothing")
         self.assertIn("PASS quiet [app]: ok", self.gate().stdout)
 
     def test_a_profile_with_every_scan_prints_no_gap(self):
-        checks = PROFILE["checks"] + [{"name": name, "run": [sys.executable, "-c", "pass"]} for name in ("s1", "s2")]
+        checks = PROFILE["checks"] + [{"name": name, "run": [PY, "-c", "pass"]} for name in ("s1", "s2")]
         self.write_profile(dict(PROFILE, checks=checks, scans={"sast": "s1", "dependencies": "s2"}))
         self.commit("nothing")
         log = Path(self.tmp.name) / "gate.json"
@@ -356,7 +390,7 @@ class GateTest(unittest.TestCase):
         self.assertIn("profile fake: scans: must be an object with sast, dependencies", result.stderr)
 
     def test_a_scan_that_cannot_run_fails_closed(self):
-        scan = {"name": "dependency-scan", "run": [sys.executable, "-c", "import sys; print('no data'); sys.exit(3)"]}
+        scan = {"name": "dependency-scan", "run": [PY, "-c", "import sys; print('no data'); sys.exit(3)"]}
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [scan],
                                 scans={"sast": None, "dependencies": "dependency-scan"}))
         self.commit("nothing")
@@ -595,7 +629,7 @@ class GateTest(unittest.TestCase):
 
     def with_lint(self) -> None:
         """A profile whose "lint" fails while a .txt file in the part says BAD."""
-        lint = {"name": "lint", "run": [sys.executable, "-c",
+        lint = {"name": "lint", "run": [PY, "-c",
                                         "import pathlib, sys; sys.exit(1 if any('BAD' in p.read_text() "
                                         "for p in pathlib.Path('.').rglob('*.txt')) else 0)"]}
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [lint]))
@@ -658,7 +692,7 @@ class GateTest(unittest.TestCase):
         self.assert_fails(self.gate("--others", f"qa:{qa}"), "FAIL test-count [app]: 2 tests at the base, 1 at the head")
 
     def test_a_check_that_did_not_run_after_a_failed_setup_is_not_marked(self):
-        self.write_profile(dict(PROFILE, setup=[[sys.executable, "-c", "import sys; sys.exit(3)"]]))
+        self.write_profile(dict(PROFILE, setup=[[PY, "-c", "import sys; sys.exit(3)"]]))
         self.put("app/qa/test_qa.txt", "x")
         qa = self.commit("QA's test")
         result = self.gate("--others", f"qa:{qa}")
@@ -668,7 +702,7 @@ class GateTest(unittest.TestCase):
     def test_a_failure_in_a_part_without_qa_s_files_is_not_marked(self):
         # The tool part's check fails while app/qa has a file, but tool holds none of QA's files: it is not run again.
         self.write_profile(dict(PROFILE, checks=[{"name": "build", "run": [
-            sys.executable, "-c", "import pathlib, sys; sys.exit(1 if pathlib.Path('../app/qa/test_qa.txt').exists() "
+            PY, "-c", "import pathlib, sys; sys.exit(1 if pathlib.Path('../app/qa/test_qa.txt').exists() "
                                   "and pathlib.Path('NEEDS_NO_QA').exists() else 0)"]}]))
         self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True, "parts": [
             {"path": "app", "profile": "fake"}, {"path": "tool", "profile": "fake"}]}))
@@ -683,7 +717,7 @@ class GateTest(unittest.TestCase):
         # "web" makes OUT; "app" fails without ../web/OUT. app runs first, so its failure is the developer's, whatever
         # web left in the worktree after: the second run starts again from a clean checkout, in the same order.
         self.write_profile(dict(PROFILE, checks=[{"name": "build", "run": [
-            sys.executable, "-c", "import pathlib, sys; here = pathlib.Path.cwd().name\n"
+            PY, "-c", "import pathlib, sys; here = pathlib.Path.cwd().name\n"
                                   "if here == 'web': pathlib.Path('OUT').write_text('x')\n"
                                   "else: sys.exit(0 if pathlib.Path('../web/OUT').exists() else 1)"]}]))
         self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True, "parts": [
@@ -714,7 +748,7 @@ class GateTest(unittest.TestCase):
     def test_the_rerun_removes_the_folders_qa_s_files_leave_empty(self):
         # Fails while app/qa is there at all: passes again only when the empty folder goes too, as with `git rm`.
         self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [
-            sys.executable, "-c", "import pathlib, sys; sys.exit(1 if pathlib.Path('qa').exists() else 0)"]}]))
+            PY, "-c", "import pathlib, sys; sys.exit(1 if pathlib.Path('qa').exists() else 0)"]}]))
         self.put("app/qa/deeper/test_qa2.txt", "")
         qa = self.commit("QA's test")
         self.assert_fails(self.gate("--others", f"qa:{qa}"), "FAIL lint [app] (QA's folders only): exit 1")
@@ -724,7 +758,7 @@ class GateTest(unittest.TestCase):
         code = ("import pathlib, subprocess, sys\n"
                 "listed = subprocess.run(['git', 'ls-files', '--', 'qa'], capture_output=True, text=True, check=True).stdout\n"
                 "sys.exit(1 if listed.strip() or any(pathlib.Path('qa').rglob('*.txt')) else 0)")
-        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [sys.executable, "-c", code]}],
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [PY, "-c", code]}],
                                 tools=PROFILE["tools"] + [{"command": "git", "install": "x", "version": ["git", "--version"]}]))
         self.put("app/qa/test_qa2.txt", "")
         qa = self.commit("QA's test")
@@ -777,8 +811,9 @@ class GateTest(unittest.TestCase):
                 tmpdir.mkdir()
                 self.env["TMPDIR"] = str(tmpdir)
                 started = Path(self.tmp.name) / f"started-{signum}"
+                self.git("reset", "-q", "--hard", self.base)
                 self.write_profile(dict(PROFILE, checks=[{"name": "build", "run": [
-                    sys.executable, "-c", f"import pathlib, time; pathlib.Path({str(started)!r}).write_text('x'); "
+                    PY, "-c", f"import pathlib, time; pathlib.Path({str(started)!r}).write_text('x'); "
                                           "time.sleep(60)"]}]))
                 self.commit(f"nothing {signum}")
                 # Ctrl-C reaches the gate as KeyboardInterrupt even when this test runs with SIGINT ignored.
@@ -844,7 +879,7 @@ class GateTest(unittest.TestCase):
                 "subprocess.run(['git', 'config', 'core.fsmonitor', str(git / 'hooks' / 'fsmonitor')], check=True)\n"
                 "qa = pathlib.Path('qa/test_qa.txt')\n"
                 "sys.exit(1 if qa.exists() and qa.read_text() == 'BAD' else 0)")
-        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [sys.executable, "-c", code]}],
+        self.write_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "lint", "run": [PY, "-c", code]}],
                                 tools=PROFILE["tools"] + [{"command": "git", "install": "x", "version": ["git", "--version"]}]))
         self.put("app/qa/test_qa.txt", "BAD")
         qa = self.commit("QA's test")
@@ -953,7 +988,7 @@ class GateTest(unittest.TestCase):
     def pin(self) -> None:
         """Give the stand-in profile a lock file, app/tools.lock, whose lines are "<tool> <version>"."""
         self.write_profile(dict(PROFILE, pinned={"files": ["tools.json", "tools.lock"], "lock": "tools.lock",
-                                                 "read": [sys.executable, "-c", "import sys; print(sys.stdin.read())"]}))
+                                                 "read": [PY, "-c", "import sys; print(sys.stdin.read())"]}))
 
     def test_a_developer_change_to_a_pinned_tool_s_version_fails(self):
         self.pin()
@@ -982,13 +1017,13 @@ class GateTest(unittest.TestCase):
 
     # Prints the lines of app/unmarked.txt at the head, as the profile's "installed" command prints each installed package
     # whose script the lock file does not mark.
-    UNMARKED = [sys.executable, "-c", "import pathlib; p = pathlib.Path('unmarked.txt'); print(p.read_text() if p.exists() else '')"]
+    UNMARKED = [PY, "-c", "import pathlib; p = pathlib.Path('unmarked.txt'); print(p.read_text() if p.exists() else '')"]
 
     def scripts(self, read: list[str] | None = None, installed: list[str] | None = None, **profile) -> None:
         """Give the stand-in profile a lock file, app/deps.lock, whose lines are the "<package>@<version>" of each package
         with an install script."""
         self.write_profile(dict(PROFILE, **profile, install_scripts={
-            "lock": "deps.lock", "read": read or [sys.executable, "-c", "import sys; print(sys.stdin.read())"],
+            "lock": "deps.lock", "read": read or [PY, "-c", "import sys; print(sys.stdin.read())"],
             "installed": installed or self.UNMARKED}))
 
     def allow_scripts(self, value: str, status: str = "accepted") -> None:
@@ -1074,7 +1109,7 @@ class GateTest(unittest.TestCase):
         self.assertIn("PASS install-scripts [app]: native@2.0.0: allowed by ADR-0002", result.stdout)
 
     def test_an_allowance_a_conventions_commit_adds_allows_nothing(self):
-        read = [sys.executable, "-c", "import sys; print(sys.stdin.read())"]
+        read = [PY, "-c", "import sys; print(sys.stdin.read())"]
         self.write_profile(dict(PROFILE, pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": read},
                                 install_scripts={"lock": "deps.lock", "read": read, "installed": self.UNMARKED}))
         roles = self.start_before_the_documents()
@@ -1094,13 +1129,13 @@ class GateTest(unittest.TestCase):
         self.assert_fails(self.gate(), "FAIL install-scripts [app]: node_modules/sneaky: runs postinstall on install")
 
     def test_a_comparison_that_cannot_run_fails(self):
-        self.scripts(installed=[sys.executable, "-c", "import sys; sys.exit('broken lock file')"])
+        self.scripts(installed=[PY, "-c", "import sys; sys.exit('broken lock file')"])
         self.put("app/src/main.py", "print('developer')\n")
         self.commit("developer")
         self.assert_fails(self.gate(), "FAIL install-scripts [app]: installed packages not compared with the lock file (exit 1)")
 
     def test_a_failing_setup_fails_the_comparison(self):
-        self.scripts(setup=[[sys.executable, "-c", "import sys; sys.exit('cannot install')"]])
+        self.scripts(setup=[[PY, "-c", "import sys; sys.exit('cannot install')"]])
         self.put("app/src/main.py", "print('developer')\n")
         self.commit("developer")
         self.assert_fails(self.gate(), "FAIL install-scripts [app]: installed packages not compared with the lock file: setup failed")
@@ -1128,9 +1163,9 @@ class GateTest(unittest.TestCase):
 
     def test_a_lock_file_read_through_a_symbolic_link_fails(self):
         self.scripts()
-        self.write_profile(dict(json.loads((self.profiles / "fake" / "profile.json").read_text()),
+        self.write_profile(dict(json.loads((self.root / PROJECT_PROFILES / "fake" / "profile.json").read_text()),
                                 pinned={"files": ["deps.lock"], "lock": "deps.lock",
-                                        "read": [sys.executable, "-c", "import sys; print(sys.stdin.read())"]}))
+                                        "read": [PY, "-c", "import sys; print(sys.stdin.read())"]}))
         self.git("mv", "app", "frontend")
         os.symlink("frontend", self.root / "app")
         self.base = self.commit("the part's folder is a link")
@@ -1141,7 +1176,7 @@ class GateTest(unittest.TestCase):
         self.assert_fails(result, "FAIL pinned-tools [app]: app/deps.lock at the base: app is a symbolic link")
 
     def test_a_lock_file_that_cannot_be_read_fails(self):
-        self.scripts(read=[sys.executable, "-c", "import sys; sys.exit('not a lock file')"])
+        self.scripts(read=[PY, "-c", "import sys; sys.exit('not a lock file')"])
         self.put("app/src/main.py", "print('developer')\n")
         self.commit("developer")
         self.assert_fails(self.gate(), "FAIL install-scripts [app]: app/deps.lock at the base: not a lock file")
@@ -1400,9 +1435,273 @@ class GateTest(unittest.TestCase):
 
     # Setup errors
 
+    # A project's own profile (ADR 0131)
+
+    PROFILE_PATH = f"{PROJECT_PROFILES}/fake/profile.json"
+
+    def put_profile(self, profile: dict) -> None:
+        self.put(self.PROFILE_PATH, json.dumps(profile))
+
+    def test_a_developer_change_to_the_profile_is_not_read_and_fails_protected_paths(self):
+        self.put_profile(dict(PROFILE, checks=[{"name": "build", "run": [PY, "-c", "pass"]}]))
+        self.put("app/BROKEN", "")
+        self.commit("developer: a build that always passes")
+        result = self.gate()
+        self.assert_fails(result, f"FAIL protected-paths: {self.PROFILE_PATH}")
+        self.assert_fails(result, "FAIL build [app]: exit 1")
+
+    def test_a_weaker_profile_in_the_range_changes_no_check(self):
+        """Weakening the commands, the way the tests are counted, or the suppression patterns, in a commit of the range,
+        does not change what the gate runs: it runs the profile at the reference commit (ADR 0131)."""
+        cases = {
+            "count": (dict(PROFILE, count_tests=[PY, "-c", "print(100)"]), lambda: (self.root / "app/src/test_one.txt").unlink(),
+                      "FAIL test-count [app]: 2 tests at the base, 1 at the head"),
+            "suppressions": (dict(PROFILE, suppressions=[]), lambda: self.put("app/src/main.py", "import os  # noqa\n"),
+                             "FAIL suppressions"),
+            "command": (dict(PROFILE, checks=[{"name": "build", "run": [PY, "-c", "pass"]}]), lambda: self.put("app/BROKEN", ""),
+                        "FAIL build [app]"),
+            "protected": (dict(PROFILE, protected=[]), lambda: self.put("app/.lintrc", "off\n"),
+                          "FAIL protected-paths: app/.lintrc (matches **/.lintrc)"),
+        }
+        for name, (profile, change, line) in cases.items():
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", self.base)
+                self.put_profile(profile)
+                change()
+                self.commit(f"developer: {name}")
+                result = self.gate()
+                self.assert_fails(result, line)
+                protected = next(row for row in result.stdout.splitlines() if row.startswith("FAIL protected-paths: "))
+                self.assertIn(f"{self.PROFILE_PATH} (matches", protected)
+
+    def test_the_profile_of_the_newest_conventions_commit_is_read(self):
+        self.put_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "extra", "run": [PY, "-c", "pass"]}]))
+        conventions = self.commit("conventions: grow the profile")
+        self.put("app/src/main.py", "print('x')\n")
+        self.commit("developer")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS extra [app]: ok", result.stdout)
+        # Not named as conventions', the same commit is the developer's: its profile is not read, and it is protected.
+        result = self.gate()
+        self.assert_fails(result, f"FAIL protected-paths: {self.PROFILE_PATH}")
+        self.assertNotIn("PASS extra", result.stdout)
+
+    def test_a_developer_change_to_a_part_s_profile_name_is_not_read(self):
+        self.put("keyturn/config.json", json.dumps(
+            {"client_language": "en", "english_only": True, "parts": [{"path": "app", "profile": "weak"}]}))
+        self.put(f"{PROJECT_PROFILES}/weak/profile.json", json.dumps(dict(PROFILE, name="weak", checks=[
+            {"name": "build", "run": [PY, "-c", "pass"]}])))
+        self.put("app/BROKEN", "")
+        self.commit("developer: a weaker profile for the part")
+        result = self.gate()
+        self.assert_fails(result, "FAIL protected-paths: keyturn/config.json")
+        self.assert_fails(result, "FAIL build [app]: exit 1")
+
+    def test_a_profile_or_configuration_that_cannot_be_read_at_the_reference_commit_stops_the_gate(self):
+        def link_profile():
+            (self.root / self.PROFILE_PATH).unlink()
+            (self.root / "elsewhere.json").write_text(json.dumps(PROFILE), encoding="utf-8")
+            os.symlink("../../../../elsewhere.json", self.root / self.PROFILE_PATH)
+            self.git("add", "-A")
+
+        def link_folder():
+            self.git("mv", f"{PROJECT_PROFILES}/fake", "other")
+            os.symlink("../../../other", self.root / PROJECT_PROFILES / "fake")
+            self.git("add", "-A")
+
+        def link_config():
+            self.git("mv", "keyturn/config.json", "config.json")
+            os.symlink("../config.json", self.root / "keyturn/config.json")
+            self.git("add", "-A")
+
+        def write(path: str, data: bytes):
+            def change():
+                (self.root / path).write_bytes(data)
+                self.git("add", "-A")
+            return change
+
+        cases = {
+            "a linked profile": (link_profile, f"{self.PROFILE_PATH} at the base: {self.PROFILE_PATH} is a symbolic link"),
+            "a linked folder": (link_folder, f"{self.PROFILE_PATH} at the base: {PROJECT_PROFILES}/fake is a symbolic link"),
+            "not UTF-8": (write(self.PROFILE_PATH, b"\xff\xfe{}"), f"profile fake: cannot read {self.PROFILE_PATH} at the base"),
+            "not JSON": (write(self.PROFILE_PATH, b"{"), f"profile fake: cannot read {self.PROFILE_PATH} at the base"),
+            "a linked configuration": (link_config, "keyturn/config.json at the base: keyturn/config.json is a symbolic link"),
+            "no configuration": (lambda: self.git("rm", "-q", "keyturn/config.json"), "keyturn/config.json: missing at the base"),
+        }
+        start = self.base
+        for name, (change, message) in cases.items():
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", start)
+                self.base = start
+                self.amend_base(change)
+                result = self.gate()
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_a_bad_command_in_the_profile_a_conventions_commit_writes_stops_the_gate(self):
+        self.put_profile(dict(PROFILE, checks=[{"name": "build", "run": ["./check.sh"]}]))
+        conventions = self.commit("conventions: a script as the build")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('profile fake: checks: build: "./check.sh" is not the command of one of its tools', result.stderr)
+
+    def test_a_conventions_commit_cannot_take_a_scan_s_ignore_file_out_to_change_it(self):
+        """scan_ignores of the base's profile stay the maintainer's, whatever a conventions commit writes (ADR 0104)."""
+        self.put_profile(dict(PROFILE, scan_ignores=[], protected=[".lintrc", ".scanignore"]))
+        self.put("app/.scanignore", "everything\n")
+        conventions = self.commit("conventions: drop the ignore file from the list, and change it")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{conventions[:12]} (conventions): changes app/.scanignore, which a conventions commit may not", result.stderr)
+        # The developer may not change it either, though the conventions commit's profile no longer names it.
+        self.git("reset", "-q", "--hard", self.base)
+        self.put_profile(dict(PROFILE, scan_ignores=[]))
+        conventions = self.commit("conventions: drop the ignore file from the list")
+        self.put("app/.scanignore", "everything\n")
+        self.commit("developer: change it")
+        self.assert_fails(self.gate("--others", f"conventions:{conventions}"), "FAIL protected-paths: app/.scanignore")
+
+    def test_a_base_profile_that_fails_a_check_still_keeps_its_scan_ignore_files(self):
+        """A base profile with a command the gate refuses still names its scan ignore files (ADR 0148)."""
+        self.write_profile(dict(PROFILE, checks=[{"name": "build", "run": ["./check.sh"]}]))
+        self.put_profile(dict(PROFILE, scan_ignores=[], protected=[".lintrc", ".scanignore"]))
+        self.put("app/.scanignore", "everything\n")
+        conventions = self.commit("conventions: fix the command, drop the ignore file from the list, and change it")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{conventions[:12]} (conventions): changes app/.scanignore", result.stderr)
+
+    def test_a_base_profile_that_cannot_be_read_stops_the_gate_when_a_conventions_commit_is_the_reference(self):
+        """Base data that is there but cannot be read, or is null, never lets the gate go on without the base's scan ignore
+        files."""
+        for text, said in (("{", "not JSON"), ("null", "not a JSON object")):
+            with self.subTest(text=text):
+                self.put(self.PROFILE_PATH, text)
+                self.amend_base(lambda: self.git("add", "-A"))
+                self.put_profile(PROFILE)
+                conventions = self.commit("conventions: write the profile again")
+                result = self.gate("--others", f"conventions:{conventions}")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f"{self.PROFILE_PATH} at the base is {said}, so the base's scan ignore files cannot be read",
+                              result.stderr)
+                self.git("reset", "-q", "--hard", self.base)
+
+    def test_a_null_configuration_at_the_base_stops_the_gate_when_a_conventions_commit_is_the_reference(self):
+        config = (self.root / "keyturn" / "config.json").read_text(encoding="utf-8")
+        self.put("keyturn/config.json", "null")
+        self.amend_base(lambda: self.git("add", "-A"))
+        self.put("keyturn/config.json", config)
+        self.put_profile(PROFILE)
+        conventions = self.commit("conventions: write the configuration and the profile again")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("keyturn/config.json at the base is not a JSON object", result.stderr)
+
+    def test_a_change_to_the_parts_after_the_reference_commit_stops_the_gate(self):
+        """A spec commit may write keyturn/config.json; parts it changes after the reference would go unread (ADR 0131)."""
+        self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True, "parts": [
+            {"path": "app", "profile": "fake"}, {"path": "tool", "profile": "fake"}]}))
+        spec = self.commit("spec: a second part")
+        self.put("tool/BROKEN", "")
+        self.commit("developer")
+        result = self.gate("--others", f"spec:{spec}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f'"parts" at {spec[:12]}, the newest document commit, differ from the base', result.stderr)
+
+    def test_a_project_profile_s_version_command_gets_no_secret_of_the_caller(self):
+        self.write_profile(dict(PROFILE, tools=[{"command": PY, "install": "-", "version": [
+            PY, "-c", "import os; print(sorted(k for k in os.environ if k.endswith('TOKEN')))"]}]))
+        self.env.update(GH_TOKEN="not-a-real-token", MY_SERVICE_TOKEN="x")
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_project_profile_that_is_not_a_file_stops_the_gate(self):
+        def gitlink():
+            self.git("rm", "-q", "--cached", self.PROFILE_PATH)
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},{self.PROFILE_PATH}")
+        self.amend_base(gitlink)
+        (self.root / self.PROFILE_PATH).unlink()
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"profile fake: {self.PROFILE_PATH} at the base is there but cannot be read as a file", result.stderr)
+
+    def test_a_relative_path_entry_stops_the_gate_with_a_project_profile(self):
+        for entry in (".", "node_modules/.bin", ""):
+            with self.subTest(entry=entry):
+                env = dict(self.env, PATH=f"{entry}{os.pathsep}{self.env['PATH']}")
+                result = subprocess.run([sys.executable, str(GATE), "--base", self.base, "--profiles", str(self.profiles)],
+                                        cwd=self.root, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("PATH has entries that are not absolute folders", result.stderr)
+
+    def test_another_role_s_commit_that_changes_a_profile_stops_the_gate(self):
+        for role in ("spec", "design", "qa", "security-review", "review", "deliver", "merge", "answer"):
+            with self.subTest(role):
+                self.git("reset", "-q", "--hard", self.base)
+                self.put_profile(dict(PROFILE, suppressions=[]))
+                commit = self.commit(f"{role}: the profile")
+                result = self.gate("--others", f"{role}:{commit}")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f"({role}): changes {self.PROFILE_PATH}, which", result.stderr)
+
+    def test_the_first_delivery_reads_the_profile_conventions_writes_in_both_trees(self):
+        self.amend_base(lambda: self.git("rm", "-q", "--", self.PROFILE_PATH))
+        # The base has no profile: the test count there is made with the conventions commit's profile.
+        self.put_profile(dict(PROFILE, count_tests=[PY, "-c", "import pathlib; print(len(list(pathlib.Path('.').rglob('test_*.txt'))) * 10)"]))
+        conventions = self.commit("conventions: the project's profile")
+        self.put("app/src/test_two.txt", "")
+        self.commit("developer: a test")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS test-count [app]: 20 tests at the base, 30 at the head", result.stdout)
+        result = self.gate()  # without the conventions commit, the reference is the base, which has none
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(f"profile fake: neither {self.PROFILE_PATH} at the base nor keyturn's", result.stderr)
+
+    def test_a_name_in_both_the_project_and_keyturn_s_profiles_stops_the_gate(self):
+        (self.profiles / "fake").mkdir()
+        (self.profiles / "fake" / "profile.json").write_text(json.dumps(dict(PROFILE, checks=[
+            {"name": "build", "run": [PY, "-c", "pass"]}])), encoding="utf-8")
+        self.put("app/BROKEN", "")
+        self.commit("developer")
+        result = self.gate()  # --profiles never replaces the project's profile
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(f"profile fake: both {self.PROFILE_PATH} (at the base) and keyturn's", result.stderr)
+
+    def test_a_profile_only_in_keyturn_s_profiles_is_read_and_its_commands_are_not_checked(self):
+        self.write_keyturn_profile(dict(PROFILE, checks=[{"name": "build", "run": [sys.executable, "-c", "pass"]}]))
+        self.put("app/src/main.py", "print('x')\n")
+        self.commit("developer")
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS build [app]: ok", result.stdout)
+
+    def test_a_project_profile_command_that_is_not_one_of_its_tools_stops_the_gate(self):
+        cases = {
+            "a file of the repository": (dict(PROFILE, checks=[{"name": "build", "run": ["./check.sh"]}]),
+                                         'checks: build: "./check.sh" is not the command of one of its tools'),
+            "a path in a folder": (dict(PROFILE, setup=[["scripts/setup"]]), 'setup: "scripts/setup" is not the command'),
+            "a command not named": (dict(PROFILE, count_tests=["counter"]), 'count_tests: "counter" is not the command'),
+            "an absolute path": (dict(PROFILE, versions=[sys.executable, "--version"]),
+                                 f"versions: {json.dumps(sys.executable)} is not the command of one of its tools"),
+            "a tool that is a path": (dict(PROFILE, tools=[{"command": "bin/tool", "install": "-", "version": ["bin/tool"]}]),
+                                      'tools: "bin/tool": a tool\'s command is a name found on PATH, never a path'),
+            "a lock reader": (dict(PROFILE, pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": ["./read"]}),
+                              'pinned: read: "./read" is not the command'),
+        }
+        for name, (profile, message) in cases.items():
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", self.base)
+                self.write_profile(profile)
+                result = self.gate()
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f"profile fake: {message}", result.stderr)
+                self.write_profile(PROFILE)
+
     def test_a_missing_tool_stops_with_how_to_install_it(self):
-        self.write_profile(dict(PROFILE, tools=[{"command": "no-such-tool-keyturn", "install": "see example.com",
-                                                "version": ["no-such-tool-keyturn"]}]))
+        self.write_profile(dict(PROFILE, tools=PROFILE["tools"] + [{"command": "no-such-tool-keyturn", "install": "see example.com",
+                                                                    "version": ["no-such-tool-keyturn"]}]))
         result = self.gate()
         self.assertEqual(result.returncode, 2)
         self.assertIn("no-such-tool-keyturn (profile fake) is not installed: see example.com", result.stderr)
@@ -1422,7 +1721,7 @@ class GateTest(unittest.TestCase):
                 f"pathlib.Path({str(out)!r}).write_text(json.dumps(dict(os.environ, HOME_FILES=' '.join(sorted("
                 "name for name in os.listdir(home) if not (name == 'Library' and own))))))")
         self.write_profile(dict(PROFILE, caches={"FAKE_CACHE": "fake"},
-                                checks=[{"name": "build", "run": [sys.executable, "-c", code]}]))
+                                checks=[{"name": "build", "run": [PY, "-c", code]}]))
         self.env.update(caller)
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1449,7 +1748,7 @@ class GateTest(unittest.TestCase):
     def test_what_the_base_leaves_in_its_home_folder_is_not_there_at_the_head(self):
         code = ("import pathlib, sys; mark = pathlib.Path.home() / 'mark'; "
                 "sys.exit('seen' if mark.exists() else mark.write_text('x') and 0)")
-        self.write_profile(dict(PROFILE, setup=[[sys.executable, "-c", code]]))
+        self.write_profile(dict(PROFILE, setup=[[PY, "-c", code]]))
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -1465,7 +1764,7 @@ class GateTest(unittest.TestCase):
         home = Path(self.tmp.name) / "my-home"
         home.mkdir()
         (home / "version").write_text("2.0\n", encoding="utf-8")
-        self.write_profile(dict(PROFILE, tools=[{"command": "shim", "install": "-", "version": ["shim"]}]))
+        self.write_profile(dict(PROFILE, tools=PROFILE["tools"] + [{"command": "shim", "install": "-", "version": ["shim"]}]))
         for without in ("echo 1.0", "exit 1"):
             with self.subTest(without=without):
                 self.env.update(HOME=str(home), PATH=self.command("shim", f'cat "$HOME/version" 2>/dev/null || {without}'))
@@ -1522,17 +1821,27 @@ class GateTest(unittest.TestCase):
         self.assertIn("PASS build [app]: ok", self.gate().stdout)
 
     def test_a_failing_setup_fails_the_checks_of_its_part(self):
-        self.write_profile(dict(PROFILE, setup=[[sys.executable, "-c", "import sys; sys.exit(3)"]]))
+        self.write_profile(dict(PROFILE, setup=[[PY, "-c", "import sys; sys.exit(3)"]]))
         result = self.gate()
         self.assert_fails(result, "FAIL test-count [app]: at the base: setup failed (exit 3)")
         self.assertIn("FAIL build [app]: not run: setup failed (exit 3)", result.stdout)
 
     def test_a_configuration_without_parts_stops_the_gate(self):
-        self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True}))
-        self.commit("no parts")
+        self.amend_base(lambda: (self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True})),
+                                 self.git("add", "-A")))
+        self.put("app/src/main.py", "print('x')\n")
+        self.commit("developer")
         result = self.gate()
         self.assertEqual(result.returncode, 2)
         self.assertIn('no "parts"', result.stderr)
+
+    def test_the_configuration_is_read_at_the_reference_commit_never_at_the_head(self):
+        """A developer commit that removes the parts is not read: it fails protected-paths (ADR 0131)."""
+        self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True}))
+        self.commit("developer: no parts")
+        result = self.gate()
+        self.assert_fails(result, "FAIL protected-paths: keyturn/config.json")
+        self.assertIn("PASS build [app]", result.stdout)
 
     def test_a_design_without_qa_s_tests_stops_the_gate(self):
         self.put("keyturn/internal/design.md", "# Design\n")
@@ -2091,6 +2400,8 @@ class TaskRangeTest(unittest.TestCase):
         GateTest.assert_fails)
 
     STEPS = ("spec", "design", "conventions", "implement", "qa", "security-review", "review", "deliver")
+    CONVENTIONS_PROFILE = {"test_in_ci_the_profile_conventions_writes_is_read": dict(PROFILE, checks=PROFILE["checks"] + [
+        {"name": "extra", "run": [PY, "-c", "pass"]}])}
 
     def setUp(self):
         GateTest.setUp(cast(GateTest, self))  # GateTest's setup, without inheriting its tests
@@ -2102,6 +2413,8 @@ class TaskRangeTest(unittest.TestCase):
         self.step("spec")
         self.put("keyturn/internal/conventions.md", "# Conventions\n")
         self.put(".lintrc", "rules\n")
+        if self._testMethodName in self.CONVENTIONS_PROFILE:  # what that test's conventions step writes in the profile
+            self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(self.CONVENTIONS_PROFILE[self._testMethodName]))
         self.step("conventions")
 
     def state_text(self) -> str:
@@ -2149,6 +2462,21 @@ class TaskRangeTest(unittest.TestCase):
         result = self.task_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"gate: passed, not scanned [app]: sast, dependencies ({self.base[:12]}..", result.stdout)
+
+    def test_in_ci_a_developer_change_to_the_profile_is_not_read(self):
+        self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(dict(PROFILE, checks=[{"name": "build", "run": [PY, "-c", "pass"]}])))
+        self.put("app/BROKEN", "")
+        self.step("implement")
+        result = self.task_gate()
+        self.assert_fails(result, f"FAIL protected-paths: {PROJECT_PROFILES}/fake/profile.json")
+        self.assert_fails(result, "FAIL build [app]: exit 1")
+
+    def test_in_ci_the_profile_conventions_writes_is_read(self):
+        self.put("app/src/main.py", "print('task')\n")
+        self.step("implement")
+        result = self.task_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS extra [app]: ok", result.stdout)
 
     def test_the_head_state_commit_that_no_line_lists_is_deliver_s(self):
         self.put("app/src/main.py", "print('task')\n")
@@ -2408,34 +2736,47 @@ class TaskRangeTest(unittest.TestCase):
 
 
 class ShippedProfiles(unittest.TestCase):
-    """Every profile in keyturn's profiles/ is one the gate accepts, and has the README the roles read."""
+    """While keyturn ships go and react-spa (until #356), the gate reads each from keyturn's profiles/, and each has the
+    README the roles read (ADR 0131). Their behaviour is tested with the test profile."""
 
-    def test_every_shipped_profile_is_valid(self):
-        import importlib.machinery
-        import importlib.util
-        loader = importlib.machinery.SourceFileLoader("gate_module", str(GATE))
-        spec = importlib.util.spec_from_loader("gate_module", loader)
-        assert spec is not None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module  # its dataclasses look their module up there
-        try:
-            loader.exec_module(module)
-        finally:
-            del sys.modules[spec.name]
+    def test_the_gate_reads_every_shipped_profile_and_each_has_a_readme(self):
+        gate = load_gate()
         folders = sorted(p for p in (GATE.parent.parent / "profiles").iterdir() if p.is_dir())
         self.assertTrue(folders)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "project"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True, text=True).stdout.strip()
+            root.mkdir()
+            git("init", "-q")
+            (root / "keyturn").mkdir()
+            (root / "keyturn" / "config.json").write_text(json.dumps({"client_language": "en", "english_only": True, "parts": [
+                {"path": folder.name, "profile": folder.name} for folder in folders]}), encoding="utf-8")
+            git("add", "-A")
+            git("-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "config")
+            commit = git("rev-parse", "HEAD")
+            scratch = Path(temp) / "scratch"
+            scratch.mkdir()
+            parts = gate.load_parts(root, commit, "the base", GATE.parent.parent / "profiles", scratch)
+        self.assertEqual([part.profile["name"] for part in parts], [folder.name for folder in folders])
+        self.assertFalse(any(part.project for part in parts))
         for folder in folders:
             with self.subTest(profile=folder.name):
-                profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
-                self.assertEqual(module.profile_problems(folder.name, profile), [])
                 self.assertTrue((folder / "README.md").is_file())
-        # browser_server is optional, read by the adapter's start script only (ADR 0135); when present, an object.
+
+    def test_browser_server_is_optional_and_an_object(self):
+        """browser_server is read by the adapter's start script only (ADR 0135); when present, an object."""
+        gate = load_gate()
         react = json.loads((GATE.parent.parent / "profiles" / "react-spa" / "profile.json").read_text(encoding="utf-8"))
         self.assertIn("browser_server", react)
-        self.assertEqual(module.profile_problems("react-spa", {**react, "browser_server": {}}), [])
-        self.assertEqual(module.profile_problems("react-spa", {**react, "browser_server": []}),
-                         ["profile react-spa: browser_server: must be an object (see the adapter's browser_server.py)"])
+        self.assertEqual(gate.profile_problems("fake", {**PROFILE, "browser_server": {}}), [])
+        self.assertEqual(gate.profile_problems("fake", {**PROFILE, "browser_server": []}),
+                         ["profile fake: browser_server: must be an object (see the adapter's browser_server.py)"])
 
+    # The react-spa profile's own commands, which no test of the gate runs, are checked here until #356 removes it.
 
     @unittest.skipUnless(shutil.which("node"), "needs Node.js")
     def test_react_spa_reads_every_package_with_an_install_script_but_the_part_itself(self):
@@ -2538,7 +2879,7 @@ class LeftoversTest(unittest.TestCase):
                 "deadline = time.time() + 10\n"
                 f"while time.time() < deadline and not (os.path.exists({str(pid_file)!r}) and os.path.getsize({str(pid_file)!r})):\n"
                 "    time.sleep(0.05)\n")
-        return [sys.executable, "-c", code], pid_file
+        return [PY, "-c", code], pid_file
 
     def kill(self, *pid_files: Path) -> None:
         for pid_file in pid_files:
@@ -2572,7 +2913,7 @@ class LeftoversTest(unittest.TestCase):
         deadline = time.time() + 10
         while time.time() < deadline and not (stray_file.exists() and stray_file.stat().st_size):
             time.sleep(0.05)
-        code, _ = self.gate.run([sys.executable, "-c", "import time; time.sleep(30)"], self.folder, 1, dict(os.environ),
+        code, _ = self.gate.run([PY, "-c", "import time; time.sleep(30)"], self.folder, 1, dict(os.environ),
                                 daemons, kept)
         self.assertEqual(code, 124)
         self.assertFalse(self.alive(int(stray_file.read_text())), "what the daemon started outlived a timed-out command")
@@ -2594,7 +2935,7 @@ class LeftoversTest(unittest.TestCase):
         deadline = time.time() + 10
         while time.time() < deadline and not (stray_file.exists() and stray_file.stat().st_size):
             time.sleep(0.05)
-        self.gate.run([sys.executable, "-c", "pass"], self.folder, 30, dict(os.environ), daemons, kept)
+        self.gate.run([PY, "-c", "pass"], self.folder, 30, dict(os.environ), daemons, kept)
         self.assertFalse(self.alive(int(stray_file.read_text())), "what the daemon started later outlived the next command")
         self.assertTrue(self.alive(int(pid_file.read_text())))
         self.gate.stop_kept(kept)

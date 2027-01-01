@@ -15,13 +15,13 @@ Each profile defines:
 - The folders its tools cache downloads and builds in, inside keyturn's own cache, and how each tool says its version ([ADR 0089](../adr/0089-gate-runs-every-check-in-the-same-minimal-environment.md))
 - What cannot be checked mechanically for this stack (this goes into the delivery report as a known gap)
 
-Today, profiles live in keyturn's `profiles/<stack>/`, each as a `profile.json` that the gate reads ([ADR 0028](../adr/0028-gate-interface.md)), and a project names the profile of each of its folders in `keyturn/config.json` (`parts`). Once phase 9 builds it, a project keeps its own in `keyturn/internal/profiles/<name>/` (ADR 0127). Some stacks have much weaker mechanical security checks than others (e.g., Neovim plugins); the profile must say so honestly rather than pretend coverage exists.
+A project names the profile of each of its folders in `keyturn/config.json` (`parts`). Today, the profiles in use live in keyturn's `profiles/<stack>/`, each as a `profile.json` that the gate reads ([ADR 0028](../adr/0028-gate-interface.md)). A project keeps its own in `keyturn/internal/profiles/<name>/` (ADR 0127): the gate reads it there already (#132), and the rest of phase 9 builds how `conventions` writes it. Some stacks have much weaker mechanical security checks than others (e.g., Neovim plugins); the profile must say so honestly rather than pretend coverage exists.
 
 A profile names no fixed version of its runtime or its tools. Every version is the newest stable release at the time it is chosen that is older than the waiting period, the runtime's the newest LTS release (or the newest stable one when it has none), confirmed from its official source; the design names one runtime version per part and checks each dependency against it, and an older version has its reason in an ADR ([ADR 0054](../adr/0054-newest-stable-versions-checked-against-the-runtime.md)).
 
 ## Profiles per project
 
-By the maintainer's decision, keyturn no longer plans a list of its own profiles ([ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md)). Phase 9 builds the way every project gets its own profile and conventions. None of it runs yet:
+By the maintainer's decision, keyturn no longer plans a list of its own profiles ([ADR 0127](../adr/0127-every-project-gets-its-own-profile-and-conventions.md)). Phase 9 builds the way every project gets its own profile and conventions. Only the gate's part runs yet (#132):
 
 - **Three layers.** The principles and the gate's base checks, the same for every stack, are fixed in keyturn. What each stack needs is the project's profile.
 - **Where they live.** Each part's profile in `keyturn/internal/profiles/<name>/` (`profile.json` and `README.md`), named by `parts` in `keyturn/config.json`, and the conventions in `keyturn/internal/conventions.md`; all of them protected paths, which only `conventions` changes.
