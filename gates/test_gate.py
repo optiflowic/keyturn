@@ -109,6 +109,11 @@ class GateTest(unittest.TestCase):
         self.root.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CACHE_HOME=str(Path(self.tmp.name) / "cache"))
+        # The test profile's "python3" is the Python running the tests, whatever python3 the machine has on PATH.
+        python = Path(self.tmp.name) / "python"
+        python.mkdir()
+        (python / PY).symlink_to(sys.executable)
+        self.env["PATH"] = f"{python}{os.pathsep}{self.env['PATH']}"
         scanners = Path(self.tmp.name) / "cache" / "keyturn-gate" / "scanners"
         scanners.mkdir(parents=True)
         for archive in (Path(SCANNERS.name) / "scanners").glob("*.tar.gz"):
@@ -1445,6 +1450,8 @@ class GateTest(unittest.TestCase):
                              "FAIL suppressions"),
             "command": (dict(PROFILE, checks=[{"name": "build", "run": [PY, "-c", "pass"]}]), lambda: self.put("app/BROKEN", ""),
                         "FAIL build [app]"),
+            "protected": (dict(PROFILE, protected=[]), lambda: self.put("app/.lintrc", "off\n"),
+                          "FAIL protected-paths: app/.lintrc (matches **/.lintrc)"),
         }
         for name, (profile, change, line) in cases.items():
             with self.subTest(name):
@@ -1453,8 +1460,9 @@ class GateTest(unittest.TestCase):
                 change()
                 self.commit(f"developer: {name}")
                 result = self.gate()
-                self.assert_fails(result, f"FAIL protected-paths: {self.PROFILE_PATH}")
                 self.assert_fails(result, line)
+                protected = next(row for row in result.stdout.splitlines() if row.startswith("FAIL protected-paths: "))
+                self.assertIn(f"{self.PROFILE_PATH} (matches", protected)
 
     def test_the_profile_of_the_newest_conventions_commit_is_read(self):
         self.put_profile(dict(PROFILE, checks=PROFILE["checks"] + [{"name": "extra", "run": [PY, "-c", "pass"]}]))
@@ -1467,7 +1475,59 @@ class GateTest(unittest.TestCase):
         # Not named as conventions', the same commit is the developer's: its profile is not read, and it is protected.
         result = self.gate()
         self.assert_fails(result, f"FAIL protected-paths: {self.PROFILE_PATH}")
-        self.assertNotIn("extra", result.stdout.replace(self.PROFILE_PATH, ""))
+        self.assertNotIn("PASS extra", result.stdout)
+
+    def test_a_developer_change_to_a_part_s_profile_name_is_not_read(self):
+        self.put("keyturn/config.json", json.dumps(
+            {"client_language": "en", "english_only": True, "parts": [{"path": "app", "profile": "weak"}]}))
+        self.put(f"{PROJECT_PROFILES}/weak/profile.json", json.dumps(dict(PROFILE, name="weak", checks=[
+            {"name": "build", "run": [PY, "-c", "pass"]}])))
+        self.put("app/BROKEN", "")
+        self.commit("developer: a weaker profile for the part")
+        result = self.gate()
+        self.assert_fails(result, "FAIL protected-paths: keyturn/config.json")
+        self.assert_fails(result, "FAIL build [app]: exit 1")
+
+    def test_a_profile_or_configuration_that_cannot_be_read_at_the_reference_commit_stops_the_gate(self):
+        def link_profile():
+            (self.root / self.PROFILE_PATH).unlink()
+            (self.root / "elsewhere.json").write_text(json.dumps(PROFILE), encoding="utf-8")
+            os.symlink("../../../../elsewhere.json", self.root / self.PROFILE_PATH)
+            self.git("add", "-A")
+
+        def link_folder():
+            self.git("mv", f"{PROJECT_PROFILES}/fake", "other")
+            os.symlink("../../../other", self.root / PROJECT_PROFILES / "fake")
+            self.git("add", "-A")
+
+        def link_config():
+            self.git("mv", "keyturn/config.json", "config.json")
+            os.symlink("../config.json", self.root / "keyturn/config.json")
+            self.git("add", "-A")
+
+        def write(path: str, data: bytes):
+            def change():
+                (self.root / path).write_bytes(data)
+                self.git("add", "-A")
+            return change
+
+        cases = {
+            "a linked profile": (link_profile, f"{self.PROFILE_PATH} at the base: {self.PROFILE_PATH} is a symbolic link"),
+            "a linked folder": (link_folder, f"{self.PROFILE_PATH} at the base: {PROJECT_PROFILES}/fake is a symbolic link"),
+            "not UTF-8": (write(self.PROFILE_PATH, b"\xff\xfe{}"), f"profile fake: cannot read {self.PROFILE_PATH} at the base"),
+            "not JSON": (write(self.PROFILE_PATH, b"{"), f"profile fake: cannot read {self.PROFILE_PATH} at the base"),
+            "a linked configuration": (link_config, "keyturn/config.json at the base: keyturn/config.json is a symbolic link"),
+            "no configuration": (lambda: self.git("rm", "-q", "keyturn/config.json"), "keyturn/config.json: missing at the base"),
+        }
+        start = self.base
+        for name, (change, message) in cases.items():
+            with self.subTest(name):
+                self.git("reset", "-q", "--hard", start)
+                self.base = start
+                self.amend_base(change)
+                result = self.gate()
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
 
     def test_another_role_s_commit_that_changes_a_profile_stops_the_gate(self):
         for role in ("spec", "design", "qa", "security-review", "review", "deliver", "merge", "answer"):
@@ -2603,10 +2663,74 @@ class ShippedProfiles(unittest.TestCase):
     def test_browser_server_is_optional_and_an_object(self):
         """browser_server is read by the adapter's start script only (ADR 0135); when present, an object."""
         gate = load_gate()
+        react = json.loads((GATE.parent.parent / "profiles" / "react-spa" / "profile.json").read_text(encoding="utf-8"))
+        self.assertIn("browser_server", react)
         self.assertEqual(gate.profile_problems("fake", {**PROFILE, "browser_server": {}}), [])
         self.assertEqual(gate.profile_problems("fake", {**PROFILE, "browser_server": []}),
                          ["profile fake: browser_server: must be an object (see the adapter's browser_server.py)"])
 
+    # The react-spa profile's own commands, which no test of the gate runs, are checked here until #356 removes it.
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_react_spa_reads_every_package_with_an_install_script_but_the_part_itself(self):
+        profile = json.loads((GATE.parent.parent / "profiles" / "react-spa" / "profile.json").read_text(encoding="utf-8"))
+        lock = {"lockfileVersion": 3, "packages": {
+            "": {"name": "app", "hasInstallScript": True},
+            "node_modules/plain": {"version": "1.0.0"},
+            "node_modules/native": {"version": "2.0.0", "hasInstallScript": True},
+            "node_modules/a/node_modules/@scope/deep": {"version": "3.1.0", "hasInstallScript": True}}}
+        read = profile["install_scripts"]["read"]
+        result = subprocess.run(read, input=json.dumps(lock), capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.split(), ["native@2.0.0", "@scope/deep@3.1.0"])
+        empty = subprocess.run(read, input="", capture_output=True, text=True, check=True)
+        self.assertEqual(empty.stdout, "")
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_react_spa_finds_an_installed_script_that_the_lock_file_does_not_mark(self):
+        profile = json.loads((GATE.parent.parent / "profiles" / "react-spa" / "profile.json").read_text(encoding="utf-8"))
+        installed = profile["install_scripts"]["installed"]
+        with tempfile.TemporaryDirectory() as folder:
+            part = Path(folder)
+
+            def package(key: str, manifest: dict, gyp: bool = False) -> None:
+                (part / key).mkdir(parents=True)
+                (part / key / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+                if gyp:
+                    (part / key / "binding.gyp").write_text("{}", encoding="utf-8")
+
+            def compare(packages: dict) -> list[str]:
+                (part / "package-lock.json").write_text(json.dumps({"lockfileVersion": 3, "packages": packages}), encoding="utf-8")
+                result = subprocess.run(installed, cwd=part, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return result.stdout.splitlines()
+
+            package("node_modules/plain", {"name": "plain", "scripts": {"test": "x", "prepare": "x"}})
+            package("node_modules/marked", {"name": "marked", "scripts": {"postinstall": "node setup.js"}})
+            package("node_modules/a/node_modules/deep", {"name": "deep", "scripts": {"preinstall": "x", "install": "y"}})
+            package("node_modules/gyp", {"name": "gyp"}, gyp=True)
+            package("node_modules/no-gyp", {"name": "no-gyp", "gypfile": False}, gyp=True)
+            package("node_modules/prebuilt", {"name": "prebuilt"})
+            honest = {"": {"name": "app", "scripts": {"postinstall": "x"}},
+                      "node_modules/plain": {"version": "1.0.0"},
+                      "node_modules/marked": {"version": "1.0.0", "hasInstallScript": True},
+                      "node_modules/a/node_modules/deep": {"version": "1.0.0", "hasInstallScript": True},
+                      "node_modules/gyp": {"version": "1.0.0", "hasInstallScript": True},
+                      "node_modules/no-gyp": {"version": "1.0.0"},
+                      # a mark with no script in the installed manifest (as fsevents has) is left to install-scripts
+                      "node_modules/prebuilt": {"version": "1.0.0", "hasInstallScript": True},
+                      # an optional package for another platform is not installed
+                      "node_modules/other-os": {"version": "1.0.0", "optional": True}}
+            self.assertEqual(compare(honest), [])
+            edited = {key: {k: v for k, v in entry.items() if k != "hasInstallScript"} for key, entry in honest.items()}
+            self.assertEqual(compare(edited), [
+                "node_modules/marked: runs postinstall on install, but package-lock.json does not mark it with hasInstallScript",
+                "node_modules/a/node_modules/deep: runs preinstall, install on install, but package-lock.json does not mark it "
+                "with hasInstallScript",
+                "node_modules/gyp: runs node-gyp rebuild (it has a binding.gyp) on install, but package-lock.json does not mark "
+                "it with hasInstallScript"])
+            (part / "package-lock.json").unlink()
+            result = subprocess.run(installed, cwd=part, capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stdout), (0, ""))
 
 if __name__ == "__main__":
     unittest.main()

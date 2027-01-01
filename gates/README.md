@@ -10,7 +10,7 @@ Every command of a project's profile (its setup, checks, test count, versions, t
 
 The gate reads only `profile.json`; the profile's `README.md` is for the roles.
 
-The gate's tests use only the small profile in [`test-profile/`](test-profile/README.md), which names no language: its commands are short Python code run with the `python3` the gate itself needs. The tests put it in the scratch project's `keyturn/internal/profiles/fake/`. One test checks that the gate reads each of keyturn's shipped profiles and that each has its README, until #356.
+The gate's tests use only the small profile in [`test-profile/`](test-profile/README.md), which names no language: its commands are short Python code run with the `python3` the gate itself needs. The tests put it in the scratch project's `keyturn/internal/profiles/fake/`. Until #356, one test checks that the gate reads each of keyturn's shipped profiles and that each has its README, and the `react-spa` profile's own lock-file commands keep their tests (with Node.js).
 
 ## The secret scan
 
