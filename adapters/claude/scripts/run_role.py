@@ -1210,7 +1210,7 @@ def usage_stopped(reasons: list) -> str:
 
 def describe(denial: object) -> str:
     if not isinstance(denial, dict):
-        return str(denial)[:200]
+        return hidden(str(denial))[:200]  # hidden before it is cut
     raw = denial.get("tool_input")
     tool_input = raw if isinstance(raw, dict) else {}
     detail = hidden(str(tool_input.get("command") or tool_input.get("file_path") or ""))  # hidden before it is cut

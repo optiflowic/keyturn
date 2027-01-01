@@ -1205,6 +1205,8 @@ class SandboxChecksTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LONG_TOKEN": secret}):
             text = run_role.describe({"tool_name": "Bash", "tool_input": {"command": "curl -H " + secret}})
         self.assertEqual(text, "Bash curl -H [hidden]")
+        with mock.patch.dict(os.environ, {"LONG_TOKEN": secret}):
+            self.assertEqual(run_role.describe("denied " + secret), "denied [hidden]")
 
     def test_a_long_secret_is_hidden_before_the_line_is_cut(self):
         secret = "x" * 2000
