@@ -485,6 +485,21 @@ class CheckSettingsTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("this user has no login name", out)
 
+    def test_with_merge_a_lock_in_a_lower_source_stops_the_user_s_rules_counting(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"allowManagedPermissionRulesOnly": True}),
+                                                      encoding="utf-8")
+        self.write(self.home / ".claude" / "remote-settings.json", ["Read(~/.other/**)"])
+        self.assertEqual(self.run_check()[0], 0)  # first-wins: the cache applies, and the file's lock does not
+        (self.home / ".claude" / "remote-settings.json").write_text(json.dumps(
+            {"managedSourcesBehavior": "merge", "permissions": {"deny": ["Read(~/.other/**)"]}}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing: deny rule", out)
+        self.write(folder / "managed-settings.d" / "10-credentials.json", REQUIRED)
+        self.assertEqual(self.run_check()[0], 0)  # merge: every group's rules count
+
     def test_a_settings_file_that_is_not_json(self):
         (self.root / ".claude" / "settings.json").write_text("{", encoding="utf-8")
         code, _, err = self.run_check()

@@ -499,26 +499,42 @@ def managed_settings(home: Path) -> tuple[list, list, set]:
 
 
 def managed_rules(found: list, unread_groups: set) -> tuple[list, bool]:
-    """The deny rules of the managed group Claude Code applies, and whether it sets allowManagedPermissionRulesOnly.
-    Only the highest group that sets a policy key applies; a group above it that could not be read may be the one
-    that applies, so then no managed rule counts. In the managed file's group, the files' lists are merged; of the
-    two configuration profiles, one may stand for the other, so when both set deny rules only the rules of both count."""
+    """The deny rules of the managed sources Claude Code applies, and whether they set allowManagedPermissionRulesOnly.
+
+    By default ("first-wins") only the highest group that sets a policy key applies; a group above it that could not be
+    read may be the one that applies, so then no managed rule counts. In the managed file's group, the files' lists are
+    merged; of the two configuration profiles, one may stand for the other, so when both set deny rules only the rules
+    of both count. With managedSourcesBehavior "merge" (set by a source, and "first-wins" by none), every group's rules
+    count and the strictest lock applies. When the sources disagree, the stricter of each: the first group's rules, and
+    a lock set anywhere."""
+    behaviors = {data.get("managedSourcesBehavior") for _, data, _, for_rules in found if for_rules}
+    merge = "merge" in behaviors
+    lock_anywhere = any(data.get("allowManagedPermissionRulesOnly") is True for _, data, _, for_rules in found if for_rules)
+    if merge and "first-wins" not in behaviors:
+        rules = []
+        for group in GROUPS:
+            rules += group_rules(group, [(path, data) for path, data, where, for_rules in found
+                                         if where == group and for_rules])
+        return rules, lock_anywhere
     for group in GROUPS:
         if group in unread_groups:
-            return [], False
+            return [], merge and lock_anywhere
         entries = [(path, data) for path, data, where, for_rules in found if where == group and for_rules]
         if not any(set(data) - CONTROL_KEYS for _, data in entries):
             continue
-        lists = [deny_rules(path, data) for path, data in entries]
         managed_only = any(data.get("allowManagedPermissionRulesOnly") is True for _, data in entries)
-        if group == "profiles":
-            setting = [rules for (_, data), rules in zip(entries, lists)
-                       if isinstance(data.get("permissions"), dict) and "deny" in data["permissions"]]
-            rules = [rule for rule in setting[0] if all(rule in other for other in setting[1:])] if setting else []
-        else:
-            rules = [rule for rules in lists for rule in rules]
-        return rules, managed_only
-    return [], False
+        return group_rules(group, entries), managed_only or (merge and lock_anywhere)
+    return [], merge and lock_anywhere
+
+
+def group_rules(group: str, entries: list) -> list:
+    """The deny rules of one group of managed sources."""
+    lists = [deny_rules(path, data) for path, data in entries]
+    if group == "profiles":
+        setting = [rules for (_, data), rules in zip(entries, lists)
+                   if isinstance(data.get("permissions"), dict) and "deny" in data["permissions"]]
+        return [rule for rule in setting[0] if all(rule in other for other in setting[1:])] if setting else []
+    return [rule for rules in lists for rule in rules]
 
 
 def counted_rules(sources: list, unread_groups: set) -> list:
