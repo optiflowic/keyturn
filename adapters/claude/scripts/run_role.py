@@ -979,13 +979,23 @@ SECRET_FORMS = re.compile(
     r"|(?i:(?:proxy-)?authorization:\s*\S+(?:\s+\S+)?)")
 
 
+def not_secret(value: str) -> bool:
+    """A value too plain to hide wherever it appears: a switch, a number, or a file that exists (such as /dev/null)."""
+    return (len(value) < 4 or value.lower() in ("true", "false", "none", "null") or value.isdigit()
+            or (value.startswith("/") and os.path.exists(value)))
+
+
+# What is kept of one line of the process's stderr or one error, before it is hidden and cut.
+MAX_KEPT_CHARS = 64 * 1024
+
+
 def hidden(text: str) -> str:
     """text with the values of the secret variables in this environment, and the common token forms, replaced."""
     for name, value in os.environ.items():
-        if SECRET_NAME.search(name) and not value.startswith("/"):  # a path is not a secret
+        if SECRET_NAME.search(name) and not not_secret(value):
             # The whole value, then each of its lines: a key over several lines may be quoted in part.
             for piece in [value, *value.splitlines()]:
-                if len(piece.strip()) >= 8:
+                if not not_secret(piece.strip()):
                     text = text.replace(piece.strip(), "[hidden]")
     return SECRET_FORMS.sub("[hidden]", text)
 
@@ -1101,9 +1111,11 @@ class Run:
         try:
             # What the file holds counts too, as for the hook: a window the report leaves out keeps its last value.
             windows = usage.merge(windows, usage.read_record(), now)
-            self.usage_stop = usage.hard_stops({"windows": windows}, now, self.hard)
+            # A stop stays: a later report in the same read, which may leave that window out, never clears it.
+            self.usage_stop = self.usage_stop or usage.hard_stops({"windows": windows}, now, self.hard)
         except Exception as error:  # noqa: BLE001  a stop that cannot be checked is a stop
-            self.usage_error = f"the usage the process reported could not be checked ({error}), so the role was stopped"
+            self.usage_error = self.usage_error or (f"the usage the process reported could not be checked ({error}), "
+                                                    "so the role was stopped")
         if not self.inside:
             try:
                 usage.write_record(windows, now)
@@ -1119,7 +1131,7 @@ class Run:
                 if isinstance(text, list):
                     text = " ".join(str(item.get("text", "")) for item in text if isinstance(item, dict))
                 if isinstance(text, str) and text.strip() and len(self.errors) < MAX_DETAIL_LINES:
-                    self.errors.append(f"tool error: {text[:4 * MAX_DETAIL_CHARS]}")
+                    self.errors.append(f"tool error: {text[:MAX_KEPT_CHARS]}")  # hidden before it is cut
 
     def check_init(self, event: dict) -> None:
         tools = sorted(event.get("tools") or [])
@@ -1256,7 +1268,7 @@ def drain(stream: IO[bytes], lines: list) -> None:
     try:
         for raw in iter(stream.readline, b""):
             if len(kept) < MAX_DETAIL_LINES:
-                kept.append(raw.decode("utf-8", "replace")[:4 * MAX_DETAIL_CHARS])
+                kept.append(raw.decode("utf-8", "replace")[:MAX_KEPT_CHARS])  # hidden before it is cut
             else:
                 more += 1
     except (OSError, ValueError):

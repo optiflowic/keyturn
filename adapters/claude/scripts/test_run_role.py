@@ -400,6 +400,12 @@ class RunRoleTest(RoleCase):
         odd = rate(five_hour=-0.1, seven_day=-0.1)  # a negative value is not read
         self.assertNotCounted(self.good(events=[init(), odd, result()]), "reported no usage")
 
+    def test_a_later_report_that_leaves_the_window_out_does_not_clear_the_stop(self):
+        later = rate(0.1, 0.1)
+        del later["rate_limit_info"]["unifiedWindows"]["five_hour"]
+        inside = self.inside()
+        self.assertNotCounted(self.good(events=[init(), rate(0.95, 0.1), later, result()]), "hard limit", env=inside)
+
     def test_a_window_past_the_plan_s_limit_stops_the_role(self):
         self.assertNotCounted(self.good(events=[init(), rate(1.03, 0.1), result()]), "5-hour window at 100%")
 
@@ -1190,6 +1196,18 @@ class SandboxChecksTest(unittest.TestCase):
             text = run_role.hidden("key abcdefgh1234 at /dev/null; sk-ant-" + "x" * 30 + " Authorization: Bearer abc"
                                    " by Some Author; line-two-2")
         self.assertEqual(text, "key [hidden] at /dev/null; [hidden] [hidden] by Some Author; [hidden]")
+        with mock.patch.dict(os.environ, {"DB_PASSWORD": "hunter2", "ROOT_TOKEN": "/abc+def/ghi", "SOME_AUTH": "1"}):
+            self.assertEqual(run_role.hidden("pw hunter2, /abc+def/ghi, 1"), "pw [hidden], [hidden], 1")
+
+    def test_a_long_secret_is_hidden_before_the_line_is_cut(self):
+        secret = "x" * 2000
+        with mock.patch.dict(os.environ, {"BIG_TOKEN": secret}):
+            lines = [f"prefix {secret}\n", 0]
+            err = io.StringIO()
+            with redirect_stderr(err):
+                run_role.print_stderr(lines)
+        self.assertIn("run_role: claude: prefix [hidden]", err.getvalue())
+        self.assertNotIn("xxxx", err.getvalue())
 
 
 class ContainersTest(unittest.TestCase):
