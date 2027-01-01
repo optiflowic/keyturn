@@ -1196,8 +1196,15 @@ class SandboxChecksTest(unittest.TestCase):
             text = run_role.hidden("key abcdefgh1234 at /dev/null; sk-ant-" + "x" * 30 + " Authorization: Bearer abc"
                                    " by Some Author; line-two-2")
         self.assertEqual(text, "key [hidden] at /dev/null; [hidden] [hidden] by Some Author; [hidden]")
-        with mock.patch.dict(os.environ, {"DB_PASSWORD": "hunter2", "ROOT_TOKEN": "/abc+def/ghi", "SOME_AUTH": "1"}):
-            self.assertEqual(run_role.hidden("pw hunter2, /abc+def/ghi, 1"), "pw [hidden], [hidden], 1")
+        with mock.patch.dict(os.environ, {"DB_PASSWORD": "hunter2", "ROOT_TOKEN": "/abc+def/ghi", "SOME_AUTH": "1",
+                                          "PIN_PASSWORD": "123456"}):
+            self.assertEqual(run_role.hidden("pw hunter2, /abc+def/ghi, 1, 123456"), "pw [hidden], [hidden], 1, [hidden]")
+
+    def test_a_denied_call_is_hidden_before_it_is_cut(self):
+        secret = "y" * 300
+        with mock.patch.dict(os.environ, {"LONG_TOKEN": secret}):
+            text = run_role.describe({"tool_name": "Bash", "tool_input": {"command": "curl -H " + secret}})
+        self.assertEqual(text, "Bash curl -H [hidden]")
 
     def test_a_long_secret_is_hidden_before_the_line_is_cut(self):
         secret = "x" * 2000

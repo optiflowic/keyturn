@@ -980,8 +980,9 @@ SECRET_FORMS = re.compile(
 
 
 def not_secret(value: str) -> bool:
-    """A value too plain to hide wherever it appears: a switch, a number, or a file that exists (such as /dev/null)."""
-    return (len(value) < 4 or value.lower() in ("true", "false", "none", "null") or value.isdigit()
+    """A value too plain to hide wherever it appears: under 4 characters, a switch, or a file that exists (such as
+    /dev/null). A number of 4 digits or more is hidden: it may be a password."""
+    return (len(value) < 4 or value.lower() in ("true", "false", "none", "null")
             or (value.startswith("/") and os.path.exists(value)))
 
 
@@ -1184,7 +1185,7 @@ class Run:
                 problems.append(f"the result is an error ({result.get('subtype')})")
             denials = result.get("permission_denials") or []
             for denial in denials:  # in lines of their own: the summary line may be copied into the state file
-                print(f"run_role: denied: {hidden(describe(denial))}", file=sys.stderr)
+                print(f"run_role: denied: {describe(denial)}", file=sys.stderr)
             if denials:
                 problems.append(f"{len(denials)} tool call(s) were denied (the lines run_role: denied: above)")
         answer = str((result or {}).get("result") or "")
@@ -1212,7 +1213,7 @@ def describe(denial: object) -> str:
         return str(denial)[:200]
     raw = denial.get("tool_input")
     tool_input = raw if isinstance(raw, dict) else {}
-    detail = str(tool_input.get("command") or tool_input.get("file_path") or "")
+    detail = hidden(str(tool_input.get("command") or tool_input.get("file_path") or ""))  # hidden before it is cut
     return f"{denial.get('tool_name')} {detail[:200]}".strip()
 
 
