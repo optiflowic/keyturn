@@ -1572,6 +1572,16 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn(f"{conventions[:12]} (conventions): changes app/.scanignore", result.stderr)
 
+    def test_a_base_profile_that_cannot_be_read_stops_the_gate_when_a_conventions_commit_is_the_reference(self):
+        """Base data that is there but cannot be read never lets the gate go on without the base's scan ignore files."""
+        self.put(self.PROFILE_PATH, "{")
+        self.amend_base(lambda: self.git("add", "-A"))
+        self.put_profile(PROFILE)
+        conventions = self.commit("conventions: write the profile again")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("at the base is not JSON, so the base's scan ignore files cannot be read", result.stderr)
+
     def test_a_change_to_the_parts_after_the_reference_commit_stops_the_gate(self):
         """A spec commit may write keyturn/config.json; parts it changes after the reference would go unread (ADR 0131)."""
         self.put("keyturn/config.json", json.dumps({"client_language": "en", "english_only": True, "parts": [

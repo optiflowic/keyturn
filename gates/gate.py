@@ -588,32 +588,54 @@ def base_scan_ignores(root: Path, base: str, reference: str, profiles_dir: Path)
     """The scan ignore files the profiles at the base name, when the reference is a later commit: a conventions commit may
     change a profile, but never take a file out of scan_ignores to change it (ADR 0104, ADR 0148). Read without the rest
     of the profiles' checks, so that a base profile that fails another check still keeps its files. None when the base
-    has no configuration or profile (the first delivery)."""
+    has no configuration, or a part has no profile there (the first delivery); base data that is there but cannot be
+    read stops the gate, so that it never goes on without the base's files."""
     if reference == base:
         return []
 
     def json_at(path: str) -> object:
-        text = None if symlink_on(root, base, path) else file_at(root, base, path)
-        try:
-            return json.loads(text) if text is not None else None
-        except json.JSONDecodeError:
+        if symlink_on(root, base, path):
+            raise SetupError([f"{path} at the base is a link, so the base's scan ignore files cannot be read"])
+        entry_line = git(root, "ls-tree", base, "--", path).strip()
+        if not entry_line:
             return None
+        data = bytes_at(root, base, path) if entry_line.split()[0] in ("100644", "100755") else None
+        if data is None:
+            raise SetupError([f"{path} at the base is there but cannot be read as a file, so the base's scan ignore "
+                              "files cannot be read"])
+        try:
+            return json.loads(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            raise SetupError([f"{path} at the base is not UTF-8, so the base's scan ignore files cannot be read"]) from None
+        except json.JSONDecodeError:
+            raise SetupError([f"{path} at the base is not JSON, so the base's scan ignore files cannot be read"]) from None
 
     config = json_at(CONFIG_PATH)
+    if config is None:
+        return []
     entries = config.get("parts") if isinstance(config, dict) else None
+    if not isinstance(entries, list):
+        raise SetupError([f"{CONFIG_PATH} at the base has no list of parts, so the base's scan ignore files cannot be read"])
     patterns: list[str] = []
-    for entry in entries if isinstance(entries, list) else []:
+    for entry in entries:
         name = entry.get("profile") if isinstance(entry, dict) else None
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-            continue
-        profile = json_at(f"{PROJECT_PROFILES}/{name}/profile.json")
-        if profile is None:
+            raise SetupError([f"{CONFIG_PATH} at the base names a part's profile the gate cannot read"])
+        where = f"{PROJECT_PROFILES}/{name}/profile.json"
+        profile = json_at(where)
+        keyturn = profiles_dir / name / "profile.json"
+        if profile is None and keyturn.exists():
+            where = str(keyturn)
             try:
-                profile = json.loads((profiles_dir / name / "profile.json").read_text(encoding="utf-8"))
+                profile = json.loads(keyturn.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                profile = None
+                raise SetupError([f"{keyturn} cannot be read, so the base's scan ignore files are not known"]) from None
+        if profile is None:
+            continue  # no profile for this part at the base
         ignores = profile.get("scan_ignores") if isinstance(profile, dict) else None
-        patterns += [f"**/{item}" for item in (ignores if isinstance(ignores, list) else []) if isinstance(item, str) and item]
+        if not isinstance(ignores, list) or not all(isinstance(item, str) and item for item in ignores):
+            raise SetupError([f"{where} at the base has no list of scan ignore files, so they are not known"])
+        patterns += [f"**/{item}" for item in ignores]
     return patterns
 
 
