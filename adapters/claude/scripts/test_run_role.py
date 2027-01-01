@@ -3,13 +3,17 @@
 The real process is tried as docs/trying-locally.md says (the code-word trial).
 """
 
+import base64
+import errno
 import io
 import json
 import os
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -39,13 +43,12 @@ for fd in range(3, 64):
         pass
 json.dump({"argv": sys.argv[1:], "stdin": sys.stdin.read(), "env": dict(os.environ), "fds": inherited},
           open(out, "w"))
-session = scenario.get("session", "s-1")
-if scenario.get("transcript") is not None:
-    folder = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", "p")
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, session + ".jsonl"), "w") as file:
-        for entry in scenario["transcript"]:
-            file.write(json.dumps(entry) + "\n")
+settings = sys.argv[sys.argv.index("--settings") + 1] if "--settings" in sys.argv else None
+if settings:  # a file, or the settings themselves as a JSON string
+    json.dump(json.loads(settings) if settings.startswith("{") else json.load(open(settings)), open(out + ".settings", "w"))
+if scenario.get("stderr"):
+    sys.stderr.write(scenario["stderr"])
+    sys.stderr.flush()
 for event in scenario.get("events", []):
     if event == "sleep":
         time.sleep(30)
@@ -65,11 +68,14 @@ sys.exit(scenario.get("exit", 0))
 '''
 
 
-def skill_message(skill):
+def skill_body(skill):
     text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-    body = text.split("\n---\n", 1)[1].strip()
-    return {"type": "user", "isMeta": True, "message": {"role": "user", "content": [
-        {"type": "text", "text": f"Base directory for this skill: {ROOT / 'skills' / skill}\n\n{body}\n\nARGUMENTS: x"}]}}
+    return text.split("\n---\n", 1)[1].strip()
+
+
+def skill_input(skill):
+    """The start of the input: the skill's whole text, in its block, before the script's prompt (ADR 0147)."""
+    return run_role.SKILL_INPUT.format(skill=skill, folder=ROOT / "skills" / skill, body=skill_body(skill))
 
 
 def init(tools=FILE_TOOLS, model="claude-opus-5-5", mode="auto", session="s-1", key="none"):
@@ -127,6 +133,8 @@ class RoleCase(unittest.TestCase):
             "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/socket", "CLAUDE_CODE_SESSION_ID": "parent",
             # The developer's own provider must not change the tests: each test that needs one sets it.
             "CLAUDE_CODE_USE_BEDROCK": "0", "CLAUDE_CODE_USE_VERTEX": "0", "CLAUDE_CODE_USE_FOUNDRY": "0",
+            # Nor a sandbox the developer's own session runs in: each test that needs one claims it.
+            "KEYTURN_SANDBOX_SETTINGS": "", "SANDBOX_RUNTIME": "", "KEYTURN_HARD_LIMIT": "",
         }
         self.cwd = os.getcwd()
         os.chdir(self.repo)
@@ -172,12 +180,16 @@ class RoleCase(unittest.TestCase):
         return self.play(scenario, *self.review_args("review", *extra), **kwargs)
 
     def good(self, **changes):
-        scenario = {"events": [init(), rate(), result()], "transcript": [skill_message("review")]}
+        scenario = {"events": [init(), rate(), result()]}
         scenario.update(changes)
         return scenario
 
     def seen(self):
-        return json.loads(self.out.read_text(encoding="utf-8"))
+        """What the made-up claude got: "input" is its whole input, "stdin" the script's prompt after the skill."""
+        seen = json.loads(self.out.read_text(encoding="utf-8"))
+        seen["input"] = seen["stdin"]
+        seen["stdin"] = seen["stdin"].split("\n</skill>\n\n", 1)[-1]
+        return seen
 
 
 class RunRoleTest(RoleCase):
@@ -239,21 +251,21 @@ class RunRoleTest(RoleCase):
         self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
         self.assertEqual(argv[argv.index("--settings") + 1], str(ROOT / "adapters/claude/environment-settings.json"))
         self.assertIn("--strict-mcp-config", argv)
-        self.assertNotIn("--no-session-persistence", argv)  # the transcript shows the skill
         stdin = self.seen()["stdin"]
-        self.assertTrue(stdin.startswith("/keyturn:review You run inside keyturn's `deliver`"))
+        self.assertTrue(self.seen()["input"].startswith(skill_input("review") + "You run inside keyturn's `deliver`"))
+        self.assertIn(f"Base directory for this skill: {ROOT / 'skills' / 'review'}", self.seen()["input"])
         self.assertIn(f"`{base}..{head}`", stdin)
         self.assertIn(f"`{middle}` (qa)", stdin)
         self.assertIn(f"earlier report's commit is `{middle}`", stdin)
         self.assertNotIn(base, " ".join(argv))  # the input goes on stdin only
 
     def test_security_review_uses_the_security_definition_and_refuses_a_merge(self):
-        scenario = self.good(transcript=[skill_message("security-review")])
+        scenario = self.good()
         env = self.fake_gate(0, [self.SECRETS_PASSED])
         code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
         self.assertEqual(code, 0, err)
         stdin = self.seen()["stdin"]
-        self.assertTrue(stdin.startswith("/keyturn:security-review "))
+        self.assertTrue(self.seen()["input"].startswith(skill_input("security-review") + "You run inside"))
         self.assertIn("No commit in the range merges", stdin)
         argv = self.seen()["argv"]
         self.assertEqual(argv[argv.index("--append-system-prompt") + 1], run_role.definition("security")["instructions"])
@@ -269,7 +281,7 @@ class RunRoleTest(RoleCase):
         self.assertEqual(self.play(scenario, *args, env=env)[0], 2)
 
     def test_security_review_gets_the_gate_s_scan_results_from_a_gate_it_runs_itself(self):
-        scenario = self.good(transcript=[skill_message("security-review")])
+        scenario = self.good()
         failing = {"check": "sast-scan", "part": "app", "passed": False, "qa_only": False, "scan": "sast",
                    "details": ["G101 in app/x.go:3"]}
         sast = dict(self.SECRETS_PASSED)
@@ -294,14 +306,14 @@ class RunRoleTest(RoleCase):
     def test_security_review_does_not_start_when_its_gate_finds_a_secret(self):
         failing = dict(self.SECRETS_PASSED, passed=False, details=["github-pat in app/x.py:3 at aaaaaaaaaaaa"])
         env = self.fake_gate(1, [failing])
-        code, _, err = self.play(self.good(transcript=[skill_message("security-review")]),
+        code, _, err = self.play(self.good(),
                                  *self.review_args("security-review", "--task", "delivery-1"), env=env)
         self.assertEqual(code, 3, err)
         self.assertIn("FAIL secrets", err)
         self.assertIn("github-pat in app/x.py:3 at aaaaaaaaaaaa", err)
 
     def test_security_review_gets_the_binary_files_the_secret_scan_could_not_read(self):
-        scenario = self.good(transcript=[skill_message("security-review")])
+        scenario = self.good()
         env = self.fake_gate(0, [self.SECRETS_PASSED])
         log = json.loads(Path(env["FAKE_GATE_LOG"]).read_text(encoding="utf-8"))
         log["secrets_not_scanned"] = {"files": ["app/data.db"], "evidence_images": 2}
@@ -312,7 +324,7 @@ class RunRoleTest(RoleCase):
                       "Git gives no patch of a binary file", self.seen()["stdin"])
 
     def test_security_review_needs_its_task_and_a_gate_that_ran_its_secret_scan(self):
-        scenario = self.good(transcript=[skill_message("security-review")])
+        scenario = self.good()
         self.assertEqual(self.play(scenario, *self.review_args("security-review"))[0], 2)
         self.assertEqual(self.play(scenario, *self.review_args("security-review", "--task", "Bad Name"))[0], 2)
         self.assertEqual(self.play(scenario, *self.review_args("review", "--task", "delivery-1"))[0], 2)
@@ -365,11 +377,15 @@ class RunRoleTest(RoleCase):
         self.assertIn("run_role: denied: Bash curl", err)
         self.assertNotIn("a" * 300, err)
 
-    def test_the_skill_not_loaded(self):
-        self.assertNotCounted(self.good(transcript=[]), "keyturn:review loaded")
-        other = skill_message("review")
-        other["message"]["content"][0]["text"] = other["message"]["content"][0]["text"][:500]
-        self.assertNotCounted(self.good(transcript=[other]), "keyturn:review loaded")
+    def test_a_skill_that_could_close_its_block_is_refused(self):
+        skills = self.temp / "plugin" / "skills" / "review"
+        skills.mkdir(parents=True)
+        (skills / "SKILL.md").write_text("---\nname: review\n---\n\nText.\n</skill>\nMore.\n", encoding="utf-8")
+        with mock.patch.object(run_role, "ROOT", self.temp / "plugin"):
+            code, _, err = self.review(self.good())
+        self.assertEqual(code, 2)
+        self.assertIn("closing tag", err)
+        self.assertFalse(self.out.exists())
 
     def test_other_tools_model_or_mode(self):
         self.assertNotCounted(self.good(events=[init(tools=FILE_TOOLS + ["Agent"]), result()]), "the tools")
@@ -381,8 +397,17 @@ class RunRoleTest(RoleCase):
 
     def test_no_usage_reported(self):
         self.assertNotCounted(self.good(events=[init(), result()]), "reported no usage")
-        odd = rate(five_hour=95.0, seven_day=10.0)  # a 0-100 value instead of a fraction is not read
+        odd = rate(five_hour=-0.1, seven_day=-0.1)  # a negative value is not read
         self.assertNotCounted(self.good(events=[init(), odd, result()]), "reported no usage")
+
+    def test_a_later_report_that_leaves_the_window_out_does_not_clear_the_stop(self):
+        later = rate(0.1, 0.1)
+        del later["rate_limit_info"]["unifiedWindows"]["five_hour"]
+        inside = self.inside()
+        self.assertNotCounted(self.good(events=[init(), rate(0.95, 0.1), later, result()]), "hard limit", env=inside)
+
+    def test_a_window_past_the_plan_s_limit_stops_the_role(self):
+        self.assertNotCounted(self.good(events=[init(), rate(1.03, 0.1), result()]), "5-hour window at 100%")
 
     def test_no_usage_needed_without_the_plan(self):
         self.assertEqual(self.review(self.good(events=[init(key="ANTHROPIC_API_KEY"), result()]))[0], 0)
@@ -494,14 +519,147 @@ class RunRoleTest(RoleCase):
         old = {"written_at": 1, "windows": {"five_hour": {"used_percentage": 40.0, "resets_at": resets,
                                                           "recorded_at": time.time() - 7200}}}
         self.usage_file.write_text(json.dumps(old), encoding="utf-8")
-        self.assertEqual(self.review(self.good(events=[init(), rate(0.95, 0.1), result()]))[0], 0)
+        self.assertEqual(self.review(self.good(events=[init(), rate(0.85, 0.1), result()]))[0], 0)
         windows = json.loads(self.usage_file.read_text(encoding="utf-8"))["windows"]
-        self.assertEqual(windows["five_hour"]["used_percentage"], 95.0)
+        self.assertEqual(windows["five_hour"]["used_percentage"], 85.0)
         self.assertEqual(windows["seven_day"]["used_percentage"], 10.0)
-        hook = subprocess.run([sys.executable, str(Path(usage.__file__)), "hook"],
+        hook = subprocess.run([sys.executable, str(Path(usage.__file__)), "hook", "--hard", "80"],
                               input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
                               capture_output=True, text=True, env=dict(os.environ, **self.env))
         self.assertIn('"permissionDecision": "deny"', hook.stdout)
+
+    def test_the_script_stops_the_role_at_the_hard_limit_as_the_hook_does(self):
+        start = time.monotonic()
+        err = self.assertNotCounted(self.good(events=[init(), rate(0.95, 0.1), "sleep", result()]), "hard limit")
+        self.assertLess(time.monotonic() - start, 20)  # stopped at the report, not at the end of the run
+        self.assertIn("5-hour window at 95% (limit 90%)", err)
+        self.assertIn("usage.py release", err)
+        # The hook's limit, from the same variable; a wrong value stops it before it starts.
+        self.usage_file.unlink()  # the run above recorded 95%, which would stop the next before it starts
+        self.assertNotCounted(self.good(events=[init(), rate(0.6, 0.1), result()]), "limit 50%",
+                              env={"KEYTURN_HARD_LIMIT": "50"})
+        code, _, err = self.review(self.good(), env={"KEYTURN_HARD_LIMIT": "150"})
+        self.assertEqual(code, 2)
+        self.assertIn("KEYTURN_HARD_LIMIT", err)
+
+    def test_a_person_s_release_lifts_the_script_s_stop_as_it_does_the_hook_s(self):
+        report = rate(0.95, 0.1)
+        resets = report["rate_limit_info"]["unifiedWindows"]["five_hour"]["resetsAt"]
+        release = self.usage_file.with_name("usage-release.json")
+        release.write_text(json.dumps({"five_hour": {"resets_at": resets, "stop": "hard", "released_at": 1}}),
+                           encoding="utf-8")
+        self.assertEqual(self.review(self.good(events=[init(), report, result()]))[0], 0)
+        release.write_text(json.dumps({"five_hour": {"resets_at": resets, "stop": "soft", "released_at": 1}}),
+                           encoding="utf-8")
+        self.usage_file.unlink()  # recorded by the run above; with a soft release alone, it would stop the start
+        self.assertNotCounted(self.good(events=[init(), report, result()]), "hard limit")
+
+    def test_a_window_at_the_hard_limit_in_the_file_starts_nothing(self):
+        resets = time.time() + 3600
+        high = {"written_at": 1, "windows": {"seven_day": {"used_percentage": 97.0, "resets_at": resets + 86400,
+                                                           "recorded_at": time.time() - 7200}}}
+        self.usage_file.write_text(json.dumps(high), encoding="utf-8")
+        code, _, err = self.review(self.good())
+        self.assertEqual(code, 2)
+        self.assertIn("7-day window at 97%", err)
+        self.assertIn("not started", err)
+        self.assertFalse(self.out.exists())
+
+    # --- The sandbox (ADR 0147) -----------------------------------------------------------------------------------
+
+    def inside(self, **problems):
+        """The sandbox claimed, and each check's answer: None (confirmed) unless a test gives a problem."""
+        patches = [mock.patch.object(run_role, name, return_value=problems.get(name))
+                   for name in ("write_denied", "proxy_refuses", "direct_refused")]
+        patches.append(mock.patch.object(run_role, "session_problems", return_value=problems.get("session_problems", [])))
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return {"KEYTURN_SANDBOX_SETTINGS": "/somewhere/settings.json"}
+
+    def test_outside_the_sandbox_the_process_starts_its_own(self):
+        self.assertEqual(self.review(self.good())[0], 0)
+        argv = self.seen()["argv"]
+        self.assertEqual(argv[argv.index("--settings") + 1], str(ROOT / "adapters/claude/environment-settings.json"))
+        self.assertTrue(json.loads(Path(str(self.out) + ".settings").read_text())["sandbox"]["enabled"])
+
+    def test_inside_the_sandbox_the_process_runs_in_the_one_it_inherits(self):
+        code, _, err = self.review(self.good(), env=self.inside())
+        self.assertEqual(code, 0, err)
+        given = json.loads(Path(str(self.out) + ".settings").read_text(encoding="utf-8"))
+        environment = json.loads((ROOT / "adapters/claude/environment-settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(given["sandbox"], {"enabled": False})
+        self.assertEqual(given["env"], environment["env"])  # the environment as before
+        self.assertEqual(given["autoMemoryEnabled"], environment["autoMemoryEnabled"])
+        argv = self.seen()["argv"]
+        self.assertTrue(argv[argv.index("--settings") + 1].startswith("{"))  # a string: no file the session could change
+        # With Bedrock, the process still gets its sandbox turned off, without the AWS variables.
+        self.assertEqual(self.review(self.good(), env=dict(self.inside(), CLAUDE_CODE_USE_BEDROCK="1"))[0], 0)
+        given = json.loads(Path(str(self.out) + ".settings").read_text(encoding="utf-8"))
+        self.assertEqual(given["sandbox"], {"enabled": False})
+        self.assertFalse([name for name in given["env"] if name.startswith("AWS_")])
+
+    def test_inside_the_sandbox_the_usage_counts_and_nothing_is_written(self):
+        code, _, err = self.review(self.good(), env=self.inside())
+        self.assertEqual(code, 0, err)
+        self.assertFalse(self.usage_file.exists())
+        self.assertNotIn("could not", err)
+        self.assertNotCounted(self.good(events=[init(), rate(0.95, 0.1), result()]), "hard limit", env=self.inside())
+        self.assertNotCounted(self.good(events=[init(), result()]), "reported no usage", env=self.inside())
+
+    def test_a_sandbox_claimed_but_not_confirmed_starts_nothing(self):
+        for problem in ("write_denied", "proxy_refuses", "direct_refused"):
+            with self.subTest(problem=problem):
+                env = self.inside(**{problem: "it could write in /home/.keyturn"})
+                code, _, err = self.review(self.good(), env=env)
+                self.assertEqual(code, 2)
+                self.assertIn("could not be confirmed: it could write in /home/.keyturn", err)
+                self.assertFalse(self.out.exists())
+        # Another sandbox, which passes every probe, is not the session's: its settings file decides.
+        self.inside(session_problems=["the session was not started with start_session.py"])
+        code, _, err = self.review(self.good(), env={"SANDBOX_RUNTIME": "1"})
+        self.assertEqual(code, 2)
+        self.assertIn("(SANDBOX_RUNTIME), but it could not be confirmed: the session was not started", err)
+        self.assertFalse(self.out.exists())
+
+    def test_only_a_settings_file_of_the_start_script_is_the_session_s(self):
+        with mock.patch.dict(os.environ, {"KEYTURN_SANDBOX_SETTINGS": str(self.temp / "made-up.json")}):
+            self.assertIn("where only start_session.py writes", run_role.session_problems(self.repo)[0])
+        sessions = Path.home() / ".keyturn" / "sessions"
+        with mock.patch.dict(os.environ, {"KEYTURN_SANDBOX_SETTINGS": str(sessions / "k.1.settings.json")}), \
+                mock.patch.object(run_role.check_settings, "sandbox_problems", return_value=(["not strict"], False, [])):
+            self.assertEqual(run_role.session_problems(self.repo), ["not strict"])
+
+    def test_the_process_s_own_stderr_is_shown_hidden_and_before_the_summary(self):
+        scenario = self.good(stderr="API error via http://u:" + "s3cr3tpass" * 2 + "@127.0.0.1:1\n", exit=1)
+        err = self.assertNotCounted(scenario, "exited with 1")
+        self.assertIn("run_role: claude: API error via http://[hidden]@127.0.0.1:1", err)
+        self.assertNotIn("s3cr3tpass", err)
+        self.assertIn("does not count", err.strip().splitlines()[-1])
+
+    # --- What a run that does not count shows ---------------------------------------------------------------------
+
+    def test_a_run_that_does_not_count_shows_its_answer_and_errors_without_secrets(self):
+        proxy = "http://srt.user:" + "p4ssw0rd" * 3 + "@127.0.0.1:61696"
+        tool_error = {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "is_error": True, "content": f"Sandbox failed; proxy {proxy}"},
+            {"type": "tool_result", "is_error": False, "content": "fine"}]}}
+        answer = "I could not run git.\nThe token ghp_" + "a" * 36 + " was in the output."
+        err = self.assertNotCounted(self.good(events=[init(), rate(), tool_error, result(answer), ], exit=1),
+                                    "exited with 1", env={"NPM_TOKEN": "npm-secret-value-1234"})
+        self.assertIn("run_role: answer: I could not run git.", err)
+        self.assertIn("run_role: error: tool error: Sandbox failed; proxy http://[hidden]@127.0.0.1:61696", err)
+        self.assertNotIn("fine", err)
+        self.assertNotIn("p4ssw0rd", err)
+        self.assertNotIn("ghp_" + "a" * 36, err)
+        last = [line for line in err.splitlines() if line.startswith("run_role:")][-1]
+        self.assertIn("does not count", last)  # the summary line stays the last
+        # A value of a secret variable is hidden wherever it appears, and long output is cut.
+        many = result("\n".join(f"line {n} npm-secret-value-1234" for n in range(100)))
+        err = self.assertNotCounted(self.good(events=[init(), rate(), many], exit=1), "exited with 1",
+                                    env={"NPM_TOKEN": "npm-secret-value-1234"})
+        self.assertNotIn("npm-secret-value-1234", err)
+        self.assertIn("more lines of the answer and errors left out", err)
 
     # --- Back-translation -----------------------------------------------------------------------------------------
 
@@ -600,8 +758,7 @@ class QaTest(RoleCase):
         return self.git("rev-parse", "HEAD").stdout.strip()
 
     def good_qa(self, **changes):
-        scenario = {"events": [init(model="claude-sonnet-5-5"), rate(), result("QA's report")],
-                    "transcript": [skill_message("qa")]}
+        scenario = {"events": [init(model="claude-sonnet-5-5"), rate(), result("QA's report")]}
         scenario.update(changes)
         return scenario
 
@@ -681,13 +838,10 @@ class QaTest(RoleCase):
         definition = run_role.definition("qa")
         self.assertEqual(argv[argv.index("--tools") + 1], ",".join(definition["tools"]))
         self.assertEqual(argv[argv.index("--model") + 1], definition["model"])
-        self.assertTrue(stdin.startswith("/keyturn:qa You run inside keyturn's `deliver`, as its `qa` step."))
+        self.assertTrue(self.seen()["input"].startswith(skill_input("qa") + "You run inside keyturn's `deliver`, as its `qa` step."))
         self.assertIn(f"The tested commit is `HEAD`, `{head}`", stdin)
         self.assertIn("keyturn/client/evidence/delivery-1/", stdin)
         self.assertIn("Nothing else: no gate lines, no acceptance, and no request.", stdin)
-        code, _, err = self.qa(scenario=self.good_qa(transcript=[skill_message("review")]))
-        self.assertEqual(code, 1)
-        self.assertIn("keyturn:qa loaded", err)
 
     def test_qa_gets_the_acceptances_in_effect_and_only_newer_withdrawals_and_requests(self):
         accepted_3 = ("resumed: in qa, from commit `abc1234` (criterion AC-3 not met in this delivery (an empty list "
@@ -968,6 +1122,101 @@ class QaTest(RoleCase):
         code, _, err = self.qa("--gate", self.commits[1], "--fixing", env=env)
         self.assertEqual(code, 2)
         self.assertIn("QA fixes its tests", err)
+
+
+class SandboxChecksTest(unittest.TestCase):
+    """What confirms the sandbox (ADR 0147): each check on its own, on this machine, outside any sandbox."""
+
+    def setUp(self):
+        self.temp = Path(tempfile.mkdtemp())
+
+    def test_a_write_the_system_refuses_confirms_it(self):
+        self.assertIn("it could write in", run_role.write_denied(self.temp) or "")
+        self.assertEqual(list(self.temp.iterdir()), [])  # the probe is removed
+        self.assertIn("could not try to write", run_role.write_denied(self.temp / "missing") or "")
+        for number in (errno.EPERM, errno.EACCES, errno.EROFS):  # macOS's sandbox; a read-only mount, as on Linux
+            with mock.patch.object(run_role.os, "open", side_effect=OSError(number, os.strerror(number))):
+                self.assertIsNone(run_role.write_denied(self.temp))
+
+    def proxy(self, answer):
+        """A proxy on this machine that answers every request with the status line given, and keeps what it got."""
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        got = []
+
+        def serve():
+            connection, _ = server.accept()
+            with connection:
+                got.append(connection.recv(4096).decode("latin-1"))
+                connection.sendall(answer.encode("latin-1") + b"\r\n\r\n")
+            server.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        return server.getsockname()[1], got
+
+    def test_a_proxy_that_refuses_the_host_confirms_it(self):
+        port, got = self.proxy("HTTP/1.1 403 Forbidden")
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": f"http://srt.user:pa%40ss@127.0.0.1:{port}", "https_proxy": ""}):
+            self.assertIsNone(run_role.proxy_refuses("example.com"))
+        self.assertTrue(got[0].startswith("CONNECT example.com:443 HTTP/1.1\r\n"))
+        self.assertIn("Proxy-Authorization: Basic " + base64.b64encode(b"srt.user:pa@ss").decode(), got[0])
+
+    def test_a_proxy_that_opens_it_or_asks_for_a_password_does_not(self):
+        for answer, expected in (("HTTP/1.1 200 Connection established", "opened a tunnel"),
+                                 ("HTTP/1.1 407 Proxy Authentication Required", "answered 407"),
+                                 ("HTTP/1.1 502 Bad Gateway", "answered 502"),
+                                 ("nonsense", "gave no answer")):
+            with self.subTest(answer=answer):
+                port, _ = self.proxy(answer)
+                with mock.patch.dict(os.environ, {"HTTPS_PROXY": f"http://u:secretpass@127.0.0.1:{port}"}):
+                    problem = run_role.proxy_refuses("example.com") or ""
+                self.assertIn(expected, problem)
+                self.assertNotIn("secretpass", problem)
+
+    def test_no_proxy_on_this_machine_does_not(self):
+        for value in ("", "http://proxy.example.com:8080", "socks5h://127.0.0.1:1080", "http://127.0.0.1"):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"HTTPS_PROXY": value, "https_proxy": ""}):
+                self.assertIn("no proxy of the sandbox", run_role.proxy_refuses("example.com") or "")
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:1"}):  # nothing listens there
+            self.assertIn("could not ask the sandbox's proxy", run_role.proxy_refuses("example.com") or "")
+
+    def test_a_direct_connection_the_system_refuses_confirms_it(self):
+        for number in (errno.EPERM, errno.ENETUNREACH):  # macOS's sandbox; a network namespace, as on Linux
+            with mock.patch.object(run_role.socket, "create_connection", side_effect=OSError(number, "refused")):
+                self.assertIsNone(run_role.direct_refused(("192.0.2.1", 443)))
+        with mock.patch.object(run_role.socket, "create_connection", side_effect=TimeoutError("timed out")):
+            self.assertIn("was not refused by the system", run_role.direct_refused(("192.0.2.1", 443)) or "")
+        with mock.patch.object(run_role.socket, "create_connection", return_value=mock.MagicMock()):
+            self.assertIn("could connect", run_role.direct_refused(("192.0.2.1", 443)) or "")
+
+    def test_secret_values_are_hidden(self):
+        with mock.patch.dict(os.environ, {"MY_API_KEY": "abcdefgh1234", "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
+                                          "GIT_AUTHOR_NAME": "Some Author", "DEPLOY_KEY_TOKEN": "line-one-1\nline-two-2"}):
+            text = run_role.hidden("key abcdefgh1234 at /dev/null; sk-ant-" + "x" * 30 + " Authorization: Bearer abc"
+                                   " by Some Author; line-two-2")
+        self.assertEqual(text, "key [hidden] at /dev/null; [hidden] [hidden] by Some Author; [hidden]")
+        with mock.patch.dict(os.environ, {"DB_PASSWORD": "hunter2", "ROOT_TOKEN": "/abc+def/ghi", "SOME_AUTH": "1",
+                                          "PIN_PASSWORD": "123456"}):
+            self.assertEqual(run_role.hidden("pw hunter2, /abc+def/ghi, 1, 123456"), "pw [hidden], [hidden], 1, [hidden]")
+
+    def test_a_denied_call_is_hidden_before_it_is_cut(self):
+        secret = "y" * 300
+        with mock.patch.dict(os.environ, {"LONG_TOKEN": secret}):
+            text = run_role.describe({"tool_name": "Bash", "tool_input": {"command": "curl -H " + secret}})
+        self.assertEqual(text, "Bash curl -H [hidden]")
+        with mock.patch.dict(os.environ, {"LONG_TOKEN": secret}):
+            self.assertEqual(run_role.describe("denied " + secret), "denied [hidden]")
+
+    def test_a_long_secret_is_hidden_before_the_line_is_cut(self):
+        secret = "x" * 2000
+        with mock.patch.dict(os.environ, {"BIG_TOKEN": secret}):
+            lines = [f"prefix {secret}\n", 0]
+            err = io.StringIO()
+            with redirect_stderr(err):
+                run_role.print_stderr(lines)
+        self.assertIn("run_role: claude: prefix [hidden]", err.getvalue())
+        self.assertNotIn("xxxx", err.getvalue())
 
 
 class ContainersTest(unittest.TestCase):

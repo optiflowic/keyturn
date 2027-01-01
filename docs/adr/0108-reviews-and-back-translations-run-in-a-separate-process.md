@@ -1,6 +1,6 @@
 # 0108. The reviews and the back-translations run in a separate process, started by a script that fixes how
 
-- Status: accepted; that `qa` stays in a subagent until #312 decides, superseded by [0123](0123-qa-runs-in-a-separate-process.md)
+- Status: accepted; that `qa` stays in a subagent until #312 decides, superseded by [0123](0123-qa-runs-in-a-separate-process.md); that the process gets `environment-settings.json` as it is, that the skill starts as `/keyturn:<skill>` and counts only when the transcript shows it loaded, and that the script records the windows in the usage file and a run counts only when one was recorded, replaced by [0147](0147-a-role-s-process-inside-the-session-s-sandbox-runs-in-that-one.md)
 - Date: 2026-12-26
 - Replaces part of: [0105](0105-roles-start-in-their-own-subagents-never-a-fork.md) (that `review`, `security-review`, and the back-translations start in subagents, and its revised limit)
 - Relates to: [0013](0013-confirming-translations-into-english.md), [0035](0035-subagent-tools-and-models.md), [0052](0052-permission-rules-allow-the-github-scripts.md), [0088](0088-credentials-kept-from-agents-and-the-processes-they-start.md), [0101](0101-accepted-fails-and-requests-in-history.md)

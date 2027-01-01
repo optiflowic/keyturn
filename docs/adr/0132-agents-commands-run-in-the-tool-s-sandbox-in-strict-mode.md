@@ -1,6 +1,6 @@
 # 0132. The agents' commands run in the tool's own sandbox, in strict mode, and the file tools stay under the permission rules
 
-- Status: accepted
+- Status: accepted; that every Claude Code process started with `environment-settings.json` turns its own sandbox on replaced by [0147](0147-a-role-s-process-inside-the-session-s-sandbox-runs-in-that-one.md) (a role's process started inside the session's sandbox runs in that one)
 - Date: 2026-12-30
 
 ## Context
