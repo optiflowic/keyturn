@@ -302,6 +302,28 @@ def deny(reason: str) -> None:
                                              "permissionDecisionReason": reason}}))
 
 
+def hard_stops(record: dict | None, now: float, hard: float) -> list:
+    """Why the hard stop holds now, one reason for each window at or above the limit that a person has not released; none
+    if it does not. The hook and run_role.py both stop on these (run_role.py on the windows a process reports).
+
+    An old value still counts here: usage only grows until the window resets.
+    """
+    states = window_states(record, now, max_age_minutes=float("inf"))
+    releases = read_releases()
+    return [f"{label} window at {states[name]['used']:.0f}% (limit {hard:g}%), resets at {utc(states[name]['resets_at'])}"
+            for name, label in WINDOWS.items()
+            if "used" in states[name] and states[name]["used"] >= hard and not is_released(releases, name, states[name], "hard")]
+
+
+def hard_limit() -> float:
+    """The hard limit, as the hook takes it: KEYTURN_HARD_LIMIT, or the default. A wrong value is a ConfigError."""
+    value = os.environ.get("KEYTURN_HARD_LIMIT") or DEFAULT_HARD
+    try:
+        return percentage(value)
+    except argparse.ArgumentTypeError as error:
+        raise ConfigError(f"KEYTURN_HARD_LIMIT: {error}") from None
+
+
 def cmd_hook(hard: float, now: float) -> int:
     """Block only on a known value at or above the limit; never on missing data.
 
@@ -315,11 +337,7 @@ def cmd_hook(hard: float, now: float) -> int:
         deny("keyturn: only a person can release a usage stop, by running `usage.py release` themselves. "
              "Do not try it through a tool: stop and ask the person.")
         return 0
-    states = window_states(read_record(), now, max_age_minutes=float("inf"))
-    releases = read_releases()
-    reasons = [f"{label} window at {states[name]['used']:.0f}% (limit {hard:g}%), resets at {utc(states[name]['resets_at'])}"
-               for name, label in WINDOWS.items()
-               if "used" in states[name] and states[name]["used"] >= hard and not is_released(releases, name, states[name], "hard")]
+    reasons = hard_stops(read_record(), now, hard)
     if reasons:
         # Every tool call is denied, so the agent cannot save anything now: resume uses the
         # state saved at the last step boundary.

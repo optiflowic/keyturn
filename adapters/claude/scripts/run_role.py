@@ -23,45 +23,53 @@ state file as committed at HEAD (its acceptances, withdrawals, and requests, and
 the maintainer's line for QA fixing its tests), from the gate's own log when
 --gate asks for the gate's lines (the script runs the gate itself), and from
 merge.py's findings of a CI run: never from words the caller writes. A review runs with its subagent definition's
-tools, model, and instructions, and its skill, started as `/keyturn:<skill>`; the
-run counts only when the process's transcript shows the skill's text loaded.
+tools, model, and instructions, and its skill's whole SKILL.md at the start of its input (ADR 0147).
 A back-translation gets no tools.
+
+Inside the sandbox of the session start_session.py started, the process runs with no sandbox of its own, in the one it
+inherits, once the script has checked that it cannot write in ~/.keyturn/ and cannot reach a host nobody allowed;
+outside it, the process starts its own, as environment-settings.json says (ADR 0147).
 
 Run it from the root of the project's repository. It prints the role's final
 answer on stdout and exits:
 
   0  the role ran and finished; its answer is on stdout
   1  the role ran, but the run does not count: a nonzero exit, no result, an
-     error result, an empty result, a denied tool call, a missing skill, no
-     usage reported, a time limit, a session that closed, or a signal. The
-     reasons are on stderr.
+     error result, an empty result, a denied tool call, no usage reported, a
+     window at the hard limit, a time limit, a session that closed, or a signal.
+     The reasons are on stderr, with the role's answer and the errors the process
+     reported, secret values hidden.
   2  the role could not be started: an unknown role, a bad input, no repository,
-     the same role already running in this repository, or no `claude`.
+     the same role already running in this repository, no `claude`, or a sandbox
+     the environment claims that the script cannot confirm.
   3  qa only: what the gate or CI gave means QA does not run now; the last line
      says which: `run_role: gate: passes`, `run_role: gate: other lines: ...`,
      `run_role: gate: cannot run: ...`, or `run_role: CI findings: none`.
 
-While the process runs, the usage windows it reports are recorded in the usage
-file (usage.py), so that the hard stop of the hook sees them although the
-starting session's status line does not run meanwhile.
+While the process runs, the script checks the usage windows it reports against the
+hook's hard limit itself, and stops the role at it, unless a person released the
+stop (usage.py). Outside the sandbox it also records them in the usage file, for
+the hook; inside, it cannot write there, and does not try.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
-import glob
 import json
 import os
 import re
 import selectors
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import IO, Any
 
@@ -98,6 +106,16 @@ SESSION_VARIABLES = ["CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKE
                      "CLAUDE_CODE_CHILD_NOTES_DIR"]
 # The roles never push or post: deliver does, through its scripts (ADR 0041, ADR 0045).
 TOKEN_VARIABLES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+# Set in a session that start_session.py started (check_settings.SESSION_VARIABLE), and by the sandbox runtime itself:
+# either one claims that this script runs inside the sandbox, which it then checks (ADR 0147).
+SANDBOX_CLAIMS = ["KEYTURN_SANDBOX_SETTINGS", "SANDBOX_RUNTIME"]
+# A host no keyturn session allows, asked of the sandbox's proxy, and an address of TEST-NET-1 (RFC 5737), reached
+# without it: the sandbox refuses both at once, and neither is a service anyone runs.
+PROBE_HOST = "example.com"
+PROBE_ADDRESS = ("192.0.2.1", 443)
+PROBE_SECONDS = 5
+# What a run that does not count prints of the role's answer and the process's errors.
+MAX_DETAIL_LINES, MAX_DETAIL_CHARS = 40, 300
 LANGUAGE = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{1,8})*")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The steps and records a commit on a task branch belongs to (the state file's "Commits").
@@ -182,6 +200,37 @@ def definition(agent: str) -> dict:
     return {"tools": tools, "model": fields["model"], "skill": skills[0].split(":", 1)[1], "instructions": body}
 
 
+SKILL_INPUT = """\
+Your skill, keyturn's `{skill}`, is below, whole, as its SKILL.md has it. Follow it as if it were loaded for you: it is
+the skill your instructions name. Base directory for this skill: {folder}
+A path the skill gives relative to its own folder (such as `references/...` or `scripts/...`) is under that directory.
+
+<skill name="keyturn:{skill}">
+{body}
+</skill>
+
+"""
+
+
+def with_skill(skill: str, text: str) -> str:
+    """The role's input: its skill's whole text first, read from this plugin, then the script's prompt (ADR 0147).
+
+    Claude Code shows neither the text of a skill started as `/keyturn:<skill>` in its output nor, inside the sandbox,
+    a transcript the script can read; given here, the text is in the input for certain, and nothing needs checking.
+    """
+    folder = ROOT / "skills" / skill
+    try:
+        text_of_skill = (folder / "SKILL.md").read_text(encoding="utf-8")
+    except OSError as error:
+        raise CannotStart(f"cannot read the skill {folder / 'SKILL.md'}: {error.strerror}") from None
+    if not text_of_skill.startswith("---\n") or "\n---\n" not in text_of_skill:
+        raise CannotStart(f"{folder / 'SKILL.md'}: no frontmatter")
+    body = text_of_skill.split("\n---\n", 1)[1].strip()
+    if not body or "</skill>" in body:
+        raise CannotStart(f"{folder / 'SKILL.md'}: no body, or a closing tag of the input (</skill>) in it")
+    return SKILL_INPUT.format(skill=skill, folder=folder, body=body) + text
+
+
 def role_config(role: str) -> dict:
     entry = ROLES[role]
     if entry["agent"] is None:
@@ -249,7 +298,7 @@ def review_prompt(role: str, skill: str, args: argparse.Namespace) -> str:
         extra = SECURITY_EXTRA.format(scans=block("scans", tool_lines(scan_lines(args.task, base, head, gate_others))))
     text = REVIEW_PROMPT.format(role=role, base=base, head=head, others=", ".join(others) or "none",
                                 documents=documents, answer=answer, rerun=rerun, extra=extra + secret_redo(role))
-    return f"/keyturn:{skill} {text}"
+    return with_skill(skill, text)
 
 
 def read_input(path: Path, what: str, allow_empty: bool = False) -> str:
@@ -641,7 +690,7 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
         sections.append(note.rstrip("\n"))
     if not sections:
         sections.append("- Nothing else: no gate lines, no acceptance, and no request.")
-    return f"/keyturn:{skill} " + QA_PROMPT.format(task=task, head=head, base=base, sections="\n".join(sections))
+    return with_skill(skill, QA_PROMPT.format(task=task, head=head, base=base, sections="\n".join(sections)))
 
 
 # --- QA's containers ----------------------------------------------------------------------------------------------
@@ -713,7 +762,104 @@ def stop_containers(repository: Path, before: set | None) -> None:
                   f"this repository", file=sys.stderr)
 
 
-def command(config: dict, claude: str) -> list:
+# --- The sandbox (ADR 0147) ---------------------------------------------------------------------------------------
+
+
+def sandbox_claimed() -> bool:
+    return any(os.environ.get(name) for name in SANDBOX_CLAIMS)
+
+
+def write_denied(folder: Path) -> str | None:
+    """None when the system refuses to create a file in folder; otherwise why that is not confirmed."""
+    probe = folder / f".run-role-probe-{os.getpid()}"
+    try:
+        descriptor = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except PermissionError:
+        return None
+    except OSError as error:
+        return f"could not try to write in {folder}: {error.strerror or error}"
+    os.close(descriptor)
+    probe.unlink(missing_ok=True)
+    return f"it could write in {folder}"
+
+
+def proxy_refuses(host: str) -> str | None:
+    """None when the sandbox's proxy, on this machine, refuses a tunnel to host; otherwise why that is not confirmed.
+    The proxy's address holds its password: no message here names it."""
+    value = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
+    try:
+        proxy = urllib.parse.urlsplit(value)
+        address, port = proxy.hostname, proxy.port
+    except ValueError:
+        return "the sandbox's proxy variable is not an address"
+    if proxy.scheme != "http" or address not in ("127.0.0.1", "localhost", "::1") or not port:
+        return "no proxy of the sandbox on this machine (HTTPS_PROXY)"
+    request = f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n"
+    if proxy.username is not None:
+        credentials = f"{urllib.parse.unquote(proxy.username)}:{urllib.parse.unquote(proxy.password or '')}"
+        request += "Proxy-Authorization: Basic " + base64.b64encode(credentials.encode("utf-8")).decode("ascii") + "\r\n"
+    try:
+        with socket.create_connection((address, port), timeout=PROBE_SECONDS) as connection:
+            connection.sendall((request + "\r\n").encode("ascii"))
+            status = connection.recv(256).decode("latin-1").split("\r\n", 1)[0]
+    except OSError as error:
+        return f"could not ask the sandbox's proxy for {host}: {error.strerror or type(error).__name__}"
+    parts = status.split()
+    if len(parts) < 2 or not parts[0].startswith("HTTP/") or not parts[1].isdigit():
+        return f"the sandbox's proxy gave no answer to a tunnel to {host}"
+    if parts[1].startswith("2"):
+        return f"the sandbox's proxy opened a tunnel to {host}, which no keyturn session allows"
+    if parts[1] == "407":
+        return f"the sandbox's proxy asked for a password to {host}, so whether it refuses the host is not known"
+    return None
+
+
+def direct_refused(address: tuple) -> str | None:
+    """None when the system refuses a connection that does not go through the proxy; otherwise why not confirmed."""
+    try:
+        with socket.create_connection(address, timeout=PROBE_SECONDS):
+            pass
+    except PermissionError:
+        return None
+    except OSError as error:
+        return f"a connection to {address[0]} without the proxy was not refused by the system ({error.strerror or type(error).__name__})"
+    return f"it could connect to {address[0]} without the proxy"
+
+
+def confirm_sandbox() -> bool:
+    """Whether the process runs inside a sandbox it inherits. Claimed by a variable, confirmed by what the system refuses:
+    a variable alone is never believed. A claim that cannot be confirmed stops the run before it starts."""
+    if not sandbox_claimed():
+        return False
+    problems = [problem for problem in (write_denied(Path.home() / ".keyturn"), proxy_refuses(PROBE_HOST),
+                                        direct_refused(PROBE_ADDRESS)) if problem]
+    if problems:
+        raise CannotStart(f"the environment says this runs inside the sandbox ({', '.join(n for n in SANDBOX_CLAIMS if os.environ.get(n))}), "
+                          f"but it could not be confirmed: {'; '.join(problems)}; start the session with start_session.py, "
+                          "or run this outside any sandbox with neither variable set")
+    return True
+
+
+def inner_settings(folder: Path, inside: bool) -> str | None:
+    """The settings file the process gets, or None for none: environment-settings.json outside the sandbox, as before
+    (none with Bedrock); inside, the same environment with the process's own sandbox off, since a sandbox cannot start
+    inside another one, and the process runs in the one it inherits (ADR 0147)."""
+    if not inside:
+        # Not with Bedrock: its sign-in uses the AWS variables these settings empty (adapters/claude/README.md).
+        return None if truthy(os.environ.get("CLAUDE_CODE_USE_BEDROCK")) else str(ADAPTER / "environment-settings.json")
+    try:
+        data = json.loads((ADAPTER / "environment-settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise CannotStart(f"cannot read environment-settings.json: {error}") from None
+    if truthy(os.environ.get("CLAUDE_CODE_USE_BEDROCK")):
+        data["env"] = {name: value for name, value in (data.get("env") or {}).items() if not name.startswith("AWS_")}
+    data["sandbox"] = {"enabled": False}
+    path = folder / "settings.json"
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def command(config: dict, claude: str, settings: str | None) -> list:
     """Every argument is fixed here; the role's input goes on stdin, never on the command line."""
     args = [claude, "-p", "--output-format", "stream-json", "--verbose",
             "--model", config["model"], "--tools", ",".join(config["tools"]), "--strict-mcp-config",
@@ -723,9 +869,8 @@ def command(config: dict, claude: str) -> list:
         args += ["--plugin-dir", str(ROOT), "--append-system-prompt", config["instructions"]]
     else:
         args += ["--disable-slash-commands"]
-    if not truthy(os.environ.get("CLAUDE_CODE_USE_BEDROCK")):
-        # Not with Bedrock: its sign-in uses the AWS variables these settings empty (adapters/claude/README.md).
-        args += ["--settings", str(ADAPTER / "environment-settings.json")]
+    if settings is not None:
+        args += ["--settings", settings]
     return args
 
 
@@ -781,20 +926,37 @@ class Lock:
 # --- Usage --------------------------------------------------------------------------------------------------------
 
 
-def record_usage(info: object, now: float) -> bool:
-    """Record the windows a rate_limit_event reports, as the status line would (usage.py). False if none was valid."""
+def reported_windows(info: object, now: float) -> dict:
+    """The windows a rate_limit_event reports, in usage.py's form; a value out of 0-100 is left out."""
     if not isinstance(info, dict) or not isinstance(info.get("unifiedWindows"), dict):
-        return False
+        return {}
     limits = {}
     for name, window in info["unifiedWindows"].items():
         if name in usage.WINDOWS and isinstance(window, dict):
             utilization, resets = window.get("utilization"), window.get("resetsAt")
             if usage.is_number(utilization) and usage.is_number(resets):
                 limits[name] = {"used_percentage": utilization * 100, "resets_at": resets}
-    windows = usage.windows_from_status({"rate_limits": limits}, now)  # a value out of 0-100 is left out
-    if windows:
-        usage.write_record(usage.merge(windows, usage.read_record(), now), now)
-    return bool(windows)
+    return usage.windows_from_status({"rate_limits": limits}, now)
+
+
+# --- Secrets in what is printed -----------------------------------------------------------------------------------
+
+# A variable whose name says it holds a secret, and the forms of the common tokens: hidden in what the script prints of
+# the role's answer and the process's errors. A guard for the plain cases, not a secret scanner.
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|AUTH|PROXY", re.I)
+SECRET_FORMS = re.compile(
+    r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"  # the user and password of an address, such as the sandbox's proxy
+    r"|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
+    r"|xox[abposr]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,})\b"
+    r"|(?i:(?:proxy-)?authorization:\s*\S+(?:\s+\S+)?)")
+
+
+def hidden(text: str) -> str:
+    """text with the values of the secret variables in this environment, and the common token forms, replaced."""
+    for name, value in os.environ.items():
+        if SECRET_NAME.search(name) and len(value) >= 8 and not value.startswith("/"):  # a path is not a secret
+            text = text.replace(value, "[hidden]")
+    return SECRET_FORMS.sub("[hidden]", text)
 
 
 # --- What claude started ------------------------------------------------------------------------------------------
@@ -868,11 +1030,13 @@ def stop(process: subprocess.Popen, tracker: Tracker | None = None) -> None:
 
 
 class Run:
-    def __init__(self, role: str, config: dict):
-        self.role, self.config = role, config
+    def __init__(self, role: str, config: dict, inside: bool = False, hard: float = float(usage.DEFAULT_HARD)):
+        self.role, self.config, self.inside, self.hard = role, config, inside, hard
         self.init, self.result, self.problems = None, None, []
         self.started = self.usage_at = time.monotonic()
         self.usage_seen = False
+        self.usage_stop: list = []  # the hard stop's reasons, once a report reaches it
+        self.errors: list = []  # what the process reported as errors, for a run that does not count
 
     def take(self, line: bytes) -> None:
         try:
@@ -886,18 +1050,43 @@ class Run:
             self.init = event
             self.check_init(event)
         elif kind == "rate_limit_event":
-            try:
-                recorded = record_usage(event.get("rate_limit_info"), time.time())
-            except Exception as error:
-                recorded, reason = False, str(error)
-            else:
-                reason = "no window in a form usage.py reads"
-            if recorded:
-                self.usage_seen, self.usage_at = True, time.monotonic()
-            else:
-                print(f"run_role: could not record the usage the process reported ({reason})", file=sys.stderr)
+            self.take_usage(event.get("rate_limit_info"))
+        elif kind == "user":
+            self.take_errors(event)
         elif kind == "result":
             self.result = event
+
+    def take_usage(self, info: object) -> None:
+        """Check the windows against the hook's hard limit, and, outside the sandbox, record them for the hook. A report
+        counts as a report inside the sandbox too, where nothing is written (ADR 0147)."""
+        now = time.time()
+        windows = reported_windows(info, now)
+        if not windows:
+            print("run_role: could not read the usage the process reported (no window in a form usage.py reads)",
+                  file=sys.stderr)
+            return
+        self.usage_seen, self.usage_at = True, time.monotonic()
+        try:
+            # What the file holds counts too, as for the hook: a window the report leaves out keeps its last value.
+            windows = usage.merge(windows, usage.read_record(), now)
+            self.usage_stop = usage.hard_stops({"windows": windows}, now, self.hard)
+        except Exception as error:  # noqa: BLE001  a stop that cannot be checked is a stop
+            self.usage_stop = [f"the usage could not be checked ({error})"]
+        if not self.inside:
+            try:
+                usage.write_record(windows, now)
+            except (OSError, usage.ConfigError) as error:
+                print(f"run_role: could not record the usage the process reported for the hook "
+                      f"({getattr(error, 'strerror', None) or error}); the script still checks it", file=sys.stderr)
+
+    def take_errors(self, event: dict) -> None:
+        content = (event.get("message") or {}).get("content")
+        for part in content if isinstance(content, list) else []:
+            if isinstance(part, dict) and part.get("type") == "tool_result" and part.get("is_error"):
+                text = part.get("content")
+                if isinstance(text, list):
+                    text = " ".join(str(item.get("text", "")) for item in text if isinstance(item, dict))
+                self.errors.append(f"tool error: {text}")
 
     def check_init(self, event: dict) -> None:
         tools = sorted(event.get("tools") or [])
@@ -918,6 +1107,20 @@ class Run:
     def usage_too_old(self) -> bool:
         return self.usage_required() and time.monotonic() - self.usage_at > USAGE_MAX_SECONDS
 
+    def details(self) -> None:
+        """For a run that does not count: the role's answer and the errors the process reported, on lines of their own
+        before the summary line, cut, with secret values hidden."""
+        result = self.result or {}
+        lines = [f"run_role: answer: {line}" for line in str(result.get("result") or "").splitlines() if line.strip()]
+        errors = result.get("errors")
+        lines += [f"run_role: error: {error}" for error in self.errors + (errors if isinstance(errors, list) else [])]
+        for line in lines[:MAX_DETAIL_LINES]:
+            line = hidden(" ".join(str(line).split()))
+            print(line if len(line) <= MAX_DETAIL_CHARS else line[:MAX_DETAIL_CHARS] + " [cut]", file=sys.stderr)
+        if len(lines) > MAX_DETAIL_LINES:
+            print(f"run_role: [{len(lines) - MAX_DETAIL_LINES} more lines of the answer and errors left out]",
+                  file=sys.stderr)
+
     def verdict(self, returncode: int) -> str:
         """The role's answer, or NotCounted with every reason it does not count."""
         problems = list(self.problems)
@@ -933,20 +1136,25 @@ class Run:
                 problems.append(f"the result is an error ({result.get('subtype')})")
             denials = result.get("permission_denials") or []
             for denial in denials:  # in lines of their own: the summary line may be copied into the state file
-                print(f"run_role: denied: {describe(denial)}", file=sys.stderr)
+                print(f"run_role: denied: {hidden(describe(denial))}", file=sys.stderr)
             if denials:
                 problems.append(f"{len(denials)} tool call(s) were denied (the lines run_role: denied: above)")
         answer = str((result or {}).get("result") or "")
         if result is not None and not answer.strip():
             problems.append("the result is empty")
         if not self.usage_seen and self.usage_required():
-            problems.append("the process reported no usage, so the usage hook had no current values")
-        if self.config["skill"] and self.init is not None and not skill_loaded(self.init.get("session_id"),
-                                                                                self.config["skill"]):
-            problems.append(f"the transcript does not show the skill keyturn:{self.config['skill']} loaded")
+            problems.append("the process reported no usage, so its use could not be checked against the hard limit")
+        if self.usage_stop:
+            problems.append(usage_stopped(self.usage_stop))
         if problems:
+            self.details()
             raise NotCounted("; ".join(problems))
         return answer
+
+
+def usage_stopped(reasons: list) -> str:
+    return ("a usage window reached the hard limit (" + "; ".join(reasons) + "), so the role was stopped; only a person "
+            "can release the stop, with usage.py release")
 
 
 def describe(denial: object) -> str:
@@ -956,39 +1164,6 @@ def describe(denial: object) -> str:
     tool_input = raw if isinstance(raw, dict) else {}
     detail = str(tool_input.get("command") or tool_input.get("file_path") or "")
     return f"{denial.get('tool_name')} {detail[:200]}".strip()
-
-
-def transcript(session_id: str) -> Path | None:
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    found = glob.glob(str(config / "projects" / "*" / f"{glob.escape(session_id)}.jsonl"))
-    return Path(found[0]) if len(found) == 1 else None
-
-
-def skill_loaded(session_id: object, skill: str) -> bool:
-    """The skill's whole text, from this plugin, is in the transcript as the message Claude Code adds for it."""
-    if not isinstance(session_id, str) or not session_id:
-        return False
-    path = transcript(session_id)
-    try:
-        text = (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-        lines = path.read_text(encoding="utf-8").splitlines() if path else []
-    except OSError:
-        return False
-    body = text.split("\n---\n", 1)[1].strip() if text.startswith("---\n") and "\n---\n" in text else ""
-    header = f"Base directory for this skill: {ROOT / 'skills' / skill}\n"
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict) or entry.get("type") != "user" or not entry.get("isMeta"):
-            continue
-        content = (entry.get("message") or {}).get("content")
-        texts = [content] if isinstance(content, str) else [
-            part.get("text", "") for part in content or [] if isinstance(part, dict)]
-        if any(isinstance(t, str) and t.startswith(header) and body and body in t for t in texts):
-            return True
-    return False
 
 
 def session_gone(parent: int, claude_pid: int | None) -> bool:
@@ -1006,7 +1181,8 @@ def session_gone(parent: int, claude_pid: int | None) -> bool:
     return False
 
 
-STATE: dict[str, Any] = {"process": None, "tracker": None, "gh_config": None, "repository": None, "containers": None}
+STATE: dict[str, Any] = {"process": None, "tracker": None, "gh_config": None, "settings": None, "repository": None,
+                         "containers": None}
 
 
 def stop_role_containers() -> None:
@@ -1026,9 +1202,10 @@ def on_signal(number, _frame):
 
 
 def cleanup() -> None:
-    if STATE["gh_config"]:
-        shutil.rmtree(STATE["gh_config"], ignore_errors=True)  # the script's own temporary folder
-        STATE["gh_config"] = None
+    for name in ("gh_config", "settings"):
+        if STATE[name]:
+            shutil.rmtree(STATE[name], ignore_errors=True)  # the script's own temporary folders
+            STATE[name] = None
 
 
 def unblock_signals() -> None:
@@ -1045,7 +1222,8 @@ def feed(stdin: IO[bytes], prompt: str) -> None:
         pass
 
 
-def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> str:
+def run(role: str, config: dict, prompt: str, repository: Path, claude: str, inside: bool = False,
+        hard: float = float(usage.DEFAULT_HARD)) -> str:
     # No signal between the start and the record of the process, so a signal always finds it to stop.
     if LOCK.descriptor is None:  # main takes the lock before any run
         raise CannotStart("the role's lock is not held, so it was not started")
@@ -1056,7 +1234,10 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         STATE["gh_config"] = tempfile.mkdtemp(prefix="keyturn-role-gh-")
-        process = subprocess.Popen(command(config, claude), cwd=repository, env=environment(STATE["gh_config"]),
+        STATE["settings"] = tempfile.mkdtemp(prefix="keyturn-role-settings-")
+        settings = inner_settings(Path(STATE["settings"]), inside)
+        process = subprocess.Popen(command(config, claude, settings), cwd=repository,
+                                   env=environment(STATE["gh_config"]),
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
                                    pass_fds=(descriptor,), preexec_fn=unblock_signals)
         STATE["process"], STATE["tracker"] = process, Tracker(process.pid)
@@ -1064,6 +1245,10 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
         cleanup()
         stop_role_containers()  # what QA's gate left, as on any other end
         raise CannotStart(f"cannot start claude: {error.strerror or error}") from None
+    except CannotStart:
+        cleanup()
+        stop_role_containers()
+        raise
     finally:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
     tracker = STATE["tracker"]
@@ -1074,7 +1259,7 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
         stop_role_containers()
         raise CannotStart("claude started without the pipes to its input and output")
     threading.Thread(target=feed, args=(stdin, prompt), daemon=True).start()
-    current = Run(role, config)
+    current = Run(role, config, inside, hard)
     deadline = time.monotonic() + config["timeout_minutes"] * 60
     parent = os.getppid()
     claude_pid = os.environ.get("CLAUDE_PID", "")
@@ -1089,8 +1274,10 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
             if session_gone(parent, claude_pid):
                 raise NotCounted("the session that started the role closed, so the role was stopped")
             if current.usage_too_old():
-                raise NotCounted(f"the process reported no usage for {USAGE_MAX_SECONDS // 60} minutes, so the usage "
-                                 f"hook had no current values; it was stopped")
+                raise NotCounted(f"the process reported no usage for {USAGE_MAX_SECONDS // 60} minutes, so its use "
+                                 f"could not be checked against the hard limit; it was stopped")
+            if current.usage_stop:
+                raise NotCounted(usage_stopped(current.usage_stop))
             if current.problems:  # started with other tools, another model, or another mode
                 raise NotCounted("; ".join(current.problems))
             if process.poll() is None:
@@ -1112,6 +1299,9 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str) -> 
             returncode = process.wait(max(1, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             raise NotCounted(f"the role ran longer than {config['timeout_minutes']} minutes and was stopped") from None
+    except NotCounted:
+        current.details()
+        raise
     finally:
         selector.close()
         stop(process, tracker)
@@ -1181,6 +1371,12 @@ def main(argv: list | None = None) -> int:
         claude = shutil.which("claude")
         if not claude:
             raise CannotStart("`claude` is not on PATH")
+        try:
+            hard = usage.hard_limit()
+            usage.usage_file()
+        except usage.ConfigError as error:
+            raise CannotStart(f"the usage settings are wrong: {error}") from None
+        inside = confirm_sandbox()
         LOCK = Lock(common / f"keyturn-run-role-{args.role}.lock")
         for number in SIGNALS:  # before QA's gate, which a signal must stop too
             signal.signal(number, on_signal)
@@ -1211,7 +1407,7 @@ def main(argv: list | None = None) -> int:
     for number in SIGNALS:
         signal.signal(number, on_signal)
     try:
-        answer = run(args.role, config, prompt, repository, claude)
+        answer = run(args.role, config, prompt, repository, claude, inside, hard)
     except CannotStart as error:
         print(f"run_role: {error}", file=sys.stderr)
         return 2
