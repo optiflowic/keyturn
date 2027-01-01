@@ -1,0 +1,54 @@
+{
+  "name": "fake",
+  "tools": [
+    {
+      "command": "python3",
+      "install": "install Python 3",
+      "version": [
+        "python3",
+        "--version"
+      ]
+    }
+  ],
+  "setup": [],
+  "checks": [
+    {
+      "name": "build",
+      "run": [
+        "python3",
+        "-c",
+        "import pathlib, sys; sys.exit(1 if pathlib.Path('BROKEN').exists() else 0)"
+      ]
+    }
+  ],
+  "count_tests": [
+    "python3",
+    "-c",
+    "import pathlib; print(len(list(pathlib.Path('.').rglob('test_*.txt'))))"
+  ],
+  "versions": [
+    "python3",
+    "-c",
+    "print('fake 1.0'); print('helper 2.3')"
+  ],
+  "caches": {},
+  "pinned": null,
+  "install_scripts": null,
+  "source_files": [
+    "*.py"
+  ],
+  "suppressions": [
+    "#\\s*noqa"
+  ],
+  "protected": [
+    ".lintrc"
+  ],
+  "scans": {
+    "sast": null,
+    "dependencies": null
+  },
+  "scan_ignores": [
+    ".scanignore"
+  ],
+  "daemons": []
+}
