@@ -164,3 +164,4 @@ See "Architecture decision records" in [`docs/design/documents.md`](../design/do
 | [0146](0146-text-a-script-shows-on-screen-may-also-come-in-other-languages.md) | Text a script shows on screen may also come in other languages, beside the English | accepted |
 | [0147](0147-a-role-s-process-inside-the-session-s-sandbox-runs-in-that-one.md) | A role's process inside the session's sandbox runs in that one, and the script checks the usage and gives the skill itself | accepted |
 | [0148](0148-the-gate-closes-the-gaps-around-reading-a-project-s-profile-at-the-reference-commit.md) | The gate closes the gaps around reading a project's profile at the reference commit | accepted |
+| [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) | A project's environment is pinned in its profile, and installed the same way on the machine and in CI, with no tool named by keyturn | proposed |
