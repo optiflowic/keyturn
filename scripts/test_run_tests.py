@@ -1,5 +1,7 @@
 """Tests of run_tests.py, with made-up suites in a temporary folder."""
 
+from __future__ import annotations
+
 import io
 import shutil
 import sys
