@@ -285,7 +285,13 @@ class RunRoleTest(RoleCase):
         """A container that began to run during the gate security-review runs, or during its run, is named (#371)."""
         scenario = self.good()
         env = self.fake_gate(0, [self.SECRETS_PASSED])
+        ran = Path(env["FAKE_GATE_LOG"] + ".args")  # the fake gate writes it when it runs
         listings = iter([{"old"}, {"old", "gate-one", "tied-one"}])
+        seen_gate: list[bool] = []
+
+        def listing():
+            seen_gate.append(ran.exists())
+            return next(listings)
         details = {"gate-one": {"State": {"Running": True}, "Mounts": [{"Source": "/tmp/keyturn-gate-x/head"}]},
                    "tied-one": {"State": {"Running": True}, "Mounts": [{"Source": str(self.repo / "app")}]}}
         stopped = []
@@ -303,13 +309,40 @@ class RunRoleTest(RoleCase):
         def found(name, *rest, **named):  # docker is there, whatever this machine has
             return "/bin/x" if name == "docker" else which(name, *rest, **named)
 
-        with mock.patch.object(run_role, "containers", lambda: next(listings)), \
+        with mock.patch.object(run_role, "containers", listing), \
                 mock.patch.object(run_role.shutil, "which", found), mock.patch.object(run_role, "docker", docker):
             code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
         self.assertEqual(code, 0, err)
-        self.assertIn("run_role: left running: the container gate-one, started during the run, is not tied to this "
-                      "repository", err)
+        self.assertEqual(seen_gate, [False, True])  # listed before the gate ran, and once after the run
+        self.assertEqual(err.count("run_role: left running: the container gate-one, started during the run, is not tied "
+                                   "to this repository"), 1)
+        self.assertNotIn("left running: the container tied-one", err)
         self.assertEqual(stopped, ["tied-one"])  # as for qa, one the repository started is stopped
+
+    def test_security_review_names_the_containers_when_it_stops_before_the_role_starts(self):
+        """A run that stops after the gate (here, a merge in the range) still names what the gate left (#371)."""
+        env = self.fake_gate(0, [self.SECRETS_PASSED])
+        self.git("checkout", "-qb", "side", self.commits[0])
+        (self.repo / "side.txt").write_text("s", encoding="utf-8")
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "side")
+        self.git("checkout", "-q", "-")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", "side")
+        merged = self.git("rev-parse", "HEAD").stdout.strip()
+        listings = iter([{"old"}, {"old", "gate-one"}])
+        details = {"gate-one": {"State": {"Running": True}, "Mounts": []}}
+        which = shutil.which
+
+        def found(name, *rest, **named):
+            return "/bin/x" if name == "docker" else which(name, *rest, **named)
+
+        with mock.patch.object(run_role, "containers", lambda: next(listings)), \
+                mock.patch.object(run_role.shutil, "which", found), \
+                mock.patch.object(run_role, "docker", lambda *args: json.dumps([details[args[1]]]) if args[0] == "inspect" else None):
+            code, _, err = self.play(self.good(), "security-review", "--base", self.commits[0], "--head", merged,
+                                     "--documents", self.commits[1], "--task", "delivery-1", env=env)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(err.count("left running: the container gate-one"), 1)
 
     def test_review_takes_no_snapshot_of_the_containers(self):
         scenario = self.good()
