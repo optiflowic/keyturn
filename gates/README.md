@@ -2,6 +2,16 @@
 
 `gate.sh` runs a project's stack-profile checks and the guardrail checks on a Git range ([ADR 0028](../docs/adr/0028-gate-interface.md)); `gate.py`'s docstring lists every check. `conditions.sh` checks the merge conditions ([ADR 0046](../docs/adr/0046-acceptance-record-conditions-check-and-merge-script.md)). This file is about the gate's own secret scan, which is the same for every stack ([ADR 0130](../docs/adr/0130-the-gate-s-secret-scan-runs-betterleaks-over-every-commit-of-the-range.md)).
 
+## The profile it reads
+
+Each name in `parts` is the project's own profile, `keyturn/internal/profiles/<name>/profile.json`, when that file is there, or else keyturn's `profiles/<name>/profile.json` (`go` and `react-spa`, until #356); a name in both places, or in neither, is a setup error ([ADR 0131](../docs/adr/0131-the-gate-reads-a-project-s-own-profile-at-the-reference-commit.md)). The gate reads `keyturn/config.json` and the project's profiles at the reference commit, the newest commit named as `conventions`' with `--others`, or else the base, from the commit itself, never from a checkout or the head, and uses that profile in the base's tree and the head's. So a profile `conventions` writes or grows in a task judges that task, and a later commit's change to it is never read: it fails `protected-paths`, or, in a commit named as another role's, stops the gate. `--profiles` names only the folder of keyturn's own profiles; it never replaces a project's.
+
+Every command of a project's profile (its setup, checks, test count, versions, tools' version commands, and lock readers) must start with the `command` of one of its `tools`, which is not a path: a command that is a file of the repository (`./check`, `scripts/check`) is a setup error. A named tool given a project's script (`python3 scripts/check.py`, or a package manager running a script the project defines) passes; the probe of the profile looks for it (#135). Keyturn's own profiles are not checked for this.
+
+The gate reads only `profile.json`; the profile's `README.md` is for the roles.
+
+The gate's tests use only the small profile in [`test-profile/`](test-profile/README.md), which names no language: its commands are short Python code run with the `python3` the gate itself needs. The tests put it in the scratch project's `keyturn/internal/profiles/fake/`. One test checks that the gate reads each of keyturn's shipped profiles and that each has its README, until #356.
+
 ## The secret scan
 
 The same scan runs in two places: the gate's `secrets` check on the range, and `task_branch.py push` on every commit that `origin` does not have yet (asked of `origin` with `git ls-remote`, never read from the local remote-tracking refs), before it pushes them (keyturn's `github/README.md`, "Pushing and the pull request"). A scan there that cannot finish exits 4: nothing was pushed, whether the commits hold a secret is not known until a scan finishes, and the task resumes once its cause is fixed, with nothing reset. The push is where every role's commits and every state commit leave the machine, so no commit reaches `origin` unscanned.
