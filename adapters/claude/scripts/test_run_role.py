@@ -1317,6 +1317,31 @@ class ContainersTest(unittest.TestCase):
         self.assertEqual(sorted(stopped), ["compose", "mount"])
         self.assertIn("left running: the container other", stderr.getvalue())
 
+    def test_a_sandbox_that_keeps_docker_out_is_named_in_one_line_not_as_a_failure(self):
+        folder = Path(tempfile.mkdtemp())
+        for sockets, allowed in (([], False), (["/var/run/docker.sock"], True)):
+            settings = folder / "settings.json"
+            settings.write_text(json.dumps({"sandbox": {"network": {"allowUnixSockets": sockets}}}), encoding="utf-8")
+            stderr = io.StringIO()
+            with mock.patch.dict(os.environ, {run_role.check_settings.SESSION_VARIABLE: str(settings)}), \
+                    mock.patch.object(run_role.shutil, "which", lambda name: "/usr/bin/docker"), \
+                    mock.patch.object(run_role, "docker", lambda *args: None), redirect_stderr(stderr):
+                self.assertIsNone(run_role.containers_before(inside=True))
+                run_role.stop_containers(folder, None)
+            if allowed:
+                self.assertIn("could not list the containers before the run", stderr.getvalue())
+                self.assertNotIn("does not allow Docker", stderr.getvalue())
+            else:
+                self.assertEqual(stderr.getvalue(),
+                                 "run_role: the sandbox does not allow Docker, so the containers were not checked\n")
+
+    def test_outside_the_sandbox_a_listing_that_fails_is_named(self):
+        stderr = io.StringIO()
+        with mock.patch.object(run_role.shutil, "which", lambda name: "/usr/bin/docker"), \
+                mock.patch.object(run_role, "docker", lambda *args: None), redirect_stderr(stderr):
+            self.assertIsNone(run_role.containers_before())
+        self.assertIn("could not list the containers before the run", stderr.getvalue())
+
     def test_no_docker_stops_nothing(self):
         with mock.patch.object(run_role, "docker", lambda *args: None):
             self.assertIsNone(run_role.containers())
