@@ -744,8 +744,9 @@ def tied_to(repository: Path, details: dict) -> bool:
     return any(inside((mount or {}).get("Source")) for mount in details.get("Mounts") or [])
 
 
-def stop_containers(repository: Path, before: set | None) -> None:
-    """Stop the containers that began to run during the run and belong to this repository; name, never stop, others."""
+def stop_containers(repository: Path, before: set | None, stop: bool = True) -> None:
+    """Stop the containers that began to run during the run and belong to this repository; name, never stop, others.
+    With `stop` off (security-review, #371), name every one and stop none: only QA's run stops containers (ADR 0123)."""
     if before is None:
         return
     after = containers()
@@ -761,12 +762,12 @@ def stop_containers(repository: Path, before: set | None) -> None:
         if not isinstance(details, dict):
             continue
         running = (details.get("State") or {}).get("Running")
-        if tied_to(repository, details):  # started by QA, or by someone in this repository while QA ran
+        if stop and tied_to(repository, details):  # started by QA, or by someone in this repository while QA ran
             if running and docker("stop", "-t", "10", container) is None:
                 print(f"run_role: could not stop the container {container[:12]}", file=sys.stderr)
         elif running:
-            print(f"run_role: left running: the container {container[:12]}, started during the run, is not tied to "
-                  f"this repository", file=sys.stderr)
+            why = "is not tied to this repository" if stop else "was not stopped: only QA's run stops containers"
+            print(f"run_role: left running: the container {container[:12]}, started during the run, {why}", file=sys.stderr)
 
 
 # --- The sandbox (ADR 0147) ---------------------------------------------------------------------------------------
@@ -1232,13 +1233,14 @@ def session_gone(parent: int, claude_pid: int | None) -> bool:
     return False
 
 
-STATE: dict[str, Any] = {"process": None, "tracker": None, "gh_config": None, "repository": None, "containers": None}
+STATE: dict[str, Any] = {"process": None, "tracker": None, "gh_config": None, "repository": None, "containers": None,
+                         "stop_containers": True}
 
 
 def stop_role_containers() -> None:
     if STATE["containers"] is not None and STATE["repository"] is not None:
         before, STATE["containers"] = STATE["containers"], None
-        stop_containers(STATE["repository"], before)
+        stop_containers(STATE["repository"], before, STATE["stop_containers"])
 
 
 def on_signal(number, _frame):
@@ -1469,7 +1471,7 @@ def main(argv: list | None = None) -> int:
         if entry["input"] == "commits":
             if args.role == "security-review":
                 # Before the gate it runs for the scan results (#371): a container its tests leave is named after the run.
-                STATE["repository"], STATE["containers"] = repository, containers_before()
+                STATE["repository"], STATE["containers"], STATE["stop_containers"] = repository, containers_before(), False
             prompt = review_prompt(args.role, config["skill"], args)
         elif entry["input"] == "task":
             # Before QA's gate, so that a container the gate leaves is QA's run's too, stopped or named after it.

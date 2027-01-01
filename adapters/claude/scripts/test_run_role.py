@@ -314,21 +314,16 @@ class RunRoleTest(RoleCase):
             code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
         self.assertEqual(code, 0, err)
         self.assertEqual(seen_gate, [False, True])  # listed before the gate ran, and once after the run
-        self.assertEqual(err.count("run_role: left running: the container gate-one, started during the run, is not tied "
-                                   "to this repository"), 1)
-        self.assertNotIn("left running: the container tied-one", err)
-        self.assertEqual(stopped, ["tied-one"])  # as for qa, one the repository started is stopped
+        named = "started during the run, was not stopped: only QA's run stops containers"
+        self.assertEqual(err.count(f"run_role: left running: the container gate-one, {named}"), 1)
+        self.assertEqual(err.count(f"run_role: left running: the container tied-one, {named}"), 1)
+        self.assertEqual(stopped, [])  # named, never stopped: only QA's run stops containers (ADR 0123)
 
-    def test_security_review_names_the_containers_when_it_stops_before_the_role_starts(self):
-        """A run that stops after the gate (here, a merge in the range) still names what the gate left (#371)."""
-        env = self.fake_gate(0, [self.SECRETS_PASSED])
-        self.git("checkout", "-qb", "side", self.commits[0])
-        (self.repo / "side.txt").write_text("s", encoding="utf-8")
-        self.git("add", ".")
-        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "side")
-        self.git("checkout", "-q", "-")
-        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", "side")
-        merged = self.git("rev-parse", "HEAD").stdout.strip()
+    def test_security_review_names_the_containers_when_it_stops_after_its_gate(self):
+        """A run that stops after the gate ran (here, a log with no line of the secret scan: exit 3) still names what the
+        gate left (#371)."""
+        env = self.fake_gate(0, [])
+        ran = Path(env["FAKE_GATE_LOG"] + ".args")
         listings = iter([{"old"}, {"old", "gate-one"}])
         details = {"gate-one": {"State": {"Running": True}, "Mounts": []}}
         which = shutil.which
@@ -336,12 +331,14 @@ class RunRoleTest(RoleCase):
         def found(name, *rest, **named):
             return "/bin/x" if name == "docker" else which(name, *rest, **named)
 
+        def docker(*args):
+            return json.dumps([details[args[1]]]) if args[0] == "inspect" else None
+
         with mock.patch.object(run_role, "containers", lambda: next(listings)), \
-                mock.patch.object(run_role.shutil, "which", found), \
-                mock.patch.object(run_role, "docker", lambda *args: json.dumps([details[args[1]]]) if args[0] == "inspect" else None):
-            code, _, err = self.play(self.good(), "security-review", "--base", self.commits[0], "--head", merged,
-                                     "--documents", self.commits[1], "--task", "delivery-1", env=env)
-        self.assertEqual(code, 2, err)
+                mock.patch.object(run_role.shutil, "which", found), mock.patch.object(run_role, "docker", docker):
+            code, _, err = self.play(self.good(), *self.review_args("security-review", "--task", "delivery-1"), env=env)
+        self.assertEqual(code, run_role.EXIT_NOT_NOW, err)
+        self.assertTrue(ran.exists())  # the gate ran
         self.assertEqual(err.count("left running: the container gate-one"), 1)
 
     def test_review_takes_no_snapshot_of_the_containers(self):
