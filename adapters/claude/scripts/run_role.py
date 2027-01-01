@@ -700,7 +700,7 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
     return with_skill(skill, QA_PROMPT.format(task=task, head=head, base=base, sections="\n".join(sections)))
 
 
-# --- QA's containers ----------------------------------------------------------------------------------------------
+# --- The containers of QA's run and of security-review's gate ------------------------------------------------------
 
 
 def docker(*args: str) -> str | None:
@@ -1304,8 +1304,8 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str, ins
         raise CannotStart("the role's lock is not held, so it was not started")
     descriptor = LOCK.descriptor
     STATE["repository"] = repository
-    if role != "qa":
-        STATE["containers"] = None  # for qa, main took the snapshot before the gate
+    if role not in ("qa", "security-review"):
+        STATE["containers"] = None  # for qa and security-review, main took the snapshot before their gate
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         STATE["gh_config"] = tempfile.mkdtemp(prefix="keyturn-role-gh-")
@@ -1467,6 +1467,9 @@ def main(argv: list | None = None) -> int:
             signal.signal(number, on_signal)
         LOCK.acquire()  # before QA's gate runs, so that two runs never gate or test at once
         if entry["input"] == "commits":
+            if args.role == "security-review":
+                # Before the gate it runs for the scan results (#371): a container its tests leave is named after the run.
+                STATE["repository"], STATE["containers"] = repository, containers_before()
             prompt = review_prompt(args.role, config["skill"], args)
         elif entry["input"] == "task":
             # Before QA's gate, so that a container the gate leaves is QA's run's too, stopped or named after it.

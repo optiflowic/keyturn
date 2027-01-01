@@ -8,6 +8,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -279,6 +280,42 @@ class RunRoleTest(RoleCase):
         args = ["security-review", "--base", self.commits[0], "--head", merged, "--documents", self.commits[1],
                 "--task", "delivery-1"]
         self.assertEqual(self.play(scenario, *args, env=env)[0], 2)
+
+    def test_security_review_names_the_containers_its_gate_and_its_run_leave(self):
+        """A container that began to run during the gate security-review runs, or during its run, is named (#371)."""
+        scenario = self.good()
+        env = self.fake_gate(0, [self.SECRETS_PASSED])
+        listings = iter([{"old"}, {"old", "gate-one", "tied-one"}])
+        details = {"gate-one": {"State": {"Running": True}, "Mounts": [{"Source": "/tmp/keyturn-gate-x/head"}]},
+                   "tied-one": {"State": {"Running": True}, "Mounts": [{"Source": str(self.repo / "app")}]}}
+        stopped = []
+
+        def docker(*args):
+            if args[:1] == ("inspect",):
+                return json.dumps([details[args[1]]])
+            if args[:1] == ("stop",):
+                stopped.append(args[-1])
+                return args[-1]
+            return None
+
+        which = shutil.which
+
+        def found(name, *rest, **named):  # docker is there, whatever this machine has
+            return "/bin/x" if name == "docker" else which(name, *rest, **named)
+
+        with mock.patch.object(run_role, "containers", lambda: next(listings)), \
+                mock.patch.object(run_role.shutil, "which", found), mock.patch.object(run_role, "docker", docker):
+            code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
+        self.assertEqual(code, 0, err)
+        self.assertIn("run_role: left running: the container gate-one, started during the run, is not tied to this "
+                      "repository", err)
+        self.assertEqual(stopped, ["tied-one"])  # as for qa, one the repository started is stopped
+
+    def test_review_takes_no_snapshot_of_the_containers(self):
+        scenario = self.good()
+        with mock.patch.object(run_role, "containers_before", side_effect=AssertionError("no snapshot")):
+            code, _, err = self.play(scenario, *self.review_args("review"))
+        self.assertEqual(code, 0, err)
 
     def test_security_review_gets_the_gate_s_scan_results_from_a_gate_it_runs_itself(self):
         scenario = self.good()
