@@ -507,7 +507,8 @@ def managed_rules(found: list, unread_groups: set) -> tuple[list, bool]:
     of both count. With managedSourcesBehavior "merge" (set by a source, and "first-wins" by none), every group's rules
     count and the strictest lock applies. When the sources disagree, the stricter of each: the first group's rules, and
     a lock set anywhere."""
-    behaviors = {data.get("managedSourcesBehavior") for _, data, _, for_rules in found if for_rules}
+    # A value that is not text is neither mode: it is read as neither, so the stricter of each applies.
+    behaviors = {str(data.get("managedSourcesBehavior")) for _, data, _, for_rules in found if for_rules}
     merge = "merge" in behaviors
     lock_anywhere = any(data.get("allowManagedPermissionRulesOnly") is True for _, data, _, for_rules in found if for_rules)
     if merge and "first-wins" not in behaviors:

@@ -500,6 +500,13 @@ class CheckSettingsTest(unittest.TestCase):
         self.write(folder / "managed-settings.d" / "10-credentials.json", REQUIRED)
         self.assertEqual(self.run_check()[0], 0)  # merge: every group's rules count
 
+    def test_a_managed_sources_behavior_that_is_not_text_does_not_crash(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"managedSourcesBehavior": ["merge"]}),
+                                                      encoding="utf-8")
+        self.assertEqual(self.run_check()[0], 0)
+
     def test_a_settings_file_that_is_not_json(self):
         (self.root / ".claude" / "settings.json").write_text("{", encoding="utf-8")
         code, _, err = self.run_check()
