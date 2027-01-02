@@ -916,21 +916,22 @@ def check_pinned_environment(trees: Trees, parts: list[Part]) -> None:
         raise SetupError(sorted(set(problems)))
 
 
-def check_locked(root: Path, reference: str, where: str, parts: list[Part], timeout: float) -> None:
-    """Each command a profile leaves to the lock file (`environment.locked`) is one the lock file at the reference pins
-    (ADR 0150): any other would run from whatever PATH finds, so the gate stops before any check."""
+def check_locked(root: Path, reference: str, where: str, head: str, parts: list[Part], timeout: float) -> None:
+    """Each command a profile leaves to the lock file (`environment.locked`) is one the lock file pins, at the reference
+    and at the head (ADR 0150): any other would run from whatever PATH finds, so the gate stops before any check."""
     problems = []
     for part in parts:
         locked = (part.profile.get("environment") or {}).get("locked") or []
         if not locked or part.profile["pinned"] is None:
             continue
         lock = in_part(part, part.profile["pinned"]["lock"])
-        versions, why = pinned_versions(part, file_at(root, reference, lock) or "", timeout)
-        if versions is None:
-            problems.append(f"{lock} at {where} cannot be read for the commands left to it: {why}")
-            continue
-        problems += [f"{command} (profile {part.profile['name']}): left to the lock file (environment: locked), and "
-                     f"{lock} at {where} does not pin it" for command in locked if command not in versions]
+        for named, commit in ((where, reference), ("the head", head)):
+            versions, why = pinned_versions(part, file_at(root, commit, lock) or "", timeout)
+            if versions is None:
+                problems.append(f"{lock} at {named} cannot be read for the commands left to it: {why}")
+                continue
+            problems += [f"{command} (profile {part.profile['name']}): left to the lock file (environment: locked), and "
+                         f"{lock} at {named} does not pin it" for command in locked if command not in versions]
     if problems:
         raise SetupError(sorted(problems))
 
@@ -2205,7 +2206,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             make_caches(parts)
             check_versions(parts, Path(temp), timeout)
             check_pinned_environment(trees, parts)
-            check_locked(root, reference, where, parts, timeout)
+            check_locked(root, reference, where, head, parts, timeout)
             pin = load_pin(SECRET_SCANNER)
             scanner = install_scanner(SECRET_SCANNER, pin, cache_folder(), Path(temp))
             skip = set(others)
