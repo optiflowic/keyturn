@@ -1,8 +1,8 @@
 # 0154. The tool for each check is chosen, recorded, probed, and fixed per project, and a new browser tool is used only after a one-command trial
 
-- Status: proposed
+- Status: accepted
 - Date: 2027-01-02
-- Supersedes: [0015](0015-dependency-kinds.md), [0135](0135-browsers-run-outside-the-sandbox-and-the-tests-stay-inside.md), and [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) in part, as "The parts this replaces" names them; their status lines and index rows name these parts once this is accepted
+- Supersedes: [0015](0015-dependency-kinds.md), [0135](0135-browsers-run-outside-the-sandbox-and-the-tests-stay-inside.md), and [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) in part, as "The parts this replaces" names them
 
 ## Context
 
@@ -27,7 +27,7 @@ Two parts are open:
 
 By the maintainer's decision: for 1, generalize `browser_server`, with the trial one command; for 2, a scratch clone inside the project's session.
 
-- **Choosing.** `conventions` chooses one tool for each check, from current primary sources, with sources and dates, compared in the one ADR made with the profile (ADR 0129). In an existing project, it keeps the tool the project uses for a check. A tool the client named when they chose the development tools themselves (ADR 0153, proposed in #133) is taken for a check the project has no tool for. When the two differ, the project's tool stays: replacing it is a change of conventions (its ADR in the project), made only when the client asks for it as a change. A tool the package manager installs stays in the lock file, with its hashes, as ADR 0150 says; a tool with an official release archive is pinned in `environment`.
+- **Choosing.** `conventions` chooses one tool for each check, from current primary sources, with sources and dates, compared in the one ADR made with the profile (ADR 0129). In an existing project, it keeps the tool the project uses for a check. A tool the client named when they chose the development tools themselves (ADR 0153, in #392) is taken for a check the project has no tool for. When the two differ, the project's tool stays: replacing it is a change of conventions (its ADR in the project), made only when the client asks for it as a change. A tool the package manager installs stays in the lock file, with its hashes, as ADR 0150 says; a tool with an official release archive is pinned in `environment`.
 - **Recording.** The tool, its version, where it comes from, and the checks it runs are in the project's profile and its ADR. A development tool recorded there needs no client agreement, unless the client asked to be consulted on it (ADR 0129, [ADR 0074](0074-decisions-the-client-asked-to-be-consulted-on-need-agreement.md)); a dependency that ships in the deliverable keeps ADR 0015's rules.
 - **Probing.** Before a tool is used, a context that did not choose it probes it with the checklist of #353, which names no language, in a scratch clone of the project made inside the project's session, with the hosts and the pins the maintainer approved for it. It runs after the stop that approved them (ADR 0150), never before: what it probes is what the gate and the agents run. It runs for every tool chosen for a check, after `conventions`' second commit (ADR 0153), also for one that needs no new pin or host. It has no more access than the session itself: the same sandbox, hosts, and tools. What it finds goes back to `conventions`, as #135 builds; a change that brings another pin or host stops again for the maintainer (ADR 0150), and the probe runs again after it.
 - **Fixed.** Once `implement` starts, the tools, their configurations, and their versions are what the profile and the lock file say at the reference commit ([ADR 0131](0131-the-gate-reads-a-project-s-own-profile-at-the-reference-commit.md)); a later change to them fails the gate, as a change to a protected path and to the pinned versions does. For the configurations, the mechanism is the profile's `protected` list: it names every configuration file each of its tools reads (the files a tool finds on its own, such as one in a parent folder, included), and the probe checks that it does, as an item of #353's checklist; a profile that leaves one out goes back to `conventions` before the tool is used ([ADR 0031](0031-documents-fixed-once-implement-starts.md), [ADR 0040](0040-profile-tools-at-conventions-versions.md)).
@@ -47,6 +47,5 @@ By the maintainer's decision: for 1, generalize `browser_server`, with the trial
 ## Consequences
 
 - PR 2 of #134 changes `conventions` (choosing and recording the tool for each check) and the gate (failing a change to the choice after `implement` starts), with the worked example and the second review stage. The probe itself is #135's.
-- The status lines of ADR 0015 and ADR 0135 name these parts once this is accepted.
 - Until a project needs a second browser tool, a project that chooses another end-to-end tool gets no screen checks, and its delivery report says so.
 - The trial covers what its attempts try; a browser that escapes another way is not caught, as ADR 0135 says of its own trial.
