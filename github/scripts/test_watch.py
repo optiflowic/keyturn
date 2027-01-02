@@ -717,6 +717,21 @@ class WorkflowTest(unittest.TestCase):
             return form.group(1) if draft else form.group(2)
         return re.sub(r"\$\{\{ (.*?) \}\}", evaluate, written)
 
+    def test_the_gate_job_sets_up_the_pinned_environment_before_the_gate(self):
+        # ADR 0150, ADR 0152: one keyturn step, with the gate's arguments, before the gate, and no step for one language.
+        gate, conditions = self.gate_jobs()
+        step = "      - name: Set up the pinned environment\n"
+        self.assertIn(step, gate)
+        self.assertNotIn(step, conditions)
+        self.assertLess(gate.index(step), gate.index("      - name: Run the gate\n"))
+        self.assertGreater(gate.index(step), gate.index("      - name: Check out keyturn\n"))
+        body = gate.split(step, 1)[1].split("\n      - name: ", 1)[0]
+        self.assertIn('.keyturn-ci/gates/environment.sh --task "${HEAD_REF#task/}" --default-branch "origin/$DEFAULT_BRANCH"',
+                      body)
+        self.assertIn('--documents-vouched="$KEYTURN_DOCUMENTS"', body)
+        for language_step in ("setup-go", "setup-node", "golangci-lint"):
+            self.assertNotIn(language_step, gate)
+
     def test_gate_workflow_never_skips_a_required_check_s_name(self):
         # A skipped required check counts as passed (ADR 0043, ADR 0051, ADR 0115): the gate job has no job-level
         # condition, and fails a draft in its first step under another name; the conditions job is skipped only on a
