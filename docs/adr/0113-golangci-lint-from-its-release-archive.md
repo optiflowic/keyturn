@@ -1,6 +1,6 @@
 # 0113. The gate's workflow installs golangci-lint from its release archive, at a pinned version and SHA-256
 
-- Status: accepted
+- Status: accepted; the step for one tool in the workflow template superseded by [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) for a project's own profile (it pins such a tool in `environment`; the step stays for keyturn's `go` profile until #356)
 - Date: 2026-12-27
 
 ## Context

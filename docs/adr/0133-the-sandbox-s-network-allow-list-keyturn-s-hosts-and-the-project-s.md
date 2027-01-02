@@ -1,6 +1,6 @@
 # 0133. The sandbox's network allow list is keyturn's hosts, tried, and the hosts the project's own tools need, approved by the maintainer
 
-- Status: accepted
+- Status: accepted; that the script asks for each host on its own at the start of a session superseded by [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) (they are asked in one stop, after the script's checks)
 - Date: 2026-12-30
 
 ## Context
