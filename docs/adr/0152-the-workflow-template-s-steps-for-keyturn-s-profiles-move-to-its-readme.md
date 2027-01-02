@@ -1,8 +1,8 @@
 # 0152. The workflow template's steps for keyturn's `go` and `react-spa` profiles move to its README, and the template calls only keyturn's environment step
 
-- Status: proposed
+- Status: accepted
 - Date: 2027-01-02
-- Supersedes: [0113](0113-golangci-lint-from-its-release-archive.md) (that its step lives in the workflow template), and [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) in part ("the step stays" for keyturn's `go` profile, CI's `PATH` getting the pinned folders, and a folder CI's script names), once accepted, when their status lines name these parts
+- Supersedes: [0113](0113-golangci-lint-from-its-release-archive.md) (that its step lives in the workflow template), and [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) in part ("the step stays" for keyturn's `go` profile, CI's `PATH` getting the pinned folders, and a folder CI's script names)
 
 ## Context
 
@@ -32,4 +32,3 @@ Option 2. The template has the step "Set up the pinned environment", which runs 
 - In CI, too, the step installs into `~/.keyturn/environments/` of the runner's account, and the gate finds the folders there as it does on a machine, rather than in a folder CI's script names, as ADR 0150 says: this replaces that part of ADR 0150.
 - A folder already there is used as it is, which is safe on GitHub's hosted runners, a new machine for each job. On a self-hosted runner, any earlier job's checks, which run the project's code as the runner's account, could plant a folder under a pin's SHA-256 (public in the profile) that a later job then uses unchecked, even a job of this same workflow: `github/README.md` says to use an ephemeral runner, a new one for each job, or to empty `~/.keyturn/environments/` before the step in every job.
 - #356 removes the README's section with keyturn's profiles.
-- Once accepted, the status lines of ADR 0113 and ADR 0150 name this part.
