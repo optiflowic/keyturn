@@ -1,6 +1,6 @@
 # 0015. Which tools and libraries need the client's approval depends on their kind
 
-- Status: accepted; "Development tools the stack profile names", approved by the profile, superseded by [0129](0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md) once a project has its own profile
+- Status: accepted; "Development tools the stack profile names", approved by the profile, superseded by [0129](0129-what-a-project-s-adrs-record-about-its-profile-and-conventions.md) once a project has its own profile; "any tool or library not covered by a profile ... falls under Everything else", for a tool chosen for a check in a project with its own profile, superseded by [0154](0154-the-tool-for-each-check-is-chosen-recorded-probed-and-fixed-per-project.md) (it is covered by the project's profile and its ADR)
 - Date: 2026-11-11
 
 ## Context

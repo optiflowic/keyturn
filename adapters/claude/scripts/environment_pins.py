@@ -59,7 +59,7 @@ def plain(text: str) -> str:
 class Check:
     name: str  # "source", "waiting", "hash", "platform", or "host"
     status: str  # "ok", "problem", "could_not_check", "none_published", or "not_checked"
-    reason: str = ""  # the message that says why, when the status is not ok
+    reason: str = ""  # the message that says why, when the status is not ok; for a passed waiting check, the date
     values: dict = field(default_factory=dict)
     required: bool = False  # "could not check" blocks it too (ADR 0150: the source and the hash)
 
@@ -206,7 +206,7 @@ def check_waiting(item: dict, url: str, fetch: Fetcher, now: datetime.datetime) 
     days = (now - date).days
     if days < WAITING_DAYS:
         return Check("waiting", "problem", "pins_waiting_new", {"days": days, "date": date.date()})
-    return Check("waiting", "ok", values={"date": date.date()})
+    return Check("waiting", "ok", "pins_waiting_ok", {"date": date.date()})
 
 
 def check_waiting_all(item: dict, fetch: Fetcher, now: datetime.datetime) -> Check:
@@ -315,6 +315,12 @@ def pinned_items(root: Path) -> list[tuple[str, dict]]:
             continue
         found += [(name, item) for item in value["archives"] if item not in [known for _, known in found]]
     return found
+
+
+def reserved_problems(root: Path) -> list[str]:
+    """Each command a part's project profile pins from an archive whose name keyturn's scripts run (ADR 0155)."""
+    return [problem for name, data in project_data(root)
+            for problem in pinned_environment.reserved_problems(f"profile {name}", data.get("environment"))]
 
 
 def project_hosts(root: Path) -> list[tuple[str, str, str]]:
@@ -427,6 +433,9 @@ def show_item(item: Item, number: int, count: int, say: Callable[..., str], writ
         write(say("pins_result_ok"))
     for check in reasons:
         write(plain("    - " + say(check.reason, **check.values)))
+    for check in item.checks:  # the release date, which the list shows when its check passed too (ADR 0150)
+        if check.name == "waiting" and check.status == "ok" and check.reason:
+            write(plain("    - " + say(check.reason, **check.values)))
     if item.kind == "archive":
         write(say("pins_urls"))
         for platform, pin in sorted(value["platforms"].items()):
@@ -474,10 +483,17 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
         show_item(item, number, len(pending), say, write)
         if item.blocked():
             if item.key in group(item)["approved"]:
-                # Checked again (--ask-again) and failed: a release that fails a check is not taken, so the earlier
-                # approval goes, and the item is neither installed nor on the session's PATH until it is approved again.
-                write(say("pins_withdrawn"))
-                record(_withdraw(item, now))
+                if any(check.status in BLOCKING for check in item.checks):
+                    # Checked again (--ask-again) and a check found a problem: a release that fails a check is not
+                    # taken, so the earlier approval goes, and the item is neither installed nor on the session's PATH
+                    # until it is approved again.
+                    write(say("pins_withdrawn"))
+                    record(_withdraw(item, now))
+                else:
+                    # Only "could not check" (the network, for example): nothing was found against it, so the earlier
+                    # approval stays, and the person is told (the maintainer's decision on #392).
+                    write(say("pins_kept_unchecked"))
+                    record(_recheck(item, now))
             continue
         now_note = (say("now_allowed") if item.key in group(item)["approved"] else
                     say("now_declined") if item.key in group(item)["declined"] else "")
@@ -511,6 +527,16 @@ def _withdraw(item: Item, now: datetime.datetime) -> Callable[[dict], None]:
         group["approved"] = [value for value in group.get("approved", []) if value != item.key]
         checked = data.setdefault("environment", {}).setdefault("checked", {})
         checked[item.key] = {"kind": item.kind, "answer": "withdrawn", "at": now.strftime("%Y-%m-%dT%H:%MZ"),
+                             "results": {check.name: check.status for check in item.checks}}
+    return change
+
+
+def _recheck(item: Item, now: datetime.datetime) -> Callable[[dict], None]:
+    """An approval kept though a check could not be done again: still approved, with the latest results and when, so
+    that the delivery report names what the latest check could not do (ADR 0155)."""
+    def change(data: dict) -> None:
+        checked = data.setdefault("environment", {}).setdefault("checked", {})
+        checked[item.key] = {"kind": item.kind, "answer": "approved", "at": now.strftime("%Y-%m-%dT%H:%MZ"),
                              "results": {check.name: check.status for check in item.checks}}
     return change
 
@@ -596,6 +622,51 @@ def report(root: Path, home: Path, platform_id: str | None = None, environments:
         return (f"environment: pending ({'; '.join(missing)}): start the session again with start_session.py, and "
                 "answer for each; an item whose checks found a problem is not asked, and conventions changes it")
     return "environment: ready"
+
+
+def report_notes(root: Path, home: Path) -> list[str]:
+    """Lines for the delivery report's "What was not verified" (ADR 0153): each pin or host the maintainer approved
+    without every check passing, with what the checks found, and each tool a project profile leaves to a person."""
+    import check_settings as settings
+    try:
+        answers = settings.read_json(home / ".keyturn" / "sandbox" / f"{settings.project_key(root)}.json") or {}
+        data = project_data(root)
+    except settings.CannotCheck as error:
+        return [plain(f"environment note: cannot read the approvals or the profiles ({error}), so what was approved "
+                      "without every check passing is not known")]
+    checked = answers.get("environment", {}).get("checked", {}) if isinstance(answers.get("environment"), dict) else {}
+    checked = checked if isinstance(checked, dict) else {}
+    approved = set(settings.list_at(answers, ("environment", "approved")))
+    hosts_approved = set(settings.list_at(answers, ("hosts", "approved")))
+    project = settings.project_key(root)
+
+    def not_passed(key: str) -> str:
+        record = checked.get(key)
+        results = record.get("results") if isinstance(record, dict) else None
+        if not isinstance(results, dict):
+            return "what the checks found was not recorded"
+        return ", ".join(f"{name}: {status}" for name, status in sorted(results.items()) if status != "ok")
+
+    notes: list[str] = []
+    for _, item in pinned_items(root):
+        key = item_key(project, item)
+        if key in approved and (found := not_passed(key)):
+            notes.append(f"environment note: {item['name']} {item['version']} was approved without every check passing "
+                         f"({found})")
+    for host, profile, purpose in project_hosts(root):
+        if host in hosts_approved and (found := not_passed(host)):
+            notes.append(f"environment note: host {host} ({purpose}, profile {profile}) was approved without every "
+                         f"check passing ({found})")
+    for name, profile in data:
+        value = profile.get("environment")
+        if value is None or pinned_environment.environment_problems(f"profile {name}", value):
+            continue
+        for item in value["installed"]:
+            if any(f" {item['name']} {item['version']} (" in note for note in notes):
+                continue  # one note for a tool that two parts leave to a person
+            notes.append(f"environment note: {item['name']} {item['version']} (profile {name}) is installed by a person: "
+                         "only the version it says is checked, not where it came from or its contents")
+    return [plain(note) for note in notes]
 
 
 def platform_name() -> str:

@@ -10,5 +10,6 @@
       "path": "web",
       "profile": "react-spa"
     }
-  ]
+  ],
+  "environment": "keyturn"
 }
