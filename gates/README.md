@@ -10,6 +10,27 @@ Every command of a project's profile (its setup, checks, test count, versions, t
 
 Around that reading ([ADR 0148](../docs/adr/0148-the-gate-closes-the-gaps-around-reading-a-project-s-profile-at-the-reference-commit.md), proposed): the base profile's scan ignore files stay protected and no role's, whatever a `conventions` commit writes; `parts` changed at a later document commit than the reference stops the gate; a project's profile's tool `version` commands get the caller's environment without its secret-named variables; and a `profile.json` that is not a regular file stops the gate.
 
+### A project's pinned environment
+
+A project's profile may pin its environment ([ADR 0150](../docs/adr/0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md)). Three optional fields, which keyturn's own profiles do not have:
+
+- `environment`: `{"archives", "installed", "locked"}`, each a list.
+  - `archives`: each runtime or tool that has an official release archive which works once unpacked: its `name`, `version`, `publisher` (the official domain, or the owner and repository on a code host), the `commands` it provides, an optional `release_data` URL, and, for each platform the gate runs on (`darwin_arm64`, `darwin_x64`, `linux_x64`, `linux_arm64`), the archive's `url` (`.tar.gz`, `.tar.xz`, or `.zip`, over HTTPS), its `sha256`, and the `folder` inside it that holds the commands.
+  - `installed`: each one a person installs (no official archive, or one that needs an installer run or a build): its `name`, `version`, and `commands`.
+  - `locked`: the commands the package manager installs, pinned by the lock file.
+- `hosts`: `[{"host", "for"}]`, each host the tools reach, package sources among them.
+- `sources`: `{"lock", "read"}`: a lock file in the part's folder, and a command that reads its text on standard input and prints each package's source, one https URL a line.
+
+What the gate does with them:
+
+- Once a project's profile has `environment`, every command in `tools` must be one that `environment` accounts for, once; and when the base's profile had `environment`, a profile at the reference commit without it is a setup error.
+- A project's profile with a lock file (`pinned`, `install_scripts`, or `sources`) must have `hosts` and `sources`.
+- Each pinned archive is found installed in `~/.keyturn/environments/<sha256>/` (the account's home folder, not `$HOME`), put there by the script that starts the session, or by CI's environment step. Its commands folder goes first on the checks' `PATH`, and a pinned command is looked up only there. An archive that is not installed, a platform with no pin, and two parts pinning one command from different archives are setup errors. A pinned tool is not compared with the caller's (ADR 0089).
+- Before any check, each pinned or person-installed tool's `version` command runs in each part's folder of the base and the head, as the checks run. A version that is not the recorded one is a setup error, which catches a runtime that switches itself to a version a project file names.
+- The check `package-sources`, per part with `sources`, fails each source at the head that is not an https URL on a host in `hosts`.
+
+`environment.py` holds the fields' checks and the unpacking that the start script and CI's step use: it checks the SHA-256 first, reads only those three kinds of archive, caps the size and the number of entries, refuses absolute paths, paths and links that lead outside, writing through a link, hard links to anything but an earlier file, special files, and set-user or set-group bits, and moves the folder into place only when every entry passed. It runs nothing from the archive.
+
 The gate reads only `profile.json`; the profile's `README.md` is for the roles.
 
 The gate's tests use only the small profile in [`test-profile/`](test-profile/README.md), which names no language: its commands are short Python code run with the `python3` the gate itself needs. The tests put it in the scratch project's `keyturn/internal/profiles/fake/`. Until #356, one test checks that the gate reads each of keyturn's shipped profiles and that each has its README, and the `react-spa` profile's own lock-file commands keep their tests (with Node.js).
