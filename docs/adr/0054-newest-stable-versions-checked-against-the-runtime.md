@@ -1,6 +1,6 @@
 # 0054. Versions are the newest stable releases past a waiting period, confirmed from official sources, and each dependency is checked for supply-chain risks and against the runtime version the design names
 
-- Status: accepted
+- Status: accepted; that the workflow template installs the runtime at the version the person who copies it sets, that `conventions` checks the runtime on `PATH`, and that fixing the version is left to #133, superseded by [0150](0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md) for a project's own profile (the runtime is a pin, installed by keyturn)
 - Date: 2026-11-23
 
 ## Context

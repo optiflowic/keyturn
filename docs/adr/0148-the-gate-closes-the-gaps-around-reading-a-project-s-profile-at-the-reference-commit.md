@@ -1,6 +1,6 @@
 # 0148. The gate closes the gaps around reading a project's profile at the reference commit
 
-- Status: proposed
+- Status: accepted
 - Date: 2027-01-01
 
 ## Context
