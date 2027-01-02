@@ -261,6 +261,9 @@ def profile_at(root: Path, name: str, commit: str) -> tuple[dict | None, bool]:
     keyturn's. (None, project) when it cannot be read as a JSON object."""
     text = git_show(root, f"{PROJECT_PROFILES}/{name}/profile.json", commit)
     if text is not None:
+        if (ADAPTER.parent.parent / "profiles" / name / "profile.json").exists():  # as the gate: both is an error
+            raise CannotCheck(f"profile {name}: both {PROJECT_PROFILES}/{name}/profile.json and keyturn's "
+                              f"profiles/{name}/profile.json are there; rename the project's, and start again")
         try:
             data = json.loads(text)
         except ValueError:

@@ -80,7 +80,9 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.sha = hashlib.sha256(self.archive).hexdigest()
 
     def git(self, *args: str) -> str:
-        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout.strip()
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")} | GIT_ENV
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
 
     def default_branch(self) -> None:
         """origin/HEAD, as deliver requires (its step 2), at the current commit."""
@@ -294,7 +296,7 @@ class EnvironmentPinsTest(unittest.TestCase):
         text = "\n".join(self.listing(self.items(self.published())))
         for words in ("node 26.15.1 を入れる", "入手元: nodejs.org（発行元の名前: nodejs.org）", "使い道: パート app",
                       "結果: 問題なし", URL, "AI が調べたもの", "npm packages", "確かめられるのは名前だけです",
-                      "上で入れるものの入手元です"):
+                      "上で入れるものの入手元です", "公開日は 2026-"):
             self.assertIn(words, text)
         self.assertNotIn("no problem", text)
         new = "\n".join(self.listing(self.items(self.published(date=NOW - datetime.timedelta(days=2))), "en"))
@@ -302,6 +304,17 @@ class EnvironmentPinsTest(unittest.TestCase):
             self.assertIn(words, new)
         self.assertNotIn("問題", new)
         self.assertNotIn("AI", new.split("Result: problem")[1].split("[2/")[0])  # not asked, so no note
+
+    def test_a_project_profile_with_the_name_of_keyturn_s_is_not_read(self):
+        # As the gate: a profile in both places is an error, not the project's (ADR 0131).
+        self.commit(self.profile())
+        folder = self.root / "keyturn" / "internal" / "profiles" / "go"
+        folder.mkdir(parents=True)
+        (folder / "profile.json").write_text(json.dumps(self.profile()))
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "go")
+        with self.assertRaisesRegex(check_settings.CannotCheck, "profile go: both"):
+            check_settings.profile_at(self.root, "go", self.git("rev-parse", "HEAD"))
 
     def test_answers_are_kept_by_the_item_s_hash_and_not_asked_again(self):
         self.commit(self.profile())

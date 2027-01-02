@@ -59,7 +59,7 @@ def plain(text: str) -> str:
 class Check:
     name: str  # "source", "waiting", "hash", "platform", or "host"
     status: str  # "ok", "problem", "could_not_check", "none_published", or "not_checked"
-    reason: str = ""  # the message that says why, when the status is not ok
+    reason: str = ""  # the message that says why, when the status is not ok; for a passed waiting check, the date
     values: dict = field(default_factory=dict)
     required: bool = False  # "could not check" blocks it too (ADR 0150: the source and the hash)
 
@@ -206,7 +206,7 @@ def check_waiting(item: dict, url: str, fetch: Fetcher, now: datetime.datetime) 
     days = (now - date).days
     if days < WAITING_DAYS:
         return Check("waiting", "problem", "pins_waiting_new", {"days": days, "date": date.date()})
-    return Check("waiting", "ok", values={"date": date.date()})
+    return Check("waiting", "ok", "pins_waiting_ok", {"date": date.date()})
 
 
 def check_waiting_all(item: dict, fetch: Fetcher, now: datetime.datetime) -> Check:
@@ -427,6 +427,9 @@ def show_item(item: Item, number: int, count: int, say: Callable[..., str], writ
         write(say("pins_result_ok"))
     for check in reasons:
         write(plain("    - " + say(check.reason, **check.values)))
+    for check in item.checks:  # the release date, which the list shows when its check passed too (ADR 0150)
+        if check.name == "waiting" and check.status == "ok" and check.reason:
+            write(plain("    - " + say(check.reason, **check.values)))
     if item.kind == "archive":
         write(say("pins_urls"))
         for platform, pin in sorted(value["platforms"].items()):

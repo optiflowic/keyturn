@@ -131,5 +131,6 @@ A change comes from the developer (in the handoff notes), the reviewer, or the a
 - **Existing tool configs, without `conventions.md`** (an existing repository): they are the baseline. Keep their rules, add the missing ones, list them all, and loosen nothing.
 - **No `keyturn/config.json`**: create it with the `project-config` skill, by asking the client, then go on (step 1).
 - **No templates**: stop and report it; the document must follow keyturn's template.
+- **A file in `references/` cannot be read**: stop and report which one; do not go on from memory.
 - **No Git repository**: stop and report it; the conventions must be committed, so that a later change by anyone can be seen.
 - **Run on its own** (without `deliver`): the same procedure applies. `deliver` records this step in the task's state file; this skill does not write the state file.

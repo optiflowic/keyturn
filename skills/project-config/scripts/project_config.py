@@ -82,10 +82,11 @@ def environment_problems(value: object) -> list[str]:
              f"{', '.join(ENVIRONMENT_CHOICES)}, not {json.dumps(value, ensure_ascii=False)}")
     if not isinstance(value, dict) or not value or set(value) - set(ENVIRONMENT_CHOICES):
         return [usage]
-    problems = []
-    for key in ENVIRONMENT_CHOICES:
-        choice = value.get(key)
-        if key in value and not (isinstance(choice, str) and choice.strip() and choice == choice.strip()
+    pairs = value.pairs if isinstance(value, Pairs) else list(value.items())
+    keys = [key for key, _ in pairs]
+    problems = [f"environment: {key}: set more than once" for key in ENVIRONMENT_CHOICES if keys.count(key) > 1]
+    for key, choice in pairs:  # every occurrence, so an invalid first value is not hidden by a later one
+        if not (isinstance(choice, str) and choice.strip() and choice == choice.strip()
                                  and len(choice) <= MAX_CHOICE_LENGTH and choice.isprintable()):
             problems.append(f"environment: {key}: must be one line of text, with no space at either end, at most "
                             f"{MAX_CHOICE_LENGTH} characters, not {json.dumps(choice, ensure_ascii=False)}")

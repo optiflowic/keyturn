@@ -116,7 +116,9 @@ class ProjectConfigTest(unittest.TestCase):
                                ('{"runtime": " Go"}', "environment: runtime: must be one line of text"),
                                ('{"runtime": "Go\\nand more"}', "environment: runtime: must be one line of text"),
                                ('{"package_manager": 3}', "environment: package_manager: must be one line of text"),
-                               ('{"version_file": "%s"}' % ("x" * 201), "environment: version_file: must be one line")):
+                               ('{"version_file": "%s"}' % ("x" * 201), "environment: version_file: must be one line"),
+                               ('{"runtime": "", "runtime": "Python"}', "environment: runtime: set more than once"),
+                               ('{"runtime": "", "runtime": "Python"}', 'environment: runtime: must be one line of text, with no space at either end, at most 200 characters, not ""')):
             self.write(('{"client_language": "ja", "english_only": false, "environment": %s}' % value).encode())
             result = self.run_script("check")
             self.assertEqual(result.returncode, 1, value)

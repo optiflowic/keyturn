@@ -32,6 +32,6 @@
 ## Consequences
 
 - `project-config` has the `environment` setting and its check, a setting added to those of [ADR 0014](0014-project-configuration-in-json.md), optional like `parts`; `spec`, `design`, `conventions`, and `deliver` read or write it; the adapter's settings check prints the report's lines.
-- An existing project is never asked; a project whose requirements were approved before this change gets `project` and is not asked either.
+- An existing project is never asked; a project whose requirements were approved before this change gets `project` and is not asked either when it has code, and gets the card when it has none.
 - The worked example gets the card and the setting.
 - What the client wrote on "choose myself" is in their words. When it names nothing that fits, `spec` asks once what they meant and the card stays waiting; when it cannot serve the design's stack (a card answered after the design), `conventions` reports it to the architect, never pins it. In English-only mode, a "choose myself" comment is handed back and confirmed as any answer is. The card's fixed line `- Related: environment (keyturn/config.json)` is the one departure from the card template's related IDs.
