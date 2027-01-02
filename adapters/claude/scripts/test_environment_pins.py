@@ -419,6 +419,15 @@ class EnvironmentPinsTest(unittest.TestCase):
             "environment note: tool 2 (profile app) is installed by a person: only the version it says is checked, not "
             "where it came from or its contents"])
 
+    def test_a_note_says_when_the_approvals_cannot_be_read(self):
+        self.commit(self.profile())
+        sandbox = self.home / ".keyturn" / "sandbox" / f"{check_settings.project_key(self.root)}.json"
+        sandbox.parent.mkdir(parents=True)
+        sandbox.write_text("{not json")
+        notes = environment_pins.report_notes(self.root, self.home)
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith("environment note: cannot read the approvals ("), notes[0])
+
     def test_the_report_line_for_deliver(self):
         self.assertTrue(environment_pins.report(self.root, self.home, "darwin_arm64").startswith("environment: none"))
         self.commit(self.profile())

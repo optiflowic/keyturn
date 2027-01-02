@@ -605,8 +605,9 @@ def report_notes(root: Path, home: Path) -> list[str]:
     try:
         answers = settings.read_json(home / ".keyturn" / "sandbox" / f"{settings.project_key(root)}.json") or {}
         data = project_data(root)
-    except settings.CannotCheck:
-        return []
+    except settings.CannotCheck as error:
+        return [plain(f"environment note: cannot read the approvals ({error}), so what was approved without every check "
+                      "passing is not known")]
     checked = answers.get("environment", {}).get("checked", {}) if isinstance(answers.get("environment"), dict) else {}
     checked = checked if isinstance(checked, dict) else {}
     approved = set(settings.list_at(answers, ("environment", "approved")))

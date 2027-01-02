@@ -1,7 +1,7 @@
 # Decision: How should the development tools be chosen?
 
 - Status: answered
-- Related: none (how the app is built, not what it does)
+- Related: environment (keyturn/config.json)
 
 ## Summary
 
@@ -22,7 +22,7 @@ Option 1: your request names no rule or wish about the tools, and you will look 
 
 ## If you do not answer
 
-The requirements and the design go on. Choosing the tools, and everything after it, waits for your answer. We never choose for you, not even our recommendation.
+The requirements and the design go on. Choosing the tools, and everything after it, waits for your answer: we take option 1 only if you say so.
 
 ## Your answer
 
