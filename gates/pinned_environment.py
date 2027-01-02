@@ -62,8 +62,8 @@ def is_plain_text(value: object) -> bool:
 
 def relative_folder(value: object) -> bool:
     """A folder inside an unpacked archive: relative, with no `..`, "." for the archive's top."""
-    if not isinstance(value, str) or not value or "\\" in value:
-        return False
+    if not isinstance(value, str) or not value or "\\" in value or os.pathsep in value or ":" in value:
+        return False  # the PATH separator would split it into two entries
     path = PurePosixPath(value)
     return not path.is_absolute() and ".." not in path.parts
 
@@ -415,9 +415,12 @@ def unpack(archive: Path, sha256: str, destination: Path, max_bytes: int = MAX_B
         raise UnpackError(f"{destination} is a link, not an installed archive")
     if destination.is_dir():
         return destination
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    remove_leftovers(destination.parent, destination.name)
-    private = Path(tempfile.mkdtemp(prefix=f".{destination.name}.copy.", dir=destination.parent))  # mode 0700
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        remove_leftovers(destination.parent, destination.name)
+        private = Path(tempfile.mkdtemp(prefix=f".{destination.name}.copy.", dir=destination.parent))  # mode 0700
+    except OSError as error:
+        raise UnpackError(f"{destination.parent} cannot hold the install: {error}") from None
     work = None
     try:
         copy = private / "archive"
