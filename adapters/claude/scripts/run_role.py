@@ -700,7 +700,7 @@ def qa_prompt(skill: str, args: argparse.Namespace) -> str:
     return with_skill(skill, QA_PROMPT.format(task=task, head=head, base=base, sections="\n".join(sections)))
 
 
-# --- QA's containers ----------------------------------------------------------------------------------------------
+# --- The containers of QA's run and of security-review's gate ------------------------------------------------------
 
 
 def docker(*args: str) -> str | None:
@@ -719,8 +719,28 @@ def containers() -> set | None:
     return None if listing is None else set(listing.split())
 
 
-def containers_before() -> set | None:
+def docker_allowed() -> bool:
+    """Whether the session's sandbox lets commands reach Docker: start_session.py allows its socket only for a task whose
+    decision approves it (ADR 0134). Read after confirm_sandbox has checked the session's settings file."""
+    named = os.environ.get(check_settings.SESSION_VARIABLE, "")
+    try:
+        data = check_settings.read_json(Path(named)) if named else None
+    except check_settings.CannotCheck:
+        data = None
+    if data is None:
+        return True  # not known: Docker is asked, and a listing that fails is named as one
+    box = data.get("sandbox")
+    network = box.get("network") if isinstance(box, dict) else None
+    sockets = network.get("allowUnixSockets") if isinstance(network, dict) else None
+    return isinstance(sockets, list) and bool(sockets)
+
+
+def containers_before(inside: bool = False) -> set | None:
     if not shutil.which("docker"):
+        return None
+    if inside and not docker_allowed():
+        # Not a failure: the sandbox keeps Docker out, so no command of the run could start a container either.
+        print("run_role: the sandbox does not allow Docker, so the containers were not checked", file=sys.stderr)
         return None
     before = containers()
     if before is None:
@@ -744,8 +764,9 @@ def tied_to(repository: Path, details: dict) -> bool:
     return any(inside((mount or {}).get("Source")) for mount in details.get("Mounts") or [])
 
 
-def stop_containers(repository: Path, before: set | None) -> None:
-    """Stop the containers that began to run during the run and belong to this repository; name, never stop, others."""
+def stop_containers(repository: Path, before: set | None, stop: bool = True) -> None:
+    """Stop the containers that began to run during the run and belong to this repository; name, never stop, others.
+    With `stop` off (security-review, #371), name every one and stop none: only QA's run stops containers (ADR 0123)."""
     if before is None:
         return
     after = containers()
@@ -761,12 +782,12 @@ def stop_containers(repository: Path, before: set | None) -> None:
         if not isinstance(details, dict):
             continue
         running = (details.get("State") or {}).get("Running")
-        if tied_to(repository, details):  # started by QA, or by someone in this repository while QA ran
+        if stop and tied_to(repository, details):  # started by QA, or by someone in this repository while QA ran
             if running and docker("stop", "-t", "10", container) is None:
                 print(f"run_role: could not stop the container {container[:12]}", file=sys.stderr)
         elif running:
-            print(f"run_role: left running: the container {container[:12]}, started during the run, is not tied to "
-                  f"this repository", file=sys.stderr)
+            why = "is not tied to this repository" if stop else "was not stopped: only QA's run stops containers"
+            print(f"run_role: left running: the container {container[:12]}, started during the run, {why}", file=sys.stderr)
 
 
 # --- The sandbox (ADR 0147) ---------------------------------------------------------------------------------------
@@ -1232,13 +1253,14 @@ def session_gone(parent: int, claude_pid: int | None) -> bool:
     return False
 
 
-STATE: dict[str, Any] = {"process": None, "tracker": None, "gh_config": None, "repository": None, "containers": None}
+STATE: dict[str, Any] = {"process": None, "tracker": None, "gh_config": None, "repository": None, "containers": None,
+                         "stop_containers": True}
 
 
 def stop_role_containers() -> None:
     if STATE["containers"] is not None and STATE["repository"] is not None:
         before, STATE["containers"] = STATE["containers"], None
-        stop_containers(STATE["repository"], before)
+        stop_containers(STATE["repository"], before, STATE["stop_containers"])
 
 
 def on_signal(number, _frame):
@@ -1304,8 +1326,8 @@ def run(role: str, config: dict, prompt: str, repository: Path, claude: str, ins
         raise CannotStart("the role's lock is not held, so it was not started")
     descriptor = LOCK.descriptor
     STATE["repository"] = repository
-    if role != "qa":
-        STATE["containers"] = None  # for qa, main took the snapshot before the gate
+    if role not in ("qa", "security-review"):
+        STATE["containers"] = None  # for qa and security-review, main took the snapshot before their gate
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         STATE["gh_config"] = tempfile.mkdtemp(prefix="keyturn-role-gh-")
@@ -1467,10 +1489,13 @@ def main(argv: list | None = None) -> int:
             signal.signal(number, on_signal)
         LOCK.acquire()  # before QA's gate runs, so that two runs never gate or test at once
         if entry["input"] == "commits":
+            if args.role == "security-review":
+                # Before the gate it runs for the scan results (#371): a container its tests leave is named after the run.
+                STATE["repository"], STATE["containers"], STATE["stop_containers"] = repository, containers_before(inside), False
             prompt = review_prompt(args.role, config["skill"], args)
         elif entry["input"] == "task":
             # Before QA's gate, so that a container the gate leaves is QA's run's too, stopped or named after it.
-            STATE["repository"], STATE["containers"] = repository, containers_before()
+            STATE["repository"], STATE["containers"] = repository, containers_before(inside)
             prompt = qa_prompt(config["skill"], args)
         else:
             prompt = back_translation_prompt(repository, args.english)
