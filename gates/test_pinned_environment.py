@@ -275,12 +275,15 @@ class FieldsTest(unittest.TestCase):
 
     def test_a_folder_of_commands_is_read_for_names_keyturn_runs(self):
         folder = Path(tempfile.mkdtemp())
-        for name in ("tool", "Git", "python3.12"):
+        for name in ("tool", "Git", "python3.12", "git-lfs", "ssh"):
             (folder / name).write_text("")
         problems = environment.reserved_files_problems("tool 1.0", folder)
-        self.assertEqual(len(problems), 2, problems)
+        self.assertEqual(len(problems), 4, problems)
         self.assertTrue(problems[0].startswith("tool 1.0: its folder of commands holds Git"))
         self.assertEqual(environment.reserved_files_problems("tool 1.0", folder / "missing"), [])
+        (folder / "a-file").write_text("")
+        unreadable = environment.reserved_files_problems("tool 1.0", folder / "a-file")
+        self.assertTrue(unreadable and "cannot be listed" in unreadable[0], unreadable)  # never put on PATH unread
 
     def test_bad_pins_are_named(self):
         cases = {
