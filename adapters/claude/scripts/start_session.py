@@ -68,6 +68,8 @@ MESSAGES: dict[str, dict[str, str]] = {
                      "send files out. You can decline it first, and allow it only when a download fails.",
         "declined_hosts": "you declined {hosts}: a download from one of them fails. To allow one, start again with "
                           "--ask-again, and answer y for it",
+        "managed_unread": "a managed settings source cannot be read, so the sandbox's settings are not fully checked: "
+                          "{sources}",
         "browser_question": "Start the browser server for QA's tests with {package} {version} (integrity {integrity}), "
                             "the version the {profile} part's lock file names? It is downloaded from the registry and "
                             "runs outside the agents' sandbox, in a sandbox of its own that keeps it from your files and "
@@ -133,6 +135,8 @@ MESSAGES: dict[str, dict[str, str]] = {
                      "まず断って、ダウンロードに失敗したときだけ許すこともできます。",
         "declined_hosts": "{hosts} は断ってあります。そこからのダウンロードは失敗します。許すには、--ask-again を付けて"
                           "始め直し、そのホストに y と答えてください",
+        "managed_unread": "管理設定の置き場所のうち読めないものがあるので、サンドボックスの設定は確かめきれていません: "
+                          "{sources}",
         "browser_question": "QA のテストのブラウザのサーバーを、{profile} の部分のロックファイルにある {package} {version}"
                             "（integrity {integrity}）で起動しますか？ レジストリからダウンロードし、エージェントの sandbox "
                             "の外で、あなたのファイルとインターネットに届かない専用の sandbox の中で動かします。ただし、この Mac の中の"
@@ -497,6 +501,9 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         root = check_settings.project_root()
+        _, unread, _ = check_settings.managed_settings(Path.home())  # said before a stop too: it may be the cause
+        if unread:
+            notice(say("managed_unread", sources="; ".join(unread)))
         settings_path, settings, sandbox_path, sandbox, key = prepare(root, args.ask_again)
         declined = check_settings.declined_hosts(root, Path.home())
         if declined:
