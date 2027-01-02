@@ -105,7 +105,7 @@ Before committing, check that:
 - every tool under "Tool rules" has its kind in "Tool kind", and is a toolchain tool, a gate scanner that is not in the project's dependencies, a profile tool or other tool that the design lists with that kind and a passing check, or, for a project's own profile, a profile tool recorded in the project's ADR with its sources and its supply-chain check;
 - every file under "Tool rules" exists, and contains every rule its row names;
 - no file under "Tool rules", and not `conventions.md`, is in the design's "Areas the work may change" or "QA's tests", directly or through a glob. If one is, stop and report it to the architect: the developer or QA could change it;
-- every profile tool the design lists is installed at the design's version, when the profile says `conventions` installs them;
+- every profile tool the design lists is installed at the design's version, when the profile says `conventions` installs them; for a project's own profile, every tool in its `tools` is in the profile's ADR, each configuration file it reads is in `protected`, and it is listed as not probed until keyturn #135;
 - no exclusion skips QA's test folders, and every `.gitignore` entry the profile names, and every folder of the design's "Files it writes when it runs" inside the part's folder, is there, and no entry ignores source code or QA's tests;
 - each tool that is installed loads its config without errors. Run it once on the project; for a tool that is not installed, say so in your report. Report any code that already breaks a rule, with its location, for the developer to fix;
 - every checklist item has a reason no tool can check it, and every limit chosen without a profile is under "Assumed defaults".
@@ -122,6 +122,8 @@ A change comes from the developer (in the handoff notes), the reviewer, or the a
 2. Write an ADR in `keyturn/internal/adr/` from `templates/internal/adr.md`: the rule, the options considered, and why the change keeps the code readable and safe. For a suppression, name the file, the rule, and why the code cannot meet it. If the change touches anything in "Guardrails" 2 (dependencies, external services, authentication, authorization, data handling, deleting data), set "Needs client agreement" to yes; nothing that depends on it starts before the client agrees.
 3. Change the tool configs, the `.gitignore` files (step 4, "What Git ignores", for example for a folder the design's "Files it writes when it runs" now names), and `conventions.md` as the ADR says. Never change or reuse a checklist ID; mark a removed check "(removed)" with its ADR. Add a row under "Changes".
 4. Check as in step 6, and commit the ADR, `conventions.md`, the configs, and the `.gitignore` files together.
+
+For a part whose profile is the project's own, a change to a check's tool (another tool, or another version) is chosen and recorded as `references/choosing-the-tool-for-each-check.md` says, in the profile's ADR, with its `protected` entries and its `not probed` line; a new pin or host is a first run again (`references/pinning-the-environment.md`). It happens only before `implement` starts.
 
 ## When inputs are missing
 

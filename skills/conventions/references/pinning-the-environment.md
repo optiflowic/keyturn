@@ -10,7 +10,7 @@ A project's own profile pins the runtimes and tools the gate and the agents run 
 
 ## Which run this is
 
-Read each such part's profile at `HEAD`. This is the **second run** when its `environment` accounts for the runtime and the package manager the design's "Stack" names (a package manager the runtime's archive brings is among that archive's `commands`, and one the lock file holds is in `locked`; either counts), at the versions its "Runtime" line names (or, when the design names none, the ones this project's ADR records for them), and its `hosts` names every host the part's tools reach (the package sources among them). Otherwise it is the **first run**. An existing project whose pins already fit is always in the second run.
+Read each such part's profile at `HEAD`. This is the **second run** when its `environment` accounts for the runtime and the package manager the design's "Stack" names (a package manager the runtime's archive brings is among that archive's `commands`, and one the lock file holds is in `locked`; either counts), at the versions its "Runtime" line names (or, when the design names none, the ones this project's ADR records for them), its `environment` pins every check tool with an official archive that `references/choosing-the-tool-for-each-check.md` chose (or leaves it to a person, in `installed`), and its `hosts` names every host the part's tools reach (the package sources among them). Otherwise it is the **first run**. An existing project whose pins already fit is always in the second run.
 
 ## The first run
 
