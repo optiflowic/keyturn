@@ -27,7 +27,7 @@ gives its commands, and the settings files Claude Code reads.
 - When it passes, it also prints the profiles' hosts the maintainer declined, with how to allow one
   (`sandbox hosts declined: ...`), and the browser server the session has, or why it has none, against the version the
   parts' lock files name (`browser server: ...`, ADR 0135), and whether what the project profiles pin and the hosts
-  they name are answered and installed (`environment: ready`, `none (...)`, or `pending (...)`, ADR 0150), for `deliver`.
+  they name are answered and installed, and each pinned command is the one this session finds first (`environment: ready`, `none (...)`, or `pending (...)`, ADR 0150), for `deliver`.
 
 It never opens a credential file, and never asks for one to be read: a missing rule would let the read succeed and
 show the value (the maintainer's decision on #258).

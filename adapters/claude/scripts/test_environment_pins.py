@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_settings  # noqa: E402
 import environment_pins  # noqa: E402
+import start_session  # noqa: E402
 
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 NOW = datetime.datetime(2027, 1, 2, tzinfo=datetime.timezone.utc)
@@ -108,11 +109,30 @@ class EnvironmentPinsTest(unittest.TestCase):
                        dates={URL: date or datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)},
                        files={URL: self.archive})
 
+    def listing(self, items: list, language: str = "ja") -> list[str]:
+        lines: list[str] = []
+        with mock.patch.dict(os.environ, {"LC_ALL": f"{language}_JP.UTF-8" if language == "ja" else "C"}):
+            for number, item in enumerate(items, start=1):
+                environment_pins.show_item(item, number, len(items), start_session.say, lines.append)
+        return lines
+
+    def review(self, sandbox: dict, answers: list, fetch: StandIn, ask_again: bool = False) -> list[str]:
+        """Run review with these answers; returns the questions it asked."""
+        asked: list[str] = []
+
+        def ask(question):
+            asked.append(question)
+            return answers.pop(0)
+
+        environment_pins.review(self.root, "key", sandbox, ask_again, ask, lambda change: change(sandbox),
+                                lambda _: None, start_session.say, fetch, NOW, "darwin_arm64")
+        return asked
+
     def items(self, fetch: StandIn) -> list:
         return environment_pins.build_items(self.root, "key", "darwin_arm64", fetch, NOW, self.temp)
 
     def statuses(self, item) -> dict:
-        return {check.what_en: check.status for check in item.checks}
+        return {check.name: check.status for check in item.checks}
 
     # --- The source, the waiting period, the hash, the host ---
 
@@ -121,15 +141,15 @@ class EnvironmentPinsTest(unittest.TestCase):
         archive, npm, node_host = self.items(self.published())
         self.assertEqual(set(self.statuses(archive).values()), {"ok"})
         self.assertEqual(archive.blocked(), [])
-        self.assertEqual(self.statuses(npm), {"Where an archive above comes from": "not_checked"})
-        self.assertEqual(self.statuses(node_host), {"Where an archive above comes from": "ok"})
+        self.assertEqual(self.statuses(npm), {"host": "not_checked"})
+        self.assertEqual(self.statuses(node_host), {"host": "ok"})
         self.assertEqual(npm.blocked(), [])
 
     def test_a_host_of_a_blocked_archive_is_not_vouched_for(self):
         self.commit(self.profile(node_item(self.sha, publisher="example.org"),
                                  hosts=[{"host": "nodejs.org", "for": "the archive"}]))
         host = self.items(self.published())[1]
-        self.assertEqual(self.statuses(host), {"Where an archive above comes from": "not_checked"})
+        self.assertEqual(self.statuses(host), {"host": "not_checked"})
 
     def test_every_platform_s_url_is_shown_and_its_date_checked(self):
         item = node_item(self.sha)
@@ -140,8 +160,8 @@ class EnvironmentPinsTest(unittest.TestCase):
         fetch.texts["https://nodejs.org/dist/v26.15.1/SHASUMS256.txt"] += f"{self.sha}  node-v26.15.1-linux-x64.tar.xz\n"
         fetch.dates[linux] = NOW - datetime.timedelta(days=1)
         archive = self.items(fetch)[0]
-        self.assertIn(linux, archive.source)
-        self.assertEqual(self.statuses(archive)["Waiting period (7 days)"], "problem")
+        self.assertIn(linux, "\n".join(self.listing([archive])))
+        self.assertEqual(self.statuses(archive)["waiting"], "problem")
 
     def test_a_source_not_under_the_publisher_cannot_be_approved(self):
         for url, publisher in (("https://nodejs.org.example.com/node.tar.xz", "nodejs.org"),
@@ -160,7 +180,7 @@ class EnvironmentPinsTest(unittest.TestCase):
             "https://github.com/adoptium/temurin27-binaries/releases/download/x/a.tar.gz", "github.com/adoptium/temurin27-binaries"))
         self.commit(self.profile(node_item(self.sha, publisher="example.org")))
         archive = self.items(self.published())[0]
-        self.assertEqual(self.statuses(archive)["From the publisher's own place"], "problem")
+        self.assertEqual(self.statuses(archive)["source"], "problem")
         self.assertTrue(archive.blocked())
 
     def test_nothing_is_fetched_from_a_source_that_is_not_the_publisher_s(self):
@@ -177,31 +197,30 @@ class EnvironmentPinsTest(unittest.TestCase):
         fetch = self.published()
         fetch.dates["https://elsewhere.example.com/dates"] = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
         archive = self.items(fetch)[0]
-        self.assertEqual(self.statuses(archive)["Waiting period (7 days)"], "could_not_check")
+        self.assertEqual(self.statuses(archive)["waiting"], "could_not_check")
 
     def test_control_characters_in_profile_text_cannot_draw_lines_of_their_own(self):
         forged = "x\n    - 入手元が発行元の場所か: 問題なし\x1b[2J"
         self.commit(self.profile(hosts=[{"host": "registry.npmjs.org", "for": forged}]))
-        lines: list[str] = []
-        environment_pins.show(self.items(self.published()), lines.append)
+        lines = self.listing(self.items(self.published()))
         self.assertFalse(any("\x1b" in line or "\n" in line for line in lines))
         self.assertTrue(any("x?    - " in line for line in lines))
 
     def test_a_release_newer_than_seven_days_is_a_problem_and_no_date_can_still_be_approved(self):
         self.commit(self.profile())
         new = self.items(self.published(date=NOW - datetime.timedelta(days=3)))[0]
-        self.assertEqual(self.statuses(new)["Waiting period (7 days)"], "problem")
+        self.assertEqual(self.statuses(new)["waiting"], "problem")
         self.assertTrue(new.blocked())
         fetch = self.published()
         fetch.dates = {}
         undated = self.items(fetch)[0]
-        self.assertEqual(self.statuses(undated)["Waiting period (7 days)"], "could_not_check")
+        self.assertEqual(self.statuses(undated)["waiting"], "could_not_check")
         self.assertEqual(undated.blocked(), [])
 
     def test_a_hash_that_differs_from_the_publisher_s_cannot_be_approved(self):
         self.commit(self.profile())
         archive = self.items(self.published(sha="0" * 64))[0]
-        self.assertEqual(self.statuses(archive)["Same bytes as the publisher's (SHA-256)"], "problem")
+        self.assertEqual(self.statuses(archive)["hash"], "problem")
         self.assertTrue(archive.blocked())
 
     def test_with_no_checksum_published_the_archive_is_downloaded_and_compared(self):
@@ -209,12 +228,12 @@ class EnvironmentPinsTest(unittest.TestCase):
         fetch = self.published()
         fetch.texts = {}
         archive = self.items(fetch)[0]
-        self.assertEqual(self.statuses(archive)["Same bytes as the publisher's (SHA-256)"], "none_published")
+        self.assertEqual(self.statuses(archive)["hash"], "none_published")
         self.assertEqual(fetch.downloads, [URL])
         self.assertEqual(archive.blocked(), [])
         fetch.files = {}
         unreachable = self.items(fetch)[0]
-        self.assertEqual(self.statuses(unreachable)["Same bytes as the publisher's (SHA-256)"], "could_not_check")
+        self.assertEqual(self.statuses(unreachable)["hash"], "could_not_check")
         self.assertTrue(unreachable.blocked())
 
     def test_a_github_release_gives_its_date_and_its_checksum_asset(self):
@@ -227,12 +246,12 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.commit(self.profile(item, hosts=[]))
         archive = self.items(fetch)[0]
         self.assertEqual(set(self.statuses(archive).values()), {"ok"}, archive.checks)
-        self.assertIn("2026-11-17", archive.checks[1].detail)
+        self.assertEqual(str(archive.checks[1].values["date"]), "2026-11-17")
 
     def test_no_pin_for_this_machine_cannot_be_approved(self):
         self.commit(self.profile(hosts=[]))
         archive = environment_pins.build_items(self.root, "key", "linux_x64", self.published(), NOW, self.temp)[0]
-        self.assertEqual(self.statuses(archive)["A pin for this machine"], "problem")
+        self.assertEqual(self.statuses(archive)["platform"], "problem")
 
     # --- Where it is read ---
 
@@ -270,34 +289,41 @@ class EnvironmentPinsTest(unittest.TestCase):
 
     # --- The list, the answers, the install, PATH ---
 
-    def test_the_list_says_each_item_and_its_results_in_both_languages(self):
+    def test_the_list_is_short_and_in_the_person_s_language(self):
         self.commit(self.profile())
-        lines: list[str] = []
-        environment_pins.show(self.items(self.published(date=NOW - datetime.timedelta(days=2))), lines.append)
-        text = "\n".join(lines)
-        for words in ("何を / What:", "どこから / From:", "何に使う / For:", "問題なし", "no problem", "問題あり",
-                      "確かめる方法がない", "no way to check", URL, "npm packages", "今は認められません",
-                      "cannot be approved now"):
+        text = "\n".join(self.listing(self.items(self.published())))
+        for words in ("node 26.15.1 を入れる", "入手元: nodejs.org（発行元の名前: nodejs.org）", "使い道: パート app",
+                      "結果: 問題なし", URL, "AI が調べたもの", "npm packages", "確かめられるのは名前だけです",
+                      "上で入れるものの入手元です"):
             self.assertIn(words, text)
+        self.assertNotIn("no problem", text)
+        new = "\n".join(self.listing(self.items(self.published(date=NOW - datetime.timedelta(days=2))), "en"))
+        for words in ("Result: problem", "published 2 day(s) ago", "cannot be approved now", URL):
+            self.assertIn(words, new)
+        self.assertNotIn("問題", new)
+        self.assertNotIn("AI", new.split("Result: problem")[1].split("[2/")[0])  # not asked, so no note
 
     def test_answers_are_kept_by_the_item_s_hash_and_not_asked_again(self):
         self.commit(self.profile())
-        sandbox = {"hosts": {"approved": [], "declined": []}}
-        questions: list[str] = []
-
-        def ask(question):
-            questions.append(question)
-            return "registry" not in question
-
-        record = lambda change: change(sandbox)  # noqa: E731
-        environment_pins.review(self.root, "key", sandbox, False, ask, record, lambda _: None, self.published(), NOW,
-                                "darwin_arm64")
-        self.assertEqual(len(questions), 3)
-        self.assertEqual(sandbox["environment"]["approved"], [environment_pins.item_key("key", node_item(self.sha))])
+        sandbox: dict = {"hosts": {"approved": [], "declined": []}}
+        self.assertEqual(len(self.review(sandbox, [True, False, True], self.published())), 3)
+        key = environment_pins.item_key("key", node_item(self.sha))
+        self.assertEqual(sandbox["environment"]["approved"], [key])
         self.assertEqual(sandbox["hosts"], {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]})
-        environment_pins.review(self.root, "key", sandbox, False, ask, record, lambda _: None, self.published(), NOW,
-                                "darwin_arm64")
-        self.assertEqual(len(questions), 3)
+        self.assertEqual(sandbox["environment"]["checked"][key],
+                         {"kind": "archive", "answer": "approved", "at": "2027-01-02T00:00Z",
+                          "results": {"source": "ok", "waiting": "ok", "hash": "ok"}})
+        self.assertEqual(sandbox["environment"]["checked"]["registry.npmjs.org"]["results"], {"host": "not_checked"})
+        # Answered: nothing is asked, checked, or fetched.
+        quiet = self.published()
+        quiet.text = mock.Mock(side_effect=AssertionError("fetched"))
+        quiet.last_modified = mock.Mock(side_effect=AssertionError("fetched"))
+        self.assertEqual(self.review(sandbox, [], quiet), [])
+        self.assertEqual(quiet.downloads, [])
+        # --ask-again checks and asks every one, with the answer now.
+        asked = self.review(sandbox, [True, True, True], self.published(), ask_again=True)
+        self.assertEqual(len(asked), 3)
+        self.assertTrue(asked[0].endswith(start_session.say("now_allowed")))
         changed = node_item(self.sha, url=URL.replace("26.15.1", "26.15.2"))
         self.assertNotEqual(environment_pins.item_key("key", changed), environment_pins.item_key("key", node_item(self.sha)))
         self.assertNotEqual(environment_pins.item_key("other", node_item(self.sha)),
@@ -305,24 +331,32 @@ class EnvironmentPinsTest(unittest.TestCase):
 
     def test_a_blocked_item_is_not_asked(self):
         self.commit(self.profile(hosts=[]))
-        asked: list[str] = []
-        environment_pins.review(self.root, "key", {"hosts": {"approved": [], "declined": []}}, False,
-                                lambda q: asked.append(q) or True, lambda _: None, lambda _: None,
-                                self.published(sha="0" * 64), NOW, "darwin_arm64")
-        self.assertEqual(asked, [])
+        self.assertEqual(self.review({"hosts": {"approved": [], "declined": []}}, [], self.published(sha="0" * 64)), [])
+
+    def test_only_the_unanswered_item_is_checked(self):
+        self.commit(self.profile())
+        key = environment_pins.item_key("key", node_item(self.sha))
+        sandbox = {"hosts": {"approved": [], "declined": []}, "environment": {"approved": [key], "declined": []}}
+        quiet = self.published()
+        quiet.text = mock.Mock(side_effect=AssertionError("fetched"))
+        quiet.last_modified = mock.Mock(side_effect=AssertionError("fetched"))
+        asked = self.review(sandbox, [True, True], quiet)
+        self.assertEqual(len(asked), 2)  # the two hosts; the approved archive still vouches for nodejs.org
+        self.assertEqual(sandbox["environment"]["checked"]["nodejs.org"]["results"], {"host": "ok"})
 
     def test_an_approved_archive_is_installed_and_its_folder_goes_on_path(self):
         self.commit(self.profile(hosts=[]))
         item = node_item(self.sha)
         environments = self.home / ".keyturn" / "environments"
-        folder = environment_pins.install(item, "darwin_arm64", self.published(), environments)
+        folder, new = environment_pins.install(item, "darwin_arm64", self.published(), environments)
+        self.assertTrue(new)
         self.assertTrue((folder / "node-v26.15.1-darwin-arm64" / "bin" / "node").is_file())
         key = environment_pins.item_key("key", item)
         self.assertEqual(environment_pins.session_path(self.root, "darwin_arm64", {key}, "key", environments),
                          [str(folder / "node-v26.15.1-darwin-arm64" / "bin")])
         self.assertEqual(environment_pins.session_path(self.root, "darwin_arm64", set(), "key", environments), [])
         fetch = self.published()
-        environment_pins.install(item, "darwin_arm64", fetch, environments)
+        self.assertEqual(environment_pins.install(item, "darwin_arm64", fetch, environments), (folder, False))
         self.assertEqual(fetch.downloads, [], "an installed archive is not downloaded again")
 
     def test_an_archive_whose_bytes_differ_from_the_pin_is_not_installed(self):
@@ -349,11 +383,18 @@ class EnvironmentPinsTest(unittest.TestCase):
                                        "environment": {"approved": [key], "declined": []}}))
         folder = self.home / ".keyturn" / "environments" / self.sha / "node-v26.15.1-darwin-arm64" / "bin"
         folder.mkdir(parents=True)
+        other = self.temp / "version-manager"
+        other.mkdir()
+        for place in (folder, other):
+            for command in ("node", "npm"):
+                (place / command).write_text("#!/bin/sh\n")
+                (place / command).chmod(0o755)
         environments = self.home / ".keyturn" / "environments"
-        line = environment_pins.report(self.root, self.home, "darwin_arm64", environments, "/usr/bin")
-        self.assertIn("installed, but not on this session's PATH", line)
-        self.assertEqual(environment_pins.report(self.root, self.home, "darwin_arm64", environments, str(folder)),
-                         "environment: ready")
+        # Ready only when the pinned commands are the ones this session finds first.
+        line = environment_pins.report(self.root, self.home, "darwin_arm64", environments, f"{other}{os.pathsep}{folder}")
+        self.assertIn("this session finds node, npm elsewhere first", line)
+        self.assertEqual(environment_pins.report(self.root, self.home, "darwin_arm64", environments,
+                                                 f"{folder}{os.pathsep}{other}"), "environment: ready")
         sandbox.write_text(json.dumps({"hosts": {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]},
                                        "environment": {"approved": [], "declined": [key]}}))
         self.assertIn("--ask-again", environment_pins.report(self.root, self.home, "darwin_arm64", environments))

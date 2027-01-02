@@ -125,6 +125,32 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cannot_check": "the settings cannot be checked: {error}",
         "settings_option": "--settings is the script's own: leave it out of the options after --",
         "started": "the sandbox's settings are in {path}",
+        "pins_checking": "checking {what}...",
+        "pins_header": "{count} item(s) from the project's profiles need your answer. Each is asked in turn; one with a "
+                       "problem is shown, not asked.",
+        "pins_archive": "[{number}/{count}] install {name} {version} (commands: {commands})",
+        "pins_from": "  From: {hosts} (publisher: {publisher})",
+        "pins_for_archive": "  For: part {profile}'s checks, and the agents' commands",
+        "pins_host": "[{number}/{count}] connections to {host}",
+        "pins_for_host": "  For: {purpose} (part {profile}'s tools)",
+        "pins_result_ok": "  Result: no problem",
+        "pins_result_partly": "  Result: not everything could be checked",
+        "pins_result_problem": "  Result: problem. It cannot be approved now: start again later, or send the task back to "
+                               "conventions",
+        "pins_host_vouched": "  Result: no problem (an archive above comes from it)",
+        "pins_host_name_only": "  Only the name can be checked: decide by what it is for",
+        "pins_urls": "  URLs:",
+        "pins_publisher_note": "  The publisher's name was looked up by an AI: if you do not recognize it, answer n",
+        "pins_source_outside": "a URL is not under the publisher {publisher}",
+        "pins_waiting_new": "published {days} day(s) ago ({date}), less than 7 days",
+        "pins_waiting_unknown": "the release date could not be found",
+        "pins_hash_wrong": "the contents do not match what the publisher publishes ({platforms})",
+        "pins_hash_unreachable": "it could not be downloaded, so the contents were not checked ({platforms})",
+        "pins_hash_none_published": "the publisher publishes no checksum: the contents were only compared with what was "
+                                    "downloaded ({platforms})",
+        "pins_platform_missing": "nothing is pinned for this machine ({platform})",
+        "pins_question_archive": "Install it?",
+        "pins_question_host": "Allow connections to it?",
         "pins_conflict": "the project's profiles pin the same command twice ({error}): the session does not start",
         "pin_installed": "{name} {version} is installed in {folder}",
         "pin_failed": "{name} {version} could not be installed ({error}): the checks that need it stop; start again to "
@@ -197,6 +223,31 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cannot_check": "設定を確かめられません（詳しくは英語で）: {error}",
         "settings_option": "--settings はこのスクリプトが付けます。-- の後のオプションから外してください",
         "started": "sandbox の設定は {path} にあります",
+        "pins_checking": "{what} を確かめています…",
+        "pins_header": "プロジェクトのプロファイルに、答えの要るものが {count} 件あります。1 件ずつ聞きます。問題のあるものは"
+                       "見せるだけで、聞きません。",
+        "pins_archive": "[{number}/{count}] {name} {version} を入れる（コマンド: {commands}）",
+        "pins_from": "  入手元: {hosts}（発行元の名前: {publisher}）",
+        "pins_for_archive": "  使い道: パート {profile} の検査と、エージェントのコマンド",
+        "pins_host": "[{number}/{count}] {host} への接続",
+        "pins_for_host": "  使い道: {purpose}（パート {profile} の道具）",
+        "pins_result_ok": "  結果: 問題なし",
+        "pins_result_partly": "  結果: 確かめきれなかったところがあります",
+        "pins_result_problem": "  結果: 問題あり。今は認められません。時間をおいて始め直すか、タスクを conventions に戻して"
+                               "ください",
+        "pins_host_vouched": "  結果: 問題なし（上で入れるものの入手元です）",
+        "pins_host_name_only": "  確かめられるのは名前だけです。何に使うかを見て決めてください",
+        "pins_urls": "  URL:",
+        "pins_publisher_note": "  発行元の名前は AI が調べたものです。心当たりがなければ n と答えてください",
+        "pins_source_outside": "URL が、発行元 {publisher} の場所にありません",
+        "pins_waiting_new": "公開から {days} 日です（{date}）。7 日たっていません",
+        "pins_waiting_unknown": "公開日が分かりませんでした",
+        "pins_hash_wrong": "中身が、発行元の出している値と合いません（{platforms}）",
+        "pins_hash_unreachable": "ダウンロードできず、中身を確かめられませんでした（{platforms}）",
+        "pins_hash_none_published": "発行元が値を出していないので、ダウンロードしたものと比べただけです（{platforms}）",
+        "pins_platform_missing": "このマシン用（{platform}）の指定がありません",
+        "pins_question_archive": "入れてよいですか？",
+        "pins_question_host": "接続を許しますか？",
         "pins_conflict": "プロジェクトのプロファイルが、同じコマンドを 2 回固定しています（詳しくは英語で: {error}）。始めません",
         "pin_installed": "{name} {version} を {folder} に入れました",
         "pin_failed": "{name} {version} を入れられませんでした（詳しくは英語で: {error}）。それを使う検査は止まります。"
@@ -351,7 +402,7 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
     if environment_pins.pinned_items(root) or listed:
         try:
             environment_pins.review(root, check_settings.project_key(root), sandbox, ask_again, ask, record,
-                                    lambda line: print(line, file=sys.stderr))
+                                    lambda line: print(line, file=sys.stderr), say)
         except ValueError as error:
             raise Stop(say("pins_conflict", error=error)) from None
         except environment_pins.DamagedAnswers as error:
@@ -450,11 +501,12 @@ def install_pins(root: Path, sandbox: dict) -> list[str]:
         if environment_pins.item_key(project, item) not in approved or platform_id not in item["platforms"]:
             continue
         try:
-            folder = environment_pins.install(item, platform_id, environment_pins.Fetcher())
+            folder, new = environment_pins.install(item, platform_id, environment_pins.Fetcher())
         except (OSError, environment_pins.pinned_environment.UnpackError) as error:
             notice(say("pin_failed", name=item["name"], version=item["version"], error=error))
             continue
-        notice(say("pin_installed", name=item["name"], version=item["version"], folder=folder))
+        if new:
+            notice(say("pin_installed", name=item["name"], version=item["version"], folder=folder))
     return environment_pins.session_path(root, platform_id, approved, project)
 
 
@@ -562,8 +614,11 @@ def main(argv: list[str]) -> int:
         for number in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, stop_and_exit)
         folders = install_pins(root, sandbox)
-        if folders:  # first on PATH for claude and the agents' commands, which inherit it (ADR 0150)
+        if folders:  # first on PATH for claude and the agents' commands (ADR 0150)
             os.environ["PATH"] = os.pathsep.join([*folders, os.environ.get("PATH", "")])
+            # In the session's settings too: Claude Code runs each command with the settings' env over what it inherited,
+            # whatever a shell startup file (a version manager's) puts first.
+            settings.setdefault("env", {})["PATH"] = os.environ["PATH"]
         server = start_browsers(root, key, sandbox, settings, args.ask_again, started)
         try:
             write_private(settings_path, settings)
