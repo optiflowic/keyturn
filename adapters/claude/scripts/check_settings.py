@@ -236,11 +236,18 @@ def reference_commit(root: Path) -> str:
     section = state.split("\n## Commits", 1)[1].split("\n## ", 1)[0] if "\n## Commits" in state else ""
     listed = [found.group(1) for line in section.splitlines() if (found := STATE_COMMIT_RE.match(line.strip()))
               and found.group(2) == "conventions"]
-    for sha in reversed(listed):
-        full = git_ok(root, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
-        if full and subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", full, head],
-                                   capture_output=True).returncode == 0:
-            return full
+    def ancestor(older: str, newer: str) -> bool:
+        return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", older, newer],
+                              capture_output=True).returncode == 0
+
+    found = [full for sha in listed if (full := git_ok(root, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"))
+             and ancestor(full, head)]
+    newest = None
+    for full in found:  # by ancestry, not by the list's order
+        if newest is None or ancestor(newest, full):
+            newest = full
+    if newest:
+        return newest
     default = (git_ok(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "main")
     return git_ok(root, "merge-base", head, default) or head
 

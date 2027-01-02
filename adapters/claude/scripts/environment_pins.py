@@ -47,7 +47,14 @@ WORDS = {
     "none_published": ("発行元が値を出していない", "the publisher publishes none"),
     "not_checked": ("確かめる方法がない", "no way to check"),
 }
-BLOCKING = {"problem"}  # in every check; and in the source and the hash, also could_not_check (ADR 0150)
+BLOCKING = {"problem"}  # in every check; in a required one (the source, the hash), also could_not_check (ADR 0150)
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def plain(text: str) -> str:
+    """Profile text as it is shown: a control character (a new line, an escape sequence) is shown as `?`, so that what an
+    agent wrote cannot draw a line or a result of its own in the list."""
+    return CONTROL.sub("?", text)
 
 
 @dataclass
@@ -56,6 +63,7 @@ class Check:
     what_en: str
     status: str
     detail: str = ""
+    required: bool = False  # "could not check" blocks it too (ADR 0150: the source and the hash)
 
 
 @dataclass
@@ -73,14 +81,18 @@ class Item:
 
     def blocked(self) -> list[Check]:
         return [check for check in self.checks if check.status in BLOCKING
-                or (check.status == "could_not_check" and check.what_en in ("Source", "Hash"))]
+                or (check.status == "could_not_check" and check.required)]
 
 
 # --- Fetching (curl, as the gate downloads: HTTPS only, no configuration file of the person's) ------------------------
 
 
 class Fetcher:
-    """What the checks read from the network. Tests replace it."""
+    """What the checks read from the network. Tests replace it. A text is fetched once per run (GitHub's API allows few
+    requests without a token)."""
+
+    def __init__(self) -> None:
+        self.cache: dict[str, str | None] = {}
 
     def _curl(self, args: list[str]) -> subprocess.CompletedProcess:
         curl = shutil.which("curl")
@@ -91,11 +103,14 @@ class Fetcher:
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=DOWNLOAD_TIMEOUT + 30)
 
     def text(self, url: str) -> str | None:
-        try:
-            result = self._curl(["--max-time", "60", "--", url])
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        return result.stdout.decode("utf-8", errors="replace") if result.returncode == 0 else None
+        if url not in self.cache:
+            try:
+                result = self._curl(["--max-time", "60", "--max-filesize", str(1 << 20), "--", url])
+            except (OSError, subprocess.TimeoutExpired):
+                result = None
+            self.cache[url] = (result.stdout.decode("utf-8", errors="replace")
+                               if result is not None and result.returncode == 0 else None)
+        return self.cache[url]
 
     def last_modified(self, url: str) -> datetime.datetime | None:
         try:
@@ -113,7 +128,8 @@ class Fetcher:
 
     def download(self, url: str, destination: Path) -> bool:
         try:
-            result = self._curl(["--max-time", str(DOWNLOAD_TIMEOUT), "--output", str(destination), "--", url])
+            result = self._curl(["--max-time", str(DOWNLOAD_TIMEOUT), "--max-filesize", str(pinned_environment.MAX_BYTES),
+                                 "--output", str(destination), "--", url])
         except (OSError, subprocess.TimeoutExpired):
             return False
         return result.returncode == 0
@@ -132,9 +148,10 @@ def parse_iso(value: object) -> datetime.datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=datetime.timezone.utc)
 
 
 # --- The checks ----------------------------------------------------------------------------------------------------
@@ -176,6 +193,8 @@ def release_date(item: dict, url: str, fetch: Fetcher) -> tuple[datetime.datetim
         if date:
             return date, "GitHub release"
     where = item.get("release_data") or url
+    if not under_publisher(where, item["publisher"]):
+        return None, ""  # ADR 0150: release data only from under the publisher
     date = fetch.last_modified(where)
     return date, ("Last-Modified of " + where) if date else ""
 
@@ -236,6 +255,10 @@ def published_checksum(url: str, fetch: Fetcher) -> str | None:
 def check_hash(item: dict, fetch: Fetcher, work: Path) -> Check:
     """Every platform's pin against the publisher's checksum; with none published, against the archive downloaded."""
     what = ("ハッシュが公式の値と合うか", "Hash")
+
+    def result(status: str, detail: str) -> Check:
+        return Check(*what, status, detail, required=True)
+
     published, downloaded, wrong, unreachable = [], [], [], []
     for platform_id, pin in sorted(item["platforms"].items()):
         official = published_checksum(pin["url"], fetch)
@@ -250,13 +273,13 @@ def check_hash(item: dict, fetch: Fetcher, work: Path) -> Check:
         target.unlink(missing_ok=True)
         (downloaded if actual == pin["sha256"] else wrong).append(platform_id)
     if wrong:
-        return Check(*what, "problem", f"does not match for {', '.join(wrong)}")
+        return result("problem", f"does not match for {', '.join(wrong)}")
     if unreachable:
-        return Check(*what, "could_not_check", f"could not download {', '.join(unreachable)}")
+        return result("could_not_check", f"could not download {', '.join(unreachable)}")
     if downloaded:
-        return Check(*what, "none_published", "the publisher publishes no checksum for "
+        return result("none_published", "the publisher publishes no checksum for "
                      f"{', '.join(downloaded)}: the pin only matches what was downloaded")
-    return Check(*what, "ok", f"matches the publisher's checksum for {', '.join(published)}")
+    return result("ok", f"matches the publisher's checksum for {', '.join(published)}")
 
 
 def item_key(project: str, item: dict) -> str:
@@ -288,7 +311,7 @@ def pinned_items(root: Path) -> list[tuple[str, dict]]:
         value = data.get("environment")
         if value is None or pinned_environment.environment_problems(f"profile {name}", value):
             continue
-        found += [(name, item) for item in value["archives"] if (name, item) not in found]
+        found += [(name, item) for item in value["archives"] if item not in [known for _, known in found]]
     return found
 
 
@@ -328,8 +351,9 @@ def build_items(root: Path, project: str, platform_id: str, fetch: Fetcher, now:
         commands = ", ".join(item["commands"])
         source_ok = all(under_publisher(p["url"], item["publisher"]) for p in item["platforms"].values())
         checks = [Check("入手元が発行元の場所か", "Source is the publisher's", "ok" if source_ok else "problem",
-                        f"publisher {item['publisher']}"),
-                  check_waiting(item, url, fetch, now), check_hash(item, fetch, work)]
+                        f"publisher {item['publisher']}", required=True)]
+        if source_ok:  # nothing is fetched from a source that is not the publisher's
+            checks += [check_waiting(item, url, fetch, now), check_hash(item, fetch, work)]
         if pin is None:
             checks.append(Check("このマシンの版があるか", "A pin for this machine", "problem", f"none for {platform_id}"))
         items.append(Item("archive", item_key(project, item), f"{item['name']} {item['version']}",
@@ -355,18 +379,18 @@ def show(items: list[Item], write: Callable[[str], None]) -> None:
     write(f"{len(items)} item(s) need your approval. You are asked about each one.")
     for number, item in enumerate(items, start=1):
         write("")
-        write(f"[{number}/{len(items)}] {item.title}")
-        write(f"  何を / What:       {item.what_ja}")
-        write(f"                     {item.what_en}")
-        write(f"  どこから / From:   {item.source}")
-        write(f"  何に使う / For:    {item.for_ja}")
-        write(f"                     {item.for_en}")
+        write(plain(f"[{number}/{len(items)}] {item.title}"))
+        write(plain(f"  何を / What:       {item.what_ja}"))
+        write(plain(f"                     {item.what_en}"))
+        write(plain(f"  どこから / From:   {item.source}"))
+        write(plain(f"  何に使う / For:    {item.for_ja}"))
+        write(plain(f"                     {item.for_en}"))
         write("  確かめた結果 / Checks:")
         for check in item.checks:
             ja, en = WORDS[check.status]
             detail = f" ({check.detail})" if check.detail else ""
-            write(f"    - {check.what_ja}: {ja}")
-            write(f"      {check.what_en}: {en}{detail}")
+            write(plain(f"    - {check.what_ja}: {ja}"))
+            write(plain(f"      {check.what_en}: {en}{detail}"))
         if item.blocked():
             write("  → 問題があるか、確かめられなかったので、今は認められません。時間をおいて始め直すか、タスクを "
                   "conventions に戻してください。")
@@ -409,7 +433,7 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
             continue
         question = (f"[{number}/{len(pending)}] {item.title}: 入れてよいですか / install it?" if item.kind == "archive"
                     else f"[{number}/{len(pending)}] {item.title}: 接続を許しますか / allow it?")
-        yes = ask(question)
+        yes = ask(plain(question))
         record(_answer(item, yes))
 
 
@@ -474,10 +498,14 @@ def report(root: Path, home: Path, platform_id: str | None = None) -> str:
     approved_hosts = settings.list_at(answers, ("hosts", "approved")) + settings.list_at(answers, ("hosts", "declined"))
     environments = home / ".keyturn" / "environments"
     missing = [f"host {host} is not answered" for host, _, _ in hosts if host not in approved_hosts]
+    approved = settings.list_at(answers, ("environment", "approved"))
+    project = settings.project_key(root)
     for _, item in items:
         pin = item["platforms"].get(platform_id)
         if pin is None:
             missing.append(f"{item['name']} {item['version']} has no pin for {platform_id}")
+        elif item_key(project, item) not in approved:
+            missing.append(f"{item['name']} {item['version']} is not approved")
         elif not (environments / pin["sha256"]).is_dir():
             missing.append(f"{item['name']} {item['version']} is not installed")
     if missing:

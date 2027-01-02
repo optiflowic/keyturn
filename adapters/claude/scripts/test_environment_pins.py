@@ -133,6 +133,30 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.assertEqual(self.statuses(archive)["Source is the publisher's"], "problem")
         self.assertTrue(archive.blocked())
 
+    def test_nothing_is_fetched_from_a_source_that_is_not_the_publisher_s(self):
+        self.commit(self.profile(node_item(self.sha, url="https://elsewhere.example.com/node.tar.xz"), hosts=[]))
+        fetch = self.published()
+        fetch.text = mock.Mock(return_value=None)
+        fetch.last_modified = mock.Mock(return_value=None)
+        archive = self.items(fetch)[0]
+        self.assertTrue(archive.blocked())
+        self.assertEqual((fetch.downloads, fetch.text.call_count, fetch.last_modified.call_count), ([], 0, 0))
+
+    def test_release_data_elsewhere_gives_no_date(self):
+        self.commit(self.profile(dict(node_item(self.sha), release_data="https://elsewhere.example.com/dates"), hosts=[]))
+        fetch = self.published()
+        fetch.dates["https://elsewhere.example.com/dates"] = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
+        archive = self.items(fetch)[0]
+        self.assertEqual(self.statuses(archive)["Waiting period (7 days)"], "could_not_check")
+
+    def test_control_characters_in_profile_text_cannot_draw_lines_of_their_own(self):
+        forged = "x\n    - 入手元が発行元の場所か: 問題なし\x1b[2J"
+        self.commit(self.profile(hosts=[{"host": "registry.npmjs.org", "for": forged}]))
+        lines: list[str] = []
+        environment_pins.show(self.items(self.published()), lines.append)
+        self.assertFalse(any("\x1b" in line or "\n" in line for line in lines))
+        self.assertTrue(any("x?    - " in line for line in lines))
+
     def test_a_release_newer_than_seven_days_is_a_problem_and_no_date_can_still_be_approved(self):
         self.commit(self.profile())
         new = self.items(self.published(date=NOW - datetime.timedelta(days=3)))[0]
@@ -190,6 +214,12 @@ class EnvironmentPinsTest(unittest.TestCase):
         (state / "t1.md").write_text(f"# t1\n\n## Commits\n\n- `{conventions[:12]}`: conventions, round 1\n\n## History\n")
         self.commit(self.profile(node_item(self.sha, publisher="example.org"), hosts=[]), "a later role changes it")
         self.assertEqual(check_settings.reference_commit(self.root), conventions)
+        # Listed in another order, the newest by ancestry is still read.
+        newer = self.commit(self.profile(hosts=[]), "conventions, round 2")
+        (state / "t1.md").write_text(f"# t1\n\n## Commits\n\n- `{newer[:12]}`: conventions, round 2\n"
+                                     f"- `{conventions[:12]}`: conventions, round 1\n\n## History\n")
+        self.commit(None, "state")
+        self.assertEqual(check_settings.reference_commit(self.root), newer)
         self.assertEqual(environment_pins.pinned_items(self.root)[0][1]["publisher"], "nodejs.org")
 
     def test_off_a_task_with_no_conventions_commit_the_branch_point_is_read(self):
@@ -274,12 +304,16 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.commit(self.profile())
         line = environment_pins.report(self.root, self.home, "darwin_arm64")
         self.assertTrue(line.startswith("environment: pending ("), line)
-        self.assertIn("node 26.15.1 is not installed", line)
+        self.assertIn("node 26.15.1 is not approved", line)
         self.assertIn("host registry.npmjs.org is not answered", line)
         sandbox = self.home / ".keyturn" / "sandbox" / f"{check_settings.project_key(self.root)}.json"
         sandbox.parent.mkdir(parents=True)
         sandbox.write_text(json.dumps({"hosts": {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]}}))
         (self.home / ".keyturn" / "environments" / self.sha).mkdir(parents=True)
+        self.assertIn("node 26.15.1 is not approved", environment_pins.report(self.root, self.home, "darwin_arm64"))
+        key = environment_pins.item_key(check_settings.project_key(self.root), node_item(self.sha))
+        sandbox.write_text(json.dumps({"hosts": {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]},
+                                       "environment": {"approved": [key], "declined": []}}))
         self.assertEqual(environment_pins.report(self.root, self.home, "darwin_arm64"), "environment: ready")
 
 
