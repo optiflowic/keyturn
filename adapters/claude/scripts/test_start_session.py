@@ -1,5 +1,6 @@
 """Tests for start_session.py, with a temporary home and project, and `claude` stood in. No test starts Claude Code."""
 
+import hashlib
 import io
 import json
 import os
@@ -105,6 +106,48 @@ class StartSessionTest(unittest.TestCase):
         self.assertTrue(all(question.endswith("(now: declined)") for question in self.questions[1:]))
         self.assertEqual(self.sandbox_file()["hosts"], {"approved": hosts[1:], "declined": hosts[:1]})
 
+    def test_a_project_profile_s_pins_and_hosts_are_listed_asked_once_and_installed_first_on_path(self):
+        import environment_pins
+        import test_environment_pins as pins
+        archive = pins.archive_bytes()
+        sha = hashlib.sha256(archive).hexdigest()
+        item = pins.node_item(sha)
+        folder = self.root / "keyturn" / "internal" / "profiles" / "app"
+        folder.mkdir(parents=True)
+        (folder / "profile.json").write_text(json.dumps({
+            "environment": {"archives": [item], "installed": [], "locked": []},
+            "hosts": [{"host": "nodejs.org", "for": "the Node.js archive"}]}), encoding="utf-8")
+        self.commit_config([{"path": "app", "profile": "app"}])
+        fetch = pins.StandIn(texts={"https://nodejs.org/dist/v26.15.1/SHASUMS256.txt":
+                                    f"{sha}  node-v26.15.1-darwin-arm64.tar.xz\n"},
+                             dates={pins.URL: pins.NOW - pins.datetime.timedelta(days=30)}, files={pins.URL: archive})
+        self.answers = [True, True]
+        listed = io.StringIO()
+        # The installed folders are under the account's home as the system records it, as the gate finds them.
+        root = mock.patch.object(environment_pins.pinned_environment, "environments_root",
+                                 return_value=self.home / ".keyturn" / "environments")
+        root.start()
+        self.addCleanup(root.stop)
+        with mock.patch.object(environment_pins, "Fetcher", return_value=fetch), \
+                mock.patch.object(environment_pins, "platform_name", return_value="darwin_arm64"), \
+                redirect_stderr(listed):
+            settings = self.prepare()
+            self.assertEqual(len(self.questions), 2, self.questions)
+            self.assertEqual(self.questions[0], "Install it?")
+            self.assertIn("nodejs.org", settings["sandbox"]["network"]["allowedDomains"])
+            folders = start_session.install_pins(self.root, self.sandbox_file())
+        self.assertIn("[1/2] install node 26.15.1 (commands: node, npm)", listed.getvalue())
+        self.assertIn("Result: no problem", listed.getvalue())
+        installed = self.home / ".keyturn" / "environments" / sha / "node-v26.15.1-darwin-arm64" / "bin"
+        self.assertEqual(folders, [str(installed)])
+        self.assertTrue((installed / "node").is_file())
+        self.questions = []
+        with mock.patch.object(environment_pins, "Fetcher", return_value=fetch), \
+                mock.patch.object(environment_pins, "platform_name", return_value="darwin_arm64"), \
+                redirect_stderr(io.StringIO()):
+            self.prepare()
+        self.assertEqual(self.questions, [])
+
     def test_it_speaks_japanese_when_the_environment_does(self):
         for variables, expected in (({"LANG": "ja_JP.UTF-8"}, "ja"), ({"LC_ALL": "C", "LANG": "ja_JP.UTF-8"}, "en"),
                                     ({"LC_MESSAGES": "ja_JP", "LANG": "en_US.UTF-8"}, "ja"), ({"LANG": "fr_FR"}, "en"),
@@ -175,6 +218,8 @@ class StartSessionTest(unittest.TestCase):
 
     def test_the_socket_is_asked_only_with_the_task_s_decision(self):
         self.commit_config([])
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.git("switch", "-q", "-c", "task/t1")
         state = self.root / "keyturn" / "internal" / "state"
         state.mkdir(parents=True)
@@ -268,6 +313,32 @@ class StartSessionTest(unittest.TestCase):
         command = execvp.call_args.args[1]
         self.assertEqual(command[:2], ["claude", "--settings"])
         self.assertEqual(command[3:], ["--plugin-dir", "/p"])
+
+    def test_main_puts_the_pins_first_on_path_in_the_session_s_settings_and_says_only_a_new_install(self):
+        self.commit_config([])
+        pinned = self.temp / "pinned-bin"
+        pinned.mkdir()
+        with mock.patch.object(check_settings, "project_root", return_value=self.root), \
+                mock.patch.object(start_session, "install_pins", return_value=[str(pinned)]), \
+                mock.patch.object(start_session.os, "execvp") as execvp, redirect_stderr(io.StringIO()):
+            start_session.main(["--"])
+        settings = json.loads(Path(execvp.call_args.args[1][2]).read_text(encoding="utf-8"))
+        self.assertEqual(settings["env"]["PATH"].split(os.pathsep)[0], str(pinned))
+
+    def test_the_install_is_said_only_when_it_is_new(self):
+        import environment_pins
+        item = {"name": "node", "version": "26.15.1", "platforms": {"darwin_arm64": {}}}
+        sandbox = {"environment": {"approved": [environment_pins.item_key(check_settings.project_key(self.root), item)]}}
+        said = []
+        for new in (True, False):
+            err = io.StringIO()
+            with mock.patch.object(environment_pins, "pinned_items", return_value=[("app", item)]), \
+                    mock.patch.object(environment_pins, "platform_name", return_value="darwin_arm64"), \
+                    mock.patch.object(environment_pins, "install", return_value=(self.temp, new)), \
+                    mock.patch.object(environment_pins, "session_path", return_value=[]), redirect_stderr(err):
+                start_session.install_pins(self.root, sandbox)
+            said.append("is installed in" in err.getvalue())
+        self.assertEqual(said, [True, False])
 
     def test_main_says_which_managed_source_it_could_not_read(self):
         self.commit_config([])

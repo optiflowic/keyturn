@@ -221,7 +221,8 @@ class CheckSettingsTest(unittest.TestCase):
         self.write_session(data)
         self.assertTrue(any("no decision of the maintainer's" in line for line in self.sandbox_lines()))
         self.task, self.approved = "t1", True
-        code, out, err = self.run_check()
+        with mock.patch.object(check_settings, "reference_commit", return_value="HEAD"):  # a task branch, stood in
+            code, out, err = self.run_check()
         self.assertEqual(code, 0, out + err)
         self.assertIn("docker socket: open", out)
         hosts = ", ".join(data["sandbox"]["network"]["allowedDomains"])
