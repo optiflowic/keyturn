@@ -606,8 +606,8 @@ def report_notes(root: Path, home: Path) -> list[str]:
         answers = settings.read_json(home / ".keyturn" / "sandbox" / f"{settings.project_key(root)}.json") or {}
         data = project_data(root)
     except settings.CannotCheck as error:
-        return [plain(f"environment note: cannot read the approvals ({error}), so what was approved without every check "
-                      "passing is not known")]
+        return [plain(f"environment note: cannot read the approvals or the profiles ({error}), so what was approved "
+                      "without every check passing is not known")]
     checked = answers.get("environment", {}).get("checked", {}) if isinstance(answers.get("environment"), dict) else {}
     checked = checked if isinstance(checked, dict) else {}
     approved = set(settings.list_at(answers, ("environment", "approved")))
@@ -636,6 +636,8 @@ def report_notes(root: Path, home: Path) -> list[str]:
         if value is None or pinned_environment.environment_problems(f"profile {name}", value):
             continue
         for item in value["installed"]:
+            if any(f" {item['name']} {item['version']} (" in note for note in notes):
+                continue  # one note for a tool that two parts leave to a person
             notes.append(f"environment note: {item['name']} {item['version']} (profile {name}) is installed by a person: "
                          "only the version it says is checked, not where it came from or its contents")
     return [plain(note) for note in notes]

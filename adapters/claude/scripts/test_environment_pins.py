@@ -426,7 +426,7 @@ class EnvironmentPinsTest(unittest.TestCase):
         sandbox.write_text("{not json")
         notes = environment_pins.report_notes(self.root, self.home)
         self.assertEqual(len(notes), 1)
-        self.assertTrue(notes[0].startswith("environment note: cannot read the approvals ("), notes[0])
+        self.assertTrue(notes[0].startswith("environment note: cannot read the approvals or the profiles ("), notes[0])
 
     def test_the_report_line_for_deliver(self):
         self.assertTrue(environment_pins.report(self.root, self.home, "darwin_arm64").startswith("environment: none"))

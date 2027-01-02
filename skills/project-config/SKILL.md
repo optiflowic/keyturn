@@ -11,7 +11,7 @@ Create and check the project configuration, `keyturn/config.json`, so that every
 
 - **Never guess a setting.** If the configuration is missing or invalid, stop and report what is wrong. Do not fall back to a default, and do not infer a value from the conversation without asking.
 - **Ask the client, then write.** The settings are the client's choices. Ask for them in plain words, and write only what they said.
-- **Change the file only on request.** Create it when a project is set up, or change it when the client asks. Two settings have their own writers. `parts` follows the approved design's stack: `deliver` adds or changes it from the design's stack before its `conventions` step, and outside `deliver` a person asks for it. `environment` is the client's answer on the card about the development tools, which `spec` writes when it records the answer, or `project` in a project that already has code, where nothing is asked (ADR 0153 in keyturn's `docs/adr/`). Every other use is read-only.
+- **Change the file only on request.** Create it when a project is set up, or change it when the client asks. Two settings have their own writers. `parts` follows the approved design's stack: `deliver` adds or changes it from the design's stack before its `conventions` step, and outside `deliver` a person asks for it. `environment` keeps the client's answer on the card about the development tools, which `spec` writes when it records the answer; in a project that already has code, where nothing is asked, `spec`, or `deliver` for requirements from before the card, writes `project` (ADR 0153 in keyturn's `docs/adr/`). Every other use is read-only.
 
 ## Settings
 
