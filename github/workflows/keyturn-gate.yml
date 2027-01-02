@@ -4,9 +4,10 @@
 # the pull request's branch with the default branch has it; what keeps it unchanged is the agents' token, which has no
 # Workflows permission, so GitHub refuses their pushes that change it (ADR 0042). Before committing it:
 #   - set KEYTURN_COMMIT to the full SHA of the keyturn commit whose gate and profiles check the project;
-#   - keep the tool steps of the profiles in the project's keyturn/config.json ("parts"), and remove the others;
-#   - for a go part, set go-version-file to that part's go.mod;
-#   - for a react-spa part, set node-version to the newest Node.js LTS release, confirmed on nodejs.org.
+#   - add, where the job says, a step for each tool the parts' profiles do not pin: every tool of keyturn's own profiles
+#     (go, react-spa) until #356, and a tool a project's profile leaves to a person ("installed"); github/README.md has
+#     the steps for keyturn's profiles. This file itself has no step for one language: the runtimes and tools a
+#     project's own profile pins are installed by keyturn's environment step (ADR 0150).
 # A task's design says when it needs another tool, version, folder, or service here. Change this file then as "Changing
 # the workflow during a task" in github/README.md says: each commit that changes a workflow needs its full SHA in the
 # repository variable KEYTURN_VOUCHED (ADR 0093). KEYTURN_COMMIT moves only between tasks.
@@ -88,50 +89,19 @@ jobs:
           path: .keyturn-ci
           persist-credentials: false
 
-      # For a part with the go profile: Go from the part's go.mod, and golangci-lint v2.
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: api/go.mod
-          cache: false
-      # From its release archive, checked against the SHA-256 pinned here (ADR 0113): change the version and the checksum
-      # together, as "Moving golangci-lint to another version" in keyturn's github/README.md says.
-      - name: Install golangci-lint
+      # The runtimes and tools the parts' own profiles pin in `environment`, at the reference commit the gate reads them
+      # at: each archive for the runner's platform, checked against its SHA-256 and unpacked by keyturn's script, where
+      # the gate finds it (ADR 0150). A profile that pins nothing (keyturn's own, until #356) installs nothing here.
+      - name: Set up the pinned environment
         env:
-          GOLANGCI_LINT_VERSION: 2.15.0
-          GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+          HEAD_REF: ${{ github.head_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          KEYTURN_DOCUMENTS: ${{ vars.KEYTURN_DOCUMENTS }}
         run: |
-          set -eu
-          if [ "$(uname -m)" != x86_64 ]; then
-            echo "the pinned golangci-lint archive is for linux-amd64, not $(uname -m)" >&2
-            exit 1
-          fi
-          name="golangci-lint-$GOLANGCI_LINT_VERSION-linux-amd64"
-          dir="$RUNNER_TEMP/golangci-lint"
-          mkdir -p "$dir"
-          curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 --output "$dir/$name.tar.gz" \
-            "https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_LINT_VERSION/$name.tar.gz"
-          echo "$GOLANGCI_LINT_SHA256  $dir/$name.tar.gz" | sha256sum -c -
-          tar -xzf "$dir/$name.tar.gz" -C "$dir" "$name/golangci-lint"
-          # A release is built with one Go; it cannot lint code for a newer one.
-          built=$(go version "$dir/$name/golangci-lint" | sed -n 's/^.*: go\([0-9]*\.[0-9]*\).*$/\1/p')
-          project=$(go env GOVERSION | sed -n 's/^go\([0-9]*\.[0-9]*\).*$/\1/p')
-          if [ -z "$built" ] || [ -z "$project" ]; then
-            echo "could not read the Go version golangci-lint $GOLANGCI_LINT_VERSION was built with, or the project's" >&2
-            exit 1
-          fi
-          if [ "$(printf '%s\n%s\n' "$project" "$built" | sort -V | head -n 1)" != "$project" ]; then
-            echo "golangci-lint $GOLANGCI_LINT_VERSION is built with go$built, older than the project's go$project:" \
-              "move it to a release built with go$project or later (github/README.md)" >&2
-            exit 1
-          fi
-          echo "$dir/$name" >> "$GITHUB_PATH"
+          .keyturn-ci/gates/environment.sh --task "${HEAD_REF#task/}" --default-branch "origin/$DEFAULT_BRANCH" \
+            --documents-vouched="$KEYTURN_DOCUMENTS"
 
-      # For a part with the react-spa profile: the Node.js version the design's "Stack" names (ADR 0054).
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.13.1
+      # The steps for the tools no profile pins go here ("Steps for tools the profiles do not pin" in github/README.md).
 
       - name: Run the gate
         env:

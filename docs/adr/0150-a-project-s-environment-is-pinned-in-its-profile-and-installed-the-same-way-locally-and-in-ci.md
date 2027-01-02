@@ -1,6 +1,6 @@
 # 0150. A project's environment is pinned in its profile, and installed the same way on the machine and in CI, with no tool named by keyturn
 
-- Status: accepted; in the list of what stops the unpacking, "a set-user or set-group bit" superseded by [0151](0151-a-set-group-bit-on-a-folder-of-a-pinned-archive-is-dropped.md) (only on a file; on a folder it is dropped)
+- Status: accepted; in the list of what stops the unpacking, "a set-user or set-group bit" superseded by [0151](0151-a-set-group-bit-on-a-folder-of-a-pinned-archive-is-dropped.md) (only on a file; on a folder it is dropped), and "the step stays" for keyturn's `go` profile, CI's `PATH` getting the pinned folders, and a folder CI's script names superseded by [0152](0152-the-workflow-template-s-steps-for-keyturn-s-profiles-move-to-its-readme.md) (the step moves to `github/README.md`; the folders stay off the job's `PATH`; CI's folder is the same `~/.keyturn/environments/`)
 - Date: 2027-01-02
 
 ## Context

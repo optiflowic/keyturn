@@ -15,16 +15,70 @@ A person adds it to the project once:
 
 1. Copy it to `.github/workflows/keyturn-gate.yml` in the project.
 2. Set `KEYTURN_COMMIT` to the full SHA of the keyturn commit to check with (the one the project's tasks run with).
-3. Keep the tool steps of the profiles that `parts` in `keyturn/config.json` names, and remove the others. For a `go` part, set `go-version-file` to that part's `go.mod`. For a `react-spa` part, set `node-version` to the newest LTS release of Node.js, confirmed on https://nodejs.org/ when you copy it, past the waiting period (7 days, unless the project's own accepted ADR sets another; a release that fixes a known vulnerability of the one before it does not wait) and checked as `design` checks the runtime (ADR 0054): the same rule `design` follows, so the two normally agree ([ADR 0054](../docs/adr/0054-newest-stable-versions-checked-against-the-runtime.md)). You do not have to guess what a task's design will choose: `design` compares its stack, folders, versions, and services with this workflow, and the task stops with the change to make when they differ ([ADR 0092](../docs/adr/0092-design-compared-with-the-gate-s-workflow.md)); make it as "Changing the workflow during a task" below says. Reading the version from the project instead of setting it by hand waits for #133.
+3. Add a step for each tool that the parts' profiles do not pin, where the job says, as "Steps for tools the profiles do not pin" below says. A project's own profile pins its runtimes and tools in `environment`, and the step "Set up the pinned environment" installs them, so it needs a step only for a tool its profile leaves to a person (`installed`). You do not have to guess what a task's design will choose: `design` compares its stack, folders, versions, and services with this workflow, and the task stops with the change to make when they differ ([ADR 0092](../docs/adr/0092-design-compared-with-the-gate-s-workflow.md)); make it as "Changing the workflow during a task" below says.
 4. Commit it on the default branch, together with the detecting workflow ("One-time setup" below). On a plan with branch protection, also require both checks, as "One-time setup" below says.
 
 On a pull request, GitHub runs the workflow as the merge of the branch with the default branch has it, so a branch that changed it would run its own version. What keeps it as the person committed it is the agents' token: without the Workflows permission, GitHub refuses a push that changes a file under `.github/workflows/` ([ADR 0042](../docs/adr/0042-pm-merges-on-machine-checked-conditions.md)). The gate also fails such a change as one to a protected path (the CI jobs that run the gates, "Guardrails" 1), but that check runs inside the workflow, so it is not what protects it. A token with that permission, or a person's own push, can change it; the one-time setup gives the agents only the token without it.
 
-The workflow's steps install the tools the profiles need (`profiles/<name>/README.md`, "Tools"): Go and `golangci-lint` v2 for `go`, Node.js at the version the design names for `react-spa`. The gate records their versions; it does not pin them ([ADR 0037](../docs/adr/0037-gate-records-tool-versions.md)). The workflow installs `golangci-lint` from its release archive, at the version and SHA-256 its step pins, instead of building it ([ADR 0113](../docs/adr/0113-golangci-lint-from-its-release-archive.md)).
+The workflow names no language ([ADR 0150](../docs/adr/0150-a-project-s-environment-is-pinned-in-its-profile-and-installed-the-same-way-locally-and-in-ci.md)). Its step "Set up the pinned environment" runs `gates/environment.sh` with the gate's arguments: it finds the reference commit as the gate does (the newest `conventions` commit the state file records, or else the base), and, for each archive a project's own profile pins there, downloads the runner's platform's archive, checks its SHA-256, and unpacks it with the gate's limits into `~/.keyturn/environments/<sha256>/` of the runner's account, where the gate finds it and puts its commands folder first on its checks' `PATH`. It does not put them on the job's `PATH`: a pin an agent wrote could then replace a command the later steps run, such as the `python3` that runs the gate, before the gate has checked anything. A platform with no pin, two parts that pin one command differently, and an archive that does not match stop it (exit 2). A folder already there is used as it is, without its files being checked again: on a self-hosted runner, use an ephemeral runner (a new one for each job), or empty `~/.keyturn/environments/` before the step in every job, since any earlier job's checks, this workflow's too, run the project's code as the runner's account and could plant a folder under a pin's SHA-256, which the profile makes public ([ADR 0152](../docs/adr/0152-the-workflow-template-s-steps-for-keyturn-s-profiles-move-to-its-readme.md)). It prints how long each install took; a profile that pins nothing (keyturn's own, until #356) installs nothing, in under a second. In CI nothing asks the maintainer: a pin the start script has not asked about yet is installed on the runner, not on anyone's machine, and the acceptance before the merge is where it is seen.
+
+### Steps for tools the profiles do not pin
+
+The template has no step for one language ([ADR 0152](../docs/adr/0152-the-workflow-template-s-steps-for-keyturn-s-profiles-move-to-its-readme.md)). A tool that no part's profile pins needs a step of its own, added where the job says, before "Run the gate":
+
+- **keyturn's own profiles, until #356.** Keep the steps below for the profiles that `parts` in `keyturn/config.json` names, and leave out the others. For a `go` part, set `go-version-file` to that part's `go.mod`. For a `react-spa` part, set `node-version` to the newest LTS release of Node.js, confirmed on https://nodejs.org/ when you copy it, past the waiting period (7 days, unless the project's own accepted ADR sets another; a release that fixes a known vulnerability of the one before it does not wait) and checked as `design` checks the runtime (ADR 0054). The gate records their versions; it does not pin them ([ADR 0037](../docs/adr/0037-gate-records-tool-versions.md)). `golangci-lint` comes from its release archive, at the version and SHA-256 its step pins, instead of being built ([ADR 0113](../docs/adr/0113-golangci-lint-from-its-release-archive.md)).
+- **A tool a project's profile leaves to a person** (`installed` in `environment`: no official archive, or one that needs an installer run or a build). Install it from where its publisher says; the environment step names each such tool, and the gate checks its version before any check runs.
+
+```yaml
+      # For a part with the go profile: Go from the part's go.mod, and golangci-lint v2.
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: api/go.mod
+          cache: false
+      # From its release archive, checked against the SHA-256 pinned here (ADR 0113): change the version and the checksum
+      # together, as "Moving golangci-lint to another version" in keyturn's github/README.md says.
+      - name: Install golangci-lint
+        env:
+          GOLANGCI_LINT_VERSION: 2.15.0
+          GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+        run: |
+          set -eu
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "the pinned golangci-lint archive is for linux-amd64, not $(uname -m)" >&2
+            exit 1
+          fi
+          name="golangci-lint-$GOLANGCI_LINT_VERSION-linux-amd64"
+          dir="$RUNNER_TEMP/golangci-lint"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 --output "$dir/$name.tar.gz" \
+            "https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_LINT_VERSION/$name.tar.gz"
+          echo "$GOLANGCI_LINT_SHA256  $dir/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/$name.tar.gz" -C "$dir" "$name/golangci-lint"
+          # A release is built with one Go; it cannot lint code for a newer one.
+          built=$(go version "$dir/$name/golangci-lint" | sed -n 's/^.*: go\([0-9]*\.[0-9]*\).*$/\1/p')
+          project=$(go env GOVERSION | sed -n 's/^go\([0-9]*\.[0-9]*\).*$/\1/p')
+          if [ -z "$built" ] || [ -z "$project" ]; then
+            echo "could not read the Go version golangci-lint $GOLANGCI_LINT_VERSION was built with, or the project's" >&2
+            exit 1
+          fi
+          if [ "$(printf '%s\n%s\n' "$project" "$built" | sort -V | head -n 1)" != "$project" ]; then
+            echo "golangci-lint $GOLANGCI_LINT_VERSION is built with go$built, older than the project's go$project:" \
+              "move it to a release built with go$project or later (github/README.md)" >&2
+            exit 1
+          fi
+          echo "$dir/$name" >> "$GITHUB_PATH"
+
+      # For a part with the react-spa profile: the Node.js version the design's "Stack" names (ADR 0054).
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+```
 
 ### Moving golangci-lint to another version
 
-The step "Install golangci-lint" in `keyturn-gate.yml` stops the job when the archive does not match the pinned SHA-256, when the runner is not linux-amd64, or when the release was built with an older Go than the project's (a release cannot lint code for a newer Go). To move it, in keyturn's template or in a project's copy (a change to the workflow, as "Changing the workflow during a task" below says, or between tasks):
+The step "Install golangci-lint" above, in a project's `keyturn-gate.yml`, stops the job when the archive does not match the pinned SHA-256, when the runner is not linux-amd64, or when the release was built with an older Go than the project's (a release cannot lint code for a newer Go). To move it, in the step above or in a project's copy (a change to the workflow, as "Changing the workflow during a task" below says, or between tasks):
 
 1. **Choose the release** as every tool's version is chosen ([ADR 0054](../docs/adr/0054-newest-stable-versions-checked-against-the-runtime.md)): the newest stable release published at least 7 days ago, or one that fixes a known vulnerability of the release before it.
 2. **Download from its release page** `golangci-lint-<version>-checksums.txt` and `golangci-lint-<version>-linux-amd64.tar.gz`, from a terminal of your own.
