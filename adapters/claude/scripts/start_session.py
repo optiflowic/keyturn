@@ -143,6 +143,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pins_publisher_note": "  The publisher's name was looked up by an AI: if you do not recognize it, answer n",
         "pins_source_outside": "a URL is not under the publisher {publisher}",
         "pins_waiting_new": "published {days} day(s) ago ({date}), less than 7 days",
+        "pins_waiting_ok": "published {date}, 7 days ago or more",
         "pins_waiting_unknown": "the release date could not be found",
         "pins_hash_wrong": "the contents do not match what the publisher publishes ({platforms})",
         "pins_hash_unreachable": "it could not be downloaded, so the contents were not checked ({platforms})",
@@ -152,11 +153,14 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pins_question_archive": "Install it?",
         "pins_withdrawn": "  Approved earlier: that approval is taken back, and it is not installed or used in this session. "
                           "Answer it again once it passes.",
+        "pins_kept_unchecked": "  Approved earlier: a check could not be done this time (for example, the network), so the approval "
+                               "stays, and it is installed and used as before. Check it again later with --ask-again.",
         "pins_question_host": "Allow connections to it?",
         "pins_conflict": "the project's profiles pin the same command twice ({error}): the session does not start",
         "pin_installed": "{name} {version} is installed in {folder}",
         "pin_failed": "{name} {version} could not be installed ({error}): the checks that need it stop; start again to "
                       "try once more",
+        "pins_reserved": "a pinned archive would replace a command keyturn runs, so the session does not start: {problems}",
     },
     "ja": {
         "host_question": "エージェントのコマンドが {host} に接続するのを許しますか？ 許すと、{profile} の道具が、プロジェクト"
@@ -243,6 +247,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pins_publisher_note": "  発行元の名前は AI が調べたものです。心当たりがなければ n と答えてください",
         "pins_source_outside": "URL が、発行元 {publisher} の場所にありません",
         "pins_waiting_new": "公開から {days} 日です（{date}）。7 日たっていません",
+        "pins_waiting_ok": "公開日は {date} です。7 日以上たっています",
         "pins_waiting_unknown": "公開日が分かりませんでした",
         "pins_hash_wrong": "中身が、発行元の出している値と合いません（{platforms}）",
         "pins_hash_unreachable": "ダウンロードできず、中身を確かめられませんでした（{platforms}）",
@@ -251,11 +256,16 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pins_question_archive": "入れてよいですか？",
         "pins_withdrawn": "  前に許可したものですが、その許可を取り消しました。このセッションでは入れず、使いません。"
                           "問題がなくなったら、もう一度答えてください。",
+        "pins_kept_unchecked": "  前に許可したものですが、今回は確かめられない項目がありました（回線の都合など）。許可はそのまま残し、"
+                               "これまでどおり入れて使います。あとで --ask-again で確かめ直してください。",
         "pins_question_host": "接続を許しますか？",
         "pins_conflict": "プロジェクトのプロファイルが、同じコマンドを 2 回固定しています（詳しくは英語で: {error}）。始めません",
         "pin_installed": "{name} {version} を {folder} に入れました",
         "pin_failed": "{name} {version} を入れられませんでした（詳しくは英語で: {error}）。それを使う検査は止まります。"
                       "もう一度試すには、始め直してください",
+        "pins_reserved": "固定した道具が、keyturn が使うコマンドを置き換えてしまうので、セッションを始めません。プロファイルの "
+                         "environment.archives からその道具を environment.installed に移して人が入れるようにするか、"
+                         "そのコマンドを含まない配布物を固定してください（詳しくは英語で: {problems}）",
     },
 }
 
@@ -390,6 +400,9 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
         if save is not None:
             save([change])
 
+    reserved = environment_pins.reserved_problems(root)  # before anything is asked: it cannot be used (ADR 0155)
+    if reserved:
+        raise Stop(say("pins_reserved", problems="; ".join(reserved)))
     hosts = sandbox["hosts"]
     marked = check_settings.open_hosts(root)
     listed = environment_pins.project_host_names(root)  # asked in the list below, with its checks (ADR 0150)
@@ -501,6 +514,9 @@ def install_pins(root: Path, sandbox: dict) -> list[str]:
     platform_id = environment_pins.platform_name()
     approved = set(check_settings.list_at(sandbox, ("environment", "approved")))
     project = check_settings.project_key(root)
+    reserved = environment_pins.reserved_problems(root)  # before anything is installed or put on PATH (ADR 0155)
+    if reserved:
+        raise Stop(say("pins_reserved", problems="; ".join(reserved)))
     for _, item in environment_pins.pinned_items(root):
         if environment_pins.item_key(project, item) not in approved or platform_id not in item["platforms"]:
             continue
@@ -511,6 +527,10 @@ def install_pins(root: Path, sandbox: dict) -> list[str]:
             continue
         if new:
             notice(say("pin_installed", name=item["name"], version=item["version"], folder=folder))
+        reserved = environment_pins.pinned_environment.reserved_files_problems(
+            f"{item['name']} {item['version']}", Path(folder) / item["platforms"][platform_id]["folder"])
+        if reserved:  # what the folder holds, whatever the profile's `commands` say
+            raise Stop(say("pins_reserved", problems="; ".join(reserved)))
     return environment_pins.session_path(root, platform_id, approved, project)
 
 

@@ -80,7 +80,9 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.sha = hashlib.sha256(self.archive).hexdigest()
 
     def git(self, *args: str) -> str:
-        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout.strip()
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")} | GIT_ENV
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
 
     def default_branch(self) -> None:
         """origin/HEAD, as deliver requires (its step 2), at the current commit."""
@@ -294,7 +296,7 @@ class EnvironmentPinsTest(unittest.TestCase):
         text = "\n".join(self.listing(self.items(self.published())))
         for words in ("node 26.15.1 を入れる", "入手元: nodejs.org（発行元の名前: nodejs.org）", "使い道: パート app",
                       "結果: 問題なし", URL, "AI が調べたもの", "npm packages", "確かめられるのは名前だけです",
-                      "上で入れるものの入手元です"):
+                      "上で入れるものの入手元です", "公開日は 2026-"):
             self.assertIn(words, text)
         self.assertNotIn("no problem", text)
         new = "\n".join(self.listing(self.items(self.published(date=NOW - datetime.timedelta(days=2))), "en"))
@@ -302,6 +304,17 @@ class EnvironmentPinsTest(unittest.TestCase):
             self.assertIn(words, new)
         self.assertNotIn("問題", new)
         self.assertNotIn("AI", new.split("Result: problem")[1].split("[2/")[0])  # not asked, so no note
+
+    def test_a_project_profile_with_the_name_of_keyturn_s_is_not_read(self):
+        # As the gate: a profile in both places is an error, not the project's (ADR 0131).
+        self.commit(self.profile())
+        folder = self.root / "keyturn" / "internal" / "profiles" / "go"
+        folder.mkdir(parents=True)
+        (folder / "profile.json").write_text(json.dumps(self.profile()))
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "go")
+        with self.assertRaisesRegex(check_settings.CannotCheck, "profile go: both"):
+            check_settings.profile_at(self.root, "go", self.git("rev-parse", "HEAD"))
 
     def test_answers_are_kept_by_the_item_s_hash_and_not_asked_again(self):
         self.commit(self.profile())
@@ -352,6 +365,24 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.assertEqual(environment_pins.session_path(self.root, "darwin_arm64", set(sandbox["environment"]["approved"]),
                                                        "key", environments), [])
 
+    def test_an_approval_whose_check_could_not_be_done_again_is_kept(self):
+        self.commit(self.profile(hosts=[]))
+        key = environment_pins.item_key("key", node_item(self.sha))
+        sandbox: dict = {"hosts": {"approved": [], "declined": []}, "environment": {"approved": [key], "declined": []}}
+        lines: list[str] = []
+        offline = StandIn()  # no checksum file, no date: the hash check, which is required, could not be done
+        environment_pins.review(self.root, "key", sandbox, True, mock.Mock(side_effect=AssertionError("asked")),
+                                lambda change: change(sandbox), lines.append, start_session.say, offline, NOW,
+                                "darwin_arm64")
+        self.assertEqual(sandbox["environment"]["approved"], [key])
+        self.assertNotIn(start_session.say("pins_withdrawn"), lines)
+        self.assertIn(start_session.say("pins_kept_unchecked"), lines)
+        self.assertEqual(sandbox["environment"]["checked"][key]["answer"], "approved")  # the latest results, for the report
+        self.assertEqual(sandbox["environment"]["checked"][key]["results"]["hash"], "could_not_check")
+        environments = self.home / ".keyturn" / "environments"
+        environment_pins.install(node_item(self.sha), "darwin_arm64", self.published(), environments)
+        self.assertEqual(len(environment_pins.session_path(self.root, "darwin_arm64", {key}, "key", environments)), 1)
+
     def test_only_the_final_response_s_date_counts(self):
         fetch = environment_pins.Fetcher()
         headers = (b"HTTP/2 302\r\nlocation: https://example.org/b\r\nlast-modified: Tue, 01 Dec 2026 00:00:00 GMT\r\n\r\n"
@@ -394,6 +425,39 @@ class EnvironmentPinsTest(unittest.TestCase):
         with self.assertRaises(environment_pins.pinned_environment.UnpackError):
             environment_pins.install(item, "darwin_arm64", self.published(), self.home / "environments")
         self.assertFalse((self.home / "environments" / ("1" * 64)).exists())
+
+    def test_the_notes_for_the_delivery_report(self):
+        profile = self.profile()
+        profile["environment"]["installed"] = [{"name": "tool", "version": "2", "version_command": ["tool", "-v"],
+                                                "commands": ["tool"]}]
+        self.commit(profile)
+        project = check_settings.project_key(self.root)
+        key = environment_pins.item_key(project, node_item(self.sha))
+        sandbox = self.home / ".keyturn" / "sandbox" / f"{project}.json"
+        sandbox.parent.mkdir(parents=True)
+        sandbox.write_text(json.dumps({
+            "hosts": {"approved": ["nodejs.org", "registry.npmjs.org"], "declined": []},
+            "environment": {"approved": [key], "declined": [], "checked": {
+                key: {"kind": "archive", "answer": "approved", "results": {"source": "ok", "waiting": "could_not_check",
+                                                                            "hash": "none_published"}},
+                "nodejs.org": {"kind": "host", "answer": "approved", "results": {"host": "ok"}},
+                "registry.npmjs.org": {"kind": "host", "answer": "approved", "results": {"host": "not_checked"}}}}}))
+        self.assertEqual(environment_pins.report_notes(self.root, self.home), [
+            "environment note: node 26.15.1 was approved without every check passing (hash: none_published, "
+            "waiting: could_not_check)",
+            "environment note: host registry.npmjs.org (npm packages, profile app) was approved without every check "
+            "passing (host: not_checked)",
+            "environment note: tool 2 (profile app) is installed by a person: only the version it says is checked, not "
+            "where it came from or its contents"])
+
+    def test_a_note_says_when_the_approvals_cannot_be_read(self):
+        self.commit(self.profile())
+        sandbox = self.home / ".keyturn" / "sandbox" / f"{check_settings.project_key(self.root)}.json"
+        sandbox.parent.mkdir(parents=True)
+        sandbox.write_text("{not json")
+        notes = environment_pins.report_notes(self.root, self.home)
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith("environment note: cannot read the approvals or the profiles ("), notes[0])
 
     def test_the_report_line_for_deliver(self):
         self.assertTrue(environment_pins.report(self.root, self.home, "darwin_arm64").startswith("environment: none"))

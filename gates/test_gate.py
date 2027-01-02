@@ -1917,13 +1917,24 @@ class GateTest(unittest.TestCase):
     def test_a_pinned_archive_that_is_not_installed_stops_the_gate(self):
         pin = {"url": "https://example.org/python.tar.gz", "sha256": "f" * 64, "folder": "bin"}
         platforms = {name: dict(pin) for name in ("darwin_arm64", "darwin_x64", "linux_x64", "linux_arm64")}
+        # Not python3 itself, which no archive may provide (ADR 0155): it is left to a person, as RECORDED has it.
         self.write_profile(dict(PROFILE, environment={"archives": [{
-            "name": "python", "version": "3.0", "version_command": [PY, "--version"], "publisher": "example.org", "commands": [PY], "platforms": platforms}],
-            "installed": [], "locked": []}))
+            "name": "python", "version": "3.0", "version_command": ["faketool", "--version"], "publisher": "example.org", "commands": ["faketool"], "platforms": platforms}],
+            "installed": RECORDED["installed"], "locked": []}))
         result = self.gate()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("python 3.0 (profile fake) is not installed", result.stderr)
         self.assertIn("start the session again with the start script", result.stderr)
+
+    def test_an_archive_that_provides_a_command_keyturn_runs_stops_the_gate(self):
+        pin = {"url": "https://example.org/git.tar.gz", "sha256": "f" * 64, "folder": "bin"}
+        self.write_profile(dict(PROFILE, environment={"archives": [{
+            "name": "git", "version": "3.0", "version_command": ["git", "--version"], "publisher": "example.org",
+            "commands": ["git"], "platforms": {"linux_x64": pin}}], "installed": RECORDED["installed"], "locked": []}))
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("git provides git, a command keyturn's own scripts run by its name", result.stderr)
+        self.assertIn("environment.installed", result.stderr)
 
     def test_a_tool_the_environment_does_not_account_for_stops_the_gate(self):
         self.write_profile(dict(PROFILE, environment={"archives": [], "installed": [], "locked": []}))
@@ -2117,14 +2128,24 @@ class GateTest(unittest.TestCase):
 
     def test_a_tool_pinned_from_an_archive_is_not_left_to_a_person_later(self):
         pin = {"url": "https://example.org/python.tar.gz", "sha256": "f" * 64, "folder": "bin"}
-        self.write_profile(dict(PROFILE, environment={"installed": [], "locked": [], "archives": [{
-            "name": "python", "version": "3.0", "version_command": [PY, "--version"], "publisher": "example.org",
-            "commands": [PY], "platforms": {"linux_x64": pin}}]}))
-        self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(dict(PROFILE, environment=RECORDED)))
-        conventions = self.commit("conventions leaves python to a person")
+
+        def archive(name: str, command: str) -> dict:
+            return {"name": name, "version": "3.0", "version_command": [command, "--version"], "publisher": "example.org",
+                    "commands": [command], "platforms": {"linux_x64": dict(pin)}}
+
+        tools = [*PROFILE["tools"], {"command": "lint", "install": "install lint", "version": ["lint", "--version"]}]
+        # At the base (before ADR 0155), both came from archives.
+        self.write_profile(dict(PROFILE, tools=tools, environment={"installed": [], "locked": [], "archives": [
+            archive("python", PY), archive("lint", "lint")]}))
+        lint = {"name": "lint", "version": "3.0", "commands": ["lint"], "version_command": ["lint", "--version"]}
+        self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(dict(PROFILE, tools=tools, environment={
+            "archives": [], "locked": [], "installed": [*RECORDED["installed"], lint]})))
+        conventions = self.commit("conventions leaves python and lint to a person")
         result = self.gate("--others", f"conventions:{conventions}")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn(f"{PY} was pinned from an archive at the base, and is left to a person to install now", result.stderr)
+        self.assertIn("lint was pinned from an archive at the base, and is left to a person to install now", result.stderr)
+        # python3 may move: no archive may provide a command keyturn runs now (ADR 0155).
+        self.assertNotIn(f"{PY} was pinned from an archive", result.stderr)
 
     def test_a_base_profile_that_cannot_be_read_stops_the_check_of_what_it_pinned(self):
         self.amend_base(lambda: (self.put(f"{PROJECT_PROFILES}/fake/profile.json", "{"),
@@ -2204,6 +2225,15 @@ class ResolveEnvironmentTest(unittest.TestCase):
             self.gate.resolve_environment([self.part("one", "d" * 64)], self.root, "linux_x64")
         self.assertIn("is not installed", str(caught.exception))
 
+    def test_a_folder_that_holds_a_command_keyturn_runs_stops(self):
+        # What the folder holds counts, not only the profile's `commands` (ADR 0155).
+        (self.install("a" * 64) / "curl").write_text("")
+        part = self.part("one", "a" * 64)
+        with self.assertRaises(self.gate.SetupError) as caught:
+            self.gate.resolve_environment([part], self.root, "linux_x64")
+        self.assertIn("its folder of commands holds curl", str(caught.exception))
+        self.assertEqual(part.bins, [])
+
     def test_two_parts_pinning_the_same_archive_share_it(self):
         self.install("a" * 64)
         parts = [self.part("one", "a" * 64), self.part("two", "a" * 64)]
@@ -2230,15 +2260,15 @@ class ResolveEnvironmentTest(unittest.TestCase):
     def test_a_pinned_command_another_archive_s_folder_shadows_is_refused(self):
         first = self.install("a" * 64)
         second = self.install("b" * 64)
-        for folder in (first, second):
-            (folder / PY).write_text("#!/bin/sh\n")
-            (folder / PY).chmod(0o755)
+        for folder in (first, second):  # not python3, which no pinned folder may hold (ADR 0155)
+            (folder / "shared").write_text("#!/bin/sh\n")
+            (folder / "shared").chmod(0o755)
         item_a = {"name": "other", "version": "1.0", "version_command": ["other", "--version"], "publisher": "example.org",
                   "commands": ["other"], "platforms": {"linux_x64": {"url": "https://example.org/o.tar.gz",
                                                                        "sha256": "a" * 64, "folder": "bin"}}}
-        part = self.part("one", "b" * 64, commands=(PY,))
+        part = self.part("one", "b" * 64, commands=("shared",))
         part.profile["environment"]["archives"].insert(0, item_a)
-        part.profile["tools"] = [dict(PROFILE["tools"][0])]
+        part.profile["tools"] = []
         self.gate.resolve_environment([part], self.root, "linux_x64")
         with self.assertRaises(self.gate.SetupError) as caught:
             self.gate.check_tools([part])

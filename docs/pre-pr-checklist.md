@@ -32,10 +32,11 @@ What the review before a pull request checks ([ADR 0019](adr/0019-pre-pull-reque
 - [ ] Every command the skill gives works in each case the skill allows, and does all it is meant to (for example, `git restore` without `--staged` leaves a staged change in place): the first run (for example, a new file is not yet tracked, so it must be added before `git commit -- <path>`), and each missing input.
 - [ ] The skill allows nothing that the [Guardrails](design/guardrails.md) forbid or make wait for the client: what always needs the client's approval, even when a document lists it, and what fails the gate (such as a drop in the number of tests).
 
-## Scripts and their tests: `skills/**/scripts/**`, `scripts/**`, `gates/**`, `github/scripts/**`
+## Scripts and their tests: `skills/**/scripts/**`, `scripts/**`, `gates/**`, `github/scripts/**`, `adapters/**/scripts/**`
 
 - [ ] An unexpected error (for example, `OSError` when a file cannot be written) ends with a clear message, not a traceback, and a failure never reports success.
 - [ ] The exit code of every subprocess is checked.
+- [ ] A command that a script of the gate, `adapters/`, `github/scripts/`, or a hook starts by its name, or looks up on `PATH`, is in `RESERVED_COMMANDS` in `gates/pinned_environment.py`, so that no pinned archive can replace it ([ADR 0155](adr/0155-a-pinned-archive-may-not-provide-a-command-keyturn-runs-and-a-recheck-takes-back-only-on-a-problem.md)).
 - [ ] Environment variables (such as `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`), symbolic links, and a file where a folder is expected cannot make the script read or write somewhere else.
 - [ ] Every free-form value read from a file is checked against the values it may take, and fields that contradict each other are rejected. A record that cannot be read in full (a missing heading, a row with too few cells, an indented heading, a line inside a comment or a code block) fails the check instead of being skipped or read as empty.
 - [ ] A response from an external service is checked for errors before its data is used, and a result with a size limit is fetched page by page.

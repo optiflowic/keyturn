@@ -31,6 +31,7 @@ Make the project's coding conventions checkable. Everything a tool can check bec
 - `keyturn/internal/conventions.md`, in English, committed.
 - The tool configs it lists, the `.gitignore` files of step 4, and, when the profile says so, the manifest and lock file its tools are installed with (step 4), in the project, committed in the same commit.
 - For a change: an ADR in `keyturn/internal/adr/`, committed with the change.
+- For a part with the project's own profile, in a first run: its `environment` and `hosts`, with the project's ADR, in a commit of their own, and nothing else (`references/pinning-the-environment.md`).
 
 ## Procedure
 
@@ -48,6 +49,8 @@ Run `project_config.py check` from inside the project's repository.
 ### 2. Read the inputs
 
 If `keyturn/internal/conventions.md` already exists, this is a change: follow "Changing conventions" below instead of steps 3 to 7.
+
+When a part's profile is the project's own (`keyturn/internal/profiles/<name>/`), read `references/pinning-the-environment.md` first and follow it: in a first run it commits the pins and ends this run there (ADR 0153 in keyturn's `docs/adr/`).
 
 From the design document, note for each part: its location, its language, and every statement about what it may or may not do ("handlers never query the database directly"). From the threat model, note every mitigation whose "How it is verified" names a lint or static-analysis rule, or that forbids a pattern in code. Search the ADRs for decisions that constrain conventions, and follow them.
 
@@ -128,5 +131,6 @@ A change comes from the developer (in the handoff notes), the reviewer, or the a
 - **Existing tool configs, without `conventions.md`** (an existing repository): they are the baseline. Keep their rules, add the missing ones, list them all, and loosen nothing.
 - **No `keyturn/config.json`**: create it with the `project-config` skill, by asking the client, then go on (step 1).
 - **No templates**: stop and report it; the document must follow keyturn's template.
+- **A file in `references/` cannot be read**: stop and report which one; do not go on from memory.
 - **No Git repository**: stop and report it; the conventions must be committed, so that a later change by anyone can be seen.
 - **Run on its own** (without `deliver`): the same procedure applies. `deliver` records this step in the task's state file; this skill does not write the state file.
