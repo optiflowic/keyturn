@@ -50,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import browser_server  # noqa: E402
+import environment_pins  # noqa: E402
 import check_settings  # noqa: E402
 
 # The oldest Claude Code whose sandbox has every setting the session's file uses (sandbox.credentials, ADR 0136).
@@ -124,6 +125,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cannot_check": "the settings cannot be checked: {error}",
         "settings_option": "--settings is the script's own: leave it out of the options after --",
         "started": "the sandbox's settings are in {path}",
+        "pins_conflict": "the project's profiles pin the same command twice ({error}): the session does not start",
+        "pin_installed": "{name} {version} is installed in {folder}",
+        "pin_failed": "{name} {version} could not be installed ({error}): the checks that need it stop; start again to "
+                      "try once more",
     },
     "ja": {
         "host_question": "エージェントのコマンドが {host} に接続するのを許しますか？ 許すと、{profile} の道具が、プロジェクト"
@@ -192,6 +197,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "cannot_check": "設定を確かめられません（詳しくは英語で）: {error}",
         "settings_option": "--settings はこのスクリプトが付けます。-- の後のオプションから外してください",
         "started": "sandbox の設定は {path} にあります",
+        "pins_conflict": "プロジェクトのプロファイルが、同じコマンドを 2 回固定しています（詳しくは英語で: {error}）。始めません",
+        "pin_installed": "{name} {version} を {folder} に入れました",
+        "pin_failed": "{name} {version} を入れられませんでした（詳しくは英語で: {error}）。それを使う検査は止まります。"
+                      "もう一度試すには、始め直してください",
     },
 }
 
@@ -325,7 +334,10 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
 
     hosts = sandbox["hosts"]
     marked = check_settings.open_hosts(root)
+    listed = {host for host, _, _ in environment_pins.project_hosts(root)}  # asked in the list below (ADR 0150)
     for host, profile in check_settings.profile_hosts(root):
+        if host in listed:
+            continue
         now = "approved" if host in hosts["approved"] else "declined" if host in hosts["declined"] else None
         if now and not ask_again:
             continue
@@ -333,6 +345,12 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
         extra = say("open_host") if host in marked else ""
         yes = ask(say("host_question", host=host, profile=profile) + extra + note)
         record(functools.partial(set_host, host=host, yes=yes))
+    if environment_pins.pinned_items(root) or listed:
+        try:
+            environment_pins.review(root, check_settings.project_key(root), sandbox, ask_again, ask, record,
+                                    lambda line: print(line, file=sys.stderr))
+        except ValueError as error:
+            raise Stop(say("pins_conflict", error=error)) from None
     task = check_settings.current_task(root)
     if task is None or not check_settings.socket_approved(root, task):
         # An answer for another task, or one whose decision is gone, opens nothing (ADR 0134).
@@ -414,6 +432,25 @@ def prepare(root: Path, ask_again: bool) -> tuple[Path, dict, Path, dict, str]:
     if problems:
         raise Stop(say("settings", problems="; ".join(problems)))
     return settings_path, settings, sandbox_path, sandbox, key
+
+
+def install_pins(root: Path, sandbox: dict) -> list[str]:
+    """Install each approved archive for this machine that is not installed yet, outside the sandbox (ADR 0150), and
+    return the commands folders for the front of the session's PATH. A failure is said, and the session still starts:
+    the gate then stops on the missing tool, and deliver on check_settings.py's `environment: pending` line."""
+    platform_id = environment_pins.platform_name()
+    approved = set(check_settings.list_at(sandbox, ("environment", "approved")))
+    project = check_settings.project_key(root)
+    for _, item in environment_pins.pinned_items(root):
+        if environment_pins.item_key(project, item) not in approved or platform_id not in item["platforms"]:
+            continue
+        try:
+            folder = environment_pins.install(item, platform_id, environment_pins.Fetcher())
+        except (OSError, environment_pins.pinned_environment.UnpackError) as error:
+            notice(say("pin_failed", name=item["name"], version=item["version"], error=error))
+            continue
+        notice(say("pin_installed", name=item["name"], version=item["version"], folder=folder))
+    return environment_pins.session_path(root, platform_id, approved, project)
 
 
 def notice(line: str) -> None:
@@ -519,6 +556,9 @@ def main(argv: list[str]) -> int:
 
         for number in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(number, stop_and_exit)
+        folders = install_pins(root, sandbox)
+        if folders:  # first on PATH for claude and the agents' commands, which inherit it (ADR 0150)
+            os.environ["PATH"] = os.pathsep.join([*folders, os.environ.get("PATH", "")])
         server = start_browsers(root, key, sandbox, settings, args.ask_again, started)
         try:
             write_private(settings_path, settings)

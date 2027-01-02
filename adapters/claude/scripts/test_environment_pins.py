@@ -1,0 +1,287 @@
+"""Tests for environment_pins.py, with a temporary project and the network stood in. No test downloads anything."""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_settings  # noqa: E402
+import environment_pins  # noqa: E402
+
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+NOW = datetime.datetime(2027, 1, 2, tzinfo=datetime.timezone.utc)
+URL = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.xz"
+
+
+def node_item(sha: str, url: str = URL, publisher: str = "nodejs.org") -> dict:
+    return {"name": "node", "version": "26.15.1", "version_command": ["node", "--version"], "publisher": publisher,
+            "commands": ["node", "npm"], "platforms": {"darwin_arm64": {"url": url, "sha256": sha,
+                                                                        "folder": "node-v26.15.1-darwin-arm64/bin"}}}
+
+
+class StandIn(environment_pins.Fetcher):
+    """The network: a text for each URL, a date for each, and the bytes of each download."""
+
+    def __init__(self, texts=None, dates=None, files=None):
+        self.texts, self.dates, self.files = texts or {}, dates or {}, files or {}
+        self.downloads: list[str] = []
+
+    def text(self, url):
+        return self.texts.get(url)
+
+    def last_modified(self, url):
+        return self.dates.get(url)
+
+    def download(self, url, destination):
+        self.downloads.append(url)
+        if url not in self.files:
+            return False
+        Path(destination).write_bytes(self.files[url])
+        return True
+
+
+def archive_bytes() -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, data in (("node-v26.15.1-darwin-arm64/bin/node", b"#!/bin/sh\necho v26.15.1\n"),):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class EnvironmentPinsTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.temp, ignore_errors=True)
+        self.root, self.home = self.temp / "project", self.temp / "home"
+        self.root.mkdir()
+        self.home.mkdir()
+        patches = [mock.patch.dict(os.environ, GIT_ENV), mock.patch.object(Path, "home", return_value=self.home)]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.git("init", "-q", "-b", "main")
+        self.archive = archive_bytes()
+        self.sha = hashlib.sha256(self.archive).hexdigest()
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, profile: dict | None, message: str = "conventions") -> str:
+        (self.root / "keyturn").mkdir(exist_ok=True)
+        (self.root / "keyturn" / "config.json").write_text(json.dumps({"parts": [{"path": "app", "profile": "app"}]}))
+        if profile is not None:
+            folder = self.root / "keyturn" / "internal" / "profiles" / "app"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "profile.json").write_text(json.dumps(profile))
+        self.git("add", "-A")
+        self.git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def profile(self, item: dict | None = None, hosts: list | None = None) -> dict:
+        return {"environment": {"archives": [item or node_item(self.sha)], "installed": [], "locked": []},
+                "hosts": hosts if hosts is not None else [{"host": "registry.npmjs.org", "for": "npm packages"},
+                                                           {"host": "nodejs.org", "for": "the Node.js archive"}]}
+
+    def published(self, sha: str | None = None, date: datetime.datetime | None = None) -> StandIn:
+        return StandIn(texts={"https://nodejs.org/dist/v26.15.1/SHASUMS256.txt":
+                              f"{sha or self.sha}  node-v26.15.1-darwin-arm64.tar.xz\n"},
+                       dates={URL: date or datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)},
+                       files={URL: self.archive})
+
+    def items(self, fetch: StandIn) -> list:
+        return environment_pins.build_items(self.root, "key", "darwin_arm64", fetch, NOW, self.temp)
+
+    def statuses(self, item) -> dict:
+        return {check.what_en: check.status for check in item.checks}
+
+    # --- The source, the waiting period, the hash, the host ---
+
+    def test_an_archive_that_passes_every_check_can_be_approved(self):
+        self.commit(self.profile())
+        archive, npm, node_host = self.items(self.published())
+        self.assertEqual(set(self.statuses(archive).values()), {"ok"})
+        self.assertEqual(archive.blocked(), [])
+        self.assertEqual(self.statuses(npm), {"Host of a pinned archive": "not_checked"})
+        self.assertEqual(self.statuses(node_host), {"Host of a pinned archive": "ok"})
+        self.assertEqual(npm.blocked(), [])
+
+    def test_a_source_not_under_the_publisher_cannot_be_approved(self):
+        for url, publisher in (("https://nodejs.org.example.com/node.tar.xz", "nodejs.org"),
+                               ("https://github.com/someone/node/releases/download/v1/node.tar.gz", "github.com/nodejs/node"),
+                               ("https://github.com/nodejs/node/releases/download/v1/node.tar.gz", "github.com")):
+            self.assertFalse(environment_pins.under_publisher(url, publisher), url)
+        self.assertTrue(environment_pins.under_publisher("https://dl.nodejs.org/a.tar.xz", "nodejs.org"))
+        self.assertTrue(environment_pins.under_publisher(
+            "https://github.com/adoptium/temurin27-binaries/releases/download/x/a.tar.gz", "github.com/adoptium"))
+        self.commit(self.profile(node_item(self.sha, publisher="example.org")))
+        archive = self.items(self.published())[0]
+        self.assertEqual(self.statuses(archive)["Source is the publisher's"], "problem")
+        self.assertTrue(archive.blocked())
+
+    def test_a_release_newer_than_seven_days_is_a_problem_and_no_date_can_still_be_approved(self):
+        self.commit(self.profile())
+        new = self.items(self.published(date=NOW - datetime.timedelta(days=3)))[0]
+        self.assertEqual(self.statuses(new)["Waiting period (7 days)"], "problem")
+        self.assertTrue(new.blocked())
+        fetch = self.published()
+        fetch.dates = {}
+        undated = self.items(fetch)[0]
+        self.assertEqual(self.statuses(undated)["Waiting period (7 days)"], "could_not_check")
+        self.assertEqual(undated.blocked(), [])
+
+    def test_a_hash_that_differs_from_the_publisher_s_cannot_be_approved(self):
+        self.commit(self.profile())
+        archive = self.items(self.published(sha="0" * 64))[0]
+        self.assertEqual(self.statuses(archive)["Hash"], "problem")
+        self.assertTrue(archive.blocked())
+
+    def test_with_no_checksum_published_the_archive_is_downloaded_and_compared(self):
+        self.commit(self.profile())
+        fetch = self.published()
+        fetch.texts = {}
+        archive = self.items(fetch)[0]
+        self.assertEqual(self.statuses(archive)["Hash"], "none_published")
+        self.assertEqual(fetch.downloads, [URL])
+        self.assertEqual(archive.blocked(), [])
+        fetch.files = {}
+        unreachable = self.items(fetch)[0]
+        self.assertEqual(self.statuses(unreachable)["Hash"], "could_not_check")
+        self.assertTrue(unreachable.blocked())
+
+    def test_a_github_release_gives_its_date_and_its_checksum_asset(self):
+        url = "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27%2B4/jdk.tar.gz"
+        api = "https://api.github.com/repos/adoptium/temurin27-binaries/releases/tags/jdk-27%2B4"
+        item = node_item(self.sha, url=url, publisher="github.com/adoptium")
+        fetch = StandIn(texts={api: json.dumps({"published_at": "2026-11-17T10:00:00Z", "assets": [
+            {"name": "jdk.tar.gz.sha256.txt", "browser_download_url": url + ".sha256.txt"}]}),
+            url + ".sha256.txt": f"{self.sha}  jdk.tar.gz\n"})
+        self.commit(self.profile(item, hosts=[]))
+        archive = self.items(fetch)[0]
+        self.assertEqual(set(self.statuses(archive).values()), {"ok"}, archive.checks)
+        self.assertIn("2026-11-17", archive.checks[1].detail)
+
+    def test_no_pin_for_this_machine_cannot_be_approved(self):
+        self.commit(self.profile(hosts=[]))
+        archive = environment_pins.build_items(self.root, "key", "linux_x64", self.published(), NOW, self.temp)[0]
+        self.assertEqual(self.statuses(archive)["A pin for this machine"], "problem")
+
+    # --- Where it is read ---
+
+    def test_the_profile_is_read_at_the_newest_conventions_commit_not_at_head(self):
+        conventions = self.commit(self.profile(hosts=[]))
+        self.git("switch", "-q", "-c", "task/t1")
+        state = self.root / "keyturn" / "internal" / "state"
+        state.mkdir(parents=True)
+        (state / "t1.md").write_text(f"# t1\n\n## Commits\n\n- `{conventions[:12]}`: conventions, round 1\n\n## History\n")
+        self.commit(self.profile(node_item(self.sha, publisher="example.org"), hosts=[]), "a later role changes it")
+        self.assertEqual(check_settings.reference_commit(self.root), conventions)
+        self.assertEqual(environment_pins.pinned_items(self.root)[0][1]["publisher"], "nodejs.org")
+
+    def test_off_a_task_with_no_conventions_commit_the_branch_point_is_read(self):
+        base = self.commit(None, "no profile")
+        self.git("switch", "-q", "-c", "task/t2")
+        self.commit(self.profile(hosts=[]), "conventions, not recorded yet")
+        self.assertEqual(check_settings.reference_commit(self.root), base)
+        self.assertEqual(environment_pins.pinned_items(self.root), [])
+
+    def test_two_items_that_provide_the_same_command_are_found(self):
+        # Across parts: one profile's own duplicates are the gate's error already.
+        item = node_item(self.sha)
+        other = dict(item, version="26.15.0")
+        self.assertEqual(environment_pins.conflicts([("web", item), ("api", other)]), ["node", "npm"])
+        self.assertEqual(environment_pins.conflicts([("web", item), ("api", dict(item))]), [])
+
+    # --- The list, the answers, the install, PATH ---
+
+    def test_the_list_says_each_item_and_its_results_in_both_languages(self):
+        self.commit(self.profile())
+        lines: list[str] = []
+        environment_pins.show(self.items(self.published(date=NOW - datetime.timedelta(days=2))), lines.append)
+        text = "\n".join(lines)
+        for words in ("何を / What:", "どこから / From:", "何に使う / For:", "問題なし", "no problem", "問題あり",
+                      "確かめる方法がない", "no way to check", URL, "npm packages", "今は認められません",
+                      "cannot be approved now"):
+            self.assertIn(words, text)
+
+    def test_answers_are_kept_by_the_item_s_hash_and_not_asked_again(self):
+        self.commit(self.profile())
+        sandbox = {"hosts": {"approved": [], "declined": []}}
+        questions: list[str] = []
+
+        def ask(question):
+            questions.append(question)
+            return "registry" not in question
+
+        record = lambda change: change(sandbox)  # noqa: E731
+        environment_pins.review(self.root, "key", sandbox, False, ask, record, lambda _: None, self.published(), NOW,
+                                "darwin_arm64")
+        self.assertEqual(len(questions), 3)
+        self.assertEqual(sandbox["environment"]["approved"], [environment_pins.item_key("key", node_item(self.sha))])
+        self.assertEqual(sandbox["hosts"], {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]})
+        environment_pins.review(self.root, "key", sandbox, False, ask, record, lambda _: None, self.published(), NOW,
+                                "darwin_arm64")
+        self.assertEqual(len(questions), 3)
+        changed = node_item(self.sha, url=URL.replace("26.15.1", "26.15.2"))
+        self.assertNotEqual(environment_pins.item_key("key", changed), environment_pins.item_key("key", node_item(self.sha)))
+        self.assertNotEqual(environment_pins.item_key("other", node_item(self.sha)),
+                            environment_pins.item_key("key", node_item(self.sha)))
+
+    def test_a_blocked_item_is_not_asked(self):
+        self.commit(self.profile(hosts=[]))
+        asked: list[str] = []
+        environment_pins.review(self.root, "key", {"hosts": {"approved": [], "declined": []}}, False,
+                                lambda q: asked.append(q) or True, lambda _: None, lambda _: None,
+                                self.published(sha="0" * 64), NOW, "darwin_arm64")
+        self.assertEqual(asked, [])
+
+    def test_an_approved_archive_is_installed_and_its_folder_goes_on_path(self):
+        self.commit(self.profile(hosts=[]))
+        item = node_item(self.sha)
+        environments = self.home / ".keyturn" / "environments"
+        folder = environment_pins.install(item, "darwin_arm64", self.published(), environments)
+        self.assertTrue((folder / "node-v26.15.1-darwin-arm64" / "bin" / "node").is_file())
+        key = environment_pins.item_key("key", item)
+        self.assertEqual(environment_pins.session_path(self.root, "darwin_arm64", {key}, "key", environments),
+                         [str(folder / "node-v26.15.1-darwin-arm64" / "bin")])
+        self.assertEqual(environment_pins.session_path(self.root, "darwin_arm64", set(), "key", environments), [])
+        fetch = self.published()
+        environment_pins.install(item, "darwin_arm64", fetch, environments)
+        self.assertEqual(fetch.downloads, [], "an installed archive is not downloaded again")
+
+    def test_an_archive_whose_bytes_differ_from_the_pin_is_not_installed(self):
+        item = node_item("1" * 64)
+        with self.assertRaises(environment_pins.pinned_environment.UnpackError):
+            environment_pins.install(item, "darwin_arm64", self.published(), self.home / "environments")
+        self.assertFalse((self.home / "environments" / ("1" * 64)).exists())
+
+    def test_the_report_line_for_deliver(self):
+        self.assertTrue(environment_pins.report(self.root, self.home, "darwin_arm64").startswith("environment: none"))
+        self.commit(self.profile())
+        line = environment_pins.report(self.root, self.home, "darwin_arm64")
+        self.assertTrue(line.startswith("environment: pending ("), line)
+        self.assertIn("node 26.15.1 is not installed", line)
+        self.assertIn("host registry.npmjs.org is not answered", line)
+        sandbox = self.home / ".keyturn" / "sandbox" / f"{check_settings.project_key(self.root)}.json"
+        sandbox.parent.mkdir(parents=True)
+        sandbox.write_text(json.dumps({"hosts": {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]}}))
+        (self.home / ".keyturn" / "environments" / self.sha).mkdir(parents=True)
+        self.assertEqual(environment_pins.report(self.root, self.home, "darwin_arm64"), "environment: ready")
+
+
+if __name__ == "__main__":
+    unittest.main()

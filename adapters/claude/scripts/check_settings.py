@@ -26,7 +26,8 @@ gives its commands, and the settings files Claude Code reads.
   delivery report says so.
 - When it passes, it also prints the profiles' hosts the maintainer declined, with how to allow one
   (`sandbox hosts declined: ...`), and the browser server the session has, or why it has none, against the version the
-  parts' lock files name (`browser server: ...`, ADR 0135), for `deliver`.
+  parts' lock files name (`browser server: ...`, ADR 0135), and whether what the project profiles pin and the hosts
+  they name are answered and installed (`environment: ready`, `none (...)`, or `pending (...)`, ADR 0150), for `deliver`.
 
 It never opens a credential file, and never asks for one to be read: a missing rule would let the read succeed and
 show the value (the maintainer's decision on #258).
@@ -59,6 +60,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import browser_server  # noqa: E402
+import environment_pins  # noqa: E402
 
 ADAPTER = Path(__file__).resolve().parent.parent
 ENVIRONMENT = ADAPTER / "environment-settings.json"
@@ -208,18 +210,65 @@ def session_cache(cache: Path, key: str, folder: str) -> Path:
     return cache / "session" / key / folder
 
 
-def git_show(root: Path, path: str) -> str | None:
-    result = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{path}"], capture_output=True, text=True)
+def git_show(root: Path, path: str, commit: str = "HEAD") -> str | None:
+    result = subprocess.run(["git", "-C", str(root), "show", f"{commit}:{path}"], capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
 
 
+STATE_COMMIT_RE = re.compile(r"- `([0-9a-f]{7,40})`: ([a-z-]+), round [1-9][0-9]*")
+PROJECT_PROFILES = "keyturn/internal/profiles"
+
+
+def git_ok(root: Path, *args: str) -> str | None:
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def reference_commit(root: Path) -> str:
+    """Where the project's configuration and profiles are read (ADR 0150): the newest commit that the task's state file at
+    HEAD lists as `conventions`', or else the commit the branch left the default branch from, or HEAD off any task. So a
+    change another role committed to a profile is never offered for approval before the gate fails it."""
+    head = git_ok(root, "rev-parse", "HEAD") or "HEAD"
+    task = current_task(root)
+    if task is None:
+        return head
+    state = git_show(root, f"keyturn/internal/state/{task}.md") or ""
+    section = state.split("\n## Commits", 1)[1].split("\n## ", 1)[0] if "\n## Commits" in state else ""
+    listed = [found.group(1) for line in section.splitlines() if (found := STATE_COMMIT_RE.match(line.strip()))
+              and found.group(2) == "conventions"]
+    for sha in reversed(listed):
+        full = git_ok(root, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
+        if full and subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", full, head],
+                                   capture_output=True).returncode == 0:
+            return full
+    default = (git_ok(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "main")
+    return git_ok(root, "merge-base", head, default) or head
+
+
+def profile_at(root: Path, name: str, commit: str) -> tuple[dict | None, bool]:
+    """A part's profile, found as the gate finds it (ADR 0131): the project's at `commit` when it is there, or else
+    keyturn's. (None, project) when it cannot be read as a JSON object."""
+    text = git_show(root, f"{PROJECT_PROFILES}/{name}/profile.json", commit)
+    if text is not None:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None, True
+        return (data if isinstance(data, dict) else None), True
+    try:
+        data = read_json(ADAPTER.parent.parent / "profiles" / name / "profile.json")
+    except CannotCheck:
+        return None, False
+    return data, False
+
+
 def project_profiles(root: Path) -> list[str]:
-    """The profile names of the parts in keyturn/config.json at HEAD."""
-    text = git_show(root, "keyturn/config.json")
+    """The profile names of the parts in keyturn/config.json at the reference commit (ADR 0150)."""
+    text = git_show(root, "keyturn/config.json", reference_commit(root))
     try:
         data = json.loads(text) if text else {}
     except ValueError:
-        raise CannotCheck("keyturn/config.json at HEAD is not JSON: fix it, and start again") from None
+        raise CannotCheck("keyturn/config.json at the reference commit is not JSON: fix it, and start again") from None
     parts = data.get("parts", []) if isinstance(data, dict) else []
     parts = parts if isinstance(parts, list) else []
     return sorted({part["profile"] for part in parts if isinstance(part, dict) and isinstance(part.get("profile"), str)
@@ -231,11 +280,18 @@ def profile_hosts(root: Path) -> list[tuple[str, str]]:
     Until a project has its own profiles (#133, #134), these are keyturn's own profiles' READMEs."""
     plugin = ADAPTER.parent.parent
     found: list[tuple[str, str]] = []
+    commit = reference_commit(root)
     for name in project_profiles(root):
+        data, project = profile_at(root, name, commit)
+        if project:  # a project's own profile: its `hosts` field (ADR 0150)
+            hosts = data.get("hosts") if isinstance(data, dict) else None
+            found += [(item["host"], name) for item in (hosts if isinstance(hosts, list) else [])
+                      if isinstance(item, dict) and isinstance(item.get("host"), str) and HOST_RE.fullmatch(item["host"])
+                      and (item["host"], name) not in found]
+            continue
         readme = plugin / "profiles" / name / "README.md"
-        if not readme.is_file():
-            continue  # a project's own profile: its hosts are decided with its tools (#133, #134)
-        found += [(host, name) for host in readme_hosts(readme.read_text(encoding="utf-8")) if (host, name) not in found]
+        if readme.is_file():
+            found += [(host, name) for host in readme_hosts(readme.read_text(encoding="utf-8")) if (host, name) not in found]
     return found
 
 
@@ -253,10 +309,10 @@ def open_hosts(root: Path) -> set[str]:
 def profile_caches(root: Path) -> dict[str, str]:
     """The cache variables (name: folder) of the project's parts' profiles, read at HEAD, so that the tools the agents run
     in the sandbox keep their caches where sandboxed commands may write (ADR 0141)."""
-    plugin = ADAPTER.parent.parent
     caches: dict[str, str] = {}
+    commit = reference_commit(root)
     for name in project_profiles(root):
-        data = read_json(plugin / "profiles" / name / "profile.json")
+        data, _ = profile_at(root, name, commit)
         found = data.get("caches") if isinstance(data, dict) else None
         for variable, folder in (found.items() if isinstance(found, dict) else []):
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(folder)):
@@ -674,6 +730,7 @@ def main(argv: list | None = None) -> int:
         print(f"sandbox hosts declined: {', '.join(declined)} (a download from one of them fails: to allow it, start the "
               "session again with start_session.py --ask-again, and answer y for it)")
     print(browser_server.report(root))
+    print(environment_pins.report(root, Path.home()))
     return 0
 
 
