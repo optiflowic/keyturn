@@ -56,7 +56,7 @@ From the design document, note for each part: its location, its language, and ev
 
 ### 3. Choose the tools
 
-For each language in the design, choose one formatter and one linter.
+For each language in the design, choose one formatter and one linter. For a part whose profile is the project's own, read `references/choosing-the-tool-for-each-check.md` instead of the two bullets below, and follow it: it chooses the tool for each check, and each tool it records in the project's ADR is a profile tool that the design need not list (ADR 0154 in keyturn's `docs/adr/`).
 
 - With a stack profile: use its tools and defaults. Adapt a default only to the design or the size of the project, and say why under "Based on".
 - Without one: choose the formatter and linter most widely used for the language, at its newest stable release that is older than the waiting period, confirmed from its official source (its releases or its package registry) at the time you choose it, never from memory, and one that supports the part's runtime version in the design's "Stack" (ADR 0054 in keyturn's `docs/adr/`). It is used only once the design lists it with a passing check, which covers the supply-chain items of the design's dependency check. List each choice, with its version, under "Assumed defaults".
@@ -69,7 +69,7 @@ Then sort every tool by its kind (ADR 0015), and write the kind in "Tool kind":
 - **Profile tool**: a development tool the stack profile names (a linter, a formatter, their plugins). It needs no client approval, but it is used only when the design lists it as `profile tool` with its check.
 - **Other tool**: any development tool no profile names. Without a profile, every tool you assume is an other tool. It needs the client's approval, through the design and `design-summary.md` ("Must agree").
 
-Use a profile tool or an other tool only when the design's "Libraries and external services" lists it, with that kind and a passing check. If it is not listed, do not add it, its config, or its rules: report it to the architect, with its name, kind, and what it would check, so it is checked and recorded (and, for an other tool, approved by the client) in the design. Go on with the other tools, and list what is waiting in your report. Prefer a toolchain tool whenever it does the same job.
+Except for a project's own profile (above), use a profile tool or an other tool only when the design's "Libraries and external services" lists it, with that kind and a passing check. If it is not listed, do not add it, its config, or its rules: report it to the architect, with its name, kind, and what it would check, so it is checked and recorded (and, for an other tool, approved by the client) in the design. Go on with the other tools, and list what is waiting in your report. Prefer a toolchain tool whenever it does the same job.
 
 ### 4. Write the tool rules
 
@@ -102,7 +102,7 @@ Add a check for a design statement only when no tool rule can express it. For ea
 
 Before committing, check that:
 
-- every tool under "Tool rules" has its kind in "Tool kind", and is a toolchain tool, a gate scanner that is not in the project's dependencies, or a profile tool or other tool that the design lists with that kind and a passing check;
+- every tool under "Tool rules" has its kind in "Tool kind", and is a toolchain tool, a gate scanner that is not in the project's dependencies, a profile tool or other tool that the design lists with that kind and a passing check, or, for a project's own profile, a profile tool recorded in the project's ADR with its sources and its supply-chain check;
 - every file under "Tool rules" exists, and contains every rule its row names;
 - no file under "Tool rules", and not `conventions.md`, is in the design's "Areas the work may change" or "QA's tests", directly or through a glob. If one is, stop and report it to the architect: the developer or QA could change it;
 - every profile tool the design lists is installed at the design's version, when the profile says `conventions` installs them;

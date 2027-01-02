@@ -910,6 +910,20 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_fails(self.gate(), "FAIL protected-paths:")  # without the list, every commit is the developer's
 
+    def test_a_conventions_commit_after_the_developer_s_work_stops_the_gate(self):
+        # ADR 0154: the tool for each check is fixed once implement starts, so a later conventions commit cannot move the
+        # reference commit the gate reads the profile at (documents_commit, ADR 0031).
+        self.put("keyturn/internal/conventions.md", "# Conventions\n")
+        before = self.commit("conventions")
+        self.put("app/src/main.py", "print('developer')\n")
+        developer = self.commit("developer")
+        self.put("keyturn/internal/conventions.md", "# Conventions, changed\n")
+        later = self.commit("conventions again")
+        result = self.gate("--others", f"conventions:{before}", "--others", f"conventions:{later}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{later[:12]} (conventions): comes after {developer[:12]}, which is not named", result.stderr)
+        self.assertNotIn(before[:12] + " (conventions): comes after", result.stderr)
+
     def test_a_qa_commit_may_add_images_in_the_task_s_evidence_folder(self):
         # ADR 0069: QA commits its screenshots as the client's evidence, in the task's own folder; the developer may not.
         self.put("keyturn/client/evidence/task-1/sign-in-360.png", "PNG")
