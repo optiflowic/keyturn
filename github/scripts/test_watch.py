@@ -758,14 +758,15 @@ class WorkflowTest(unittest.TestCase):
 
 
 class GolangciLintInstallTest(unittest.TestCase):
-    """The gate workflow's "Install golangci-lint" step, run as written, with curl, go, and uname stood in (ADR 0113)."""
+    """The "Install golangci-lint" step for keyturn's go profile, as github/README.md gives it to add to the gate's workflow
+    (ADR 0152), run as written, with curl, go, and uname stood in (ADR 0113)."""
 
     STEP = "      - name: Install golangci-lint\n"
 
     @classmethod
     def setUpClass(cls):
-        text = (HERE.parent / "workflows" / "keyturn-gate.yml").read_text(encoding="utf-8")
-        step = text.split(cls.STEP, 1)[1].split("\n      - name: ", 1)[0]
+        text = (HERE.parent / "README.md").read_text(encoding="utf-8")
+        step = text.split(cls.STEP, 1)[1].split("\n      - name: ", 1)[0].split("\n```", 1)[0]
         cls.env = dict(re.findall(r"^          ([A-Z0-9_]+): (\S+)$", step, re.M))
         script = step.split("        run: |\n", 1)[1]
         cls.script = textwrap.dedent(script)

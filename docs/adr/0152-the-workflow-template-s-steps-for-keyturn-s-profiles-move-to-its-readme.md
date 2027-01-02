@@ -27,5 +27,6 @@ Option 2. The template has the step "Set up the pinned environment", which runs 
 - A person who copies the template for a project with keyturn's profiles adds the steps from the README; the setup says so. `design` still compares the project's copy, which has them, with its stack ([ADR 0092](0092-design-compared-with-the-gate-s-workflow.md)).
 - The README's steps, the `golangci-lint` pin among them, are moved as "Moving golangci-lint to another version" in `github/README.md` says, in that README or in a project's copy.
 - The environment step takes about as long as the steps it replaces for a project that pins a runtime: measured in the pull request that adds it.
+- The environment step does not put the pinned folders on the job's `PATH`, although ADR 0150 says CI's `PATH` gets them: the gate puts them first on its checks' `PATH` itself, and a pin an agent wrote could otherwise provide a command a later step runs, such as the `python3` that runs the gate, before the gate checks anything. A step a person adds after it finds the tools it installs, not the pins. This replaces that part of ADR 0150 for CI.
 - #356 removes the README's section with keyturn's profiles.
 - Once accepted, the status lines of ADR 0113 and ADR 0150 name this part.
