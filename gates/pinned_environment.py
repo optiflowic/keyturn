@@ -273,7 +273,7 @@ def place(folder: Path, entry: PurePosixPath) -> Path:
 
 def check_mode(entry: PurePosixPath, mode: int, folder: bool = False) -> None:
     """A set-user or set-group bit on a file stops the unpacking. On a folder it is dropped, never applied (settle sets
-    every folder to 0755): official archives carry it on folders from the machine that built them (Temurin's JDK)."""
+    every folder to 0755): official archives carry it on folders from the machine that built them (Temurin's JDK; ADR 0151)."""
     if not folder and mode & (stat.S_ISUID | stat.S_ISGID):
         raise UnpackError(f"{entry}: has a set-user or set-group bit")
 
