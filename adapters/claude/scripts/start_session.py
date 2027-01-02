@@ -400,6 +400,9 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
         if save is not None:
             save([change])
 
+    reserved = environment_pins.reserved_problems(root)  # before anything is asked: it cannot be used (ADR 0155)
+    if reserved:
+        raise Stop(say("pins_reserved", problems="; ".join(reserved)))
     hosts = sandbox["hosts"]
     marked = check_settings.open_hosts(root)
     listed = environment_pins.project_host_names(root)  # asked in the list below, with its checks (ADR 0150)
@@ -413,9 +416,6 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
         extra = say("open_host") if host in marked else ""
         yes = ask(say("host_question", host=host, profile=profile) + extra + note)
         record(functools.partial(set_host, host=host, yes=yes))
-    reserved = environment_pins.reserved_problems(root)  # never asked: it cannot be used (ADR 0155)
-    if reserved:
-        raise Stop(say("pins_reserved", problems="; ".join(reserved)))
     if environment_pins.pinned_items(root) or listed:
         try:
             environment_pins.review(root, check_settings.project_key(root), sandbox, ask_again, ask, record,

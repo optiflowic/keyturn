@@ -493,6 +493,7 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
                     # Only "could not check" (the network, for example): nothing was found against it, so the earlier
                     # approval stays, and the person is told (the maintainer's decision on #392).
                     write(say("pins_kept_unchecked"))
+                    record(_recheck(item, now))
             continue
         now_note = (say("now_allowed") if item.key in group(item)["approved"] else
                     say("now_declined") if item.key in group(item)["declined"] else "")
@@ -526,6 +527,16 @@ def _withdraw(item: Item, now: datetime.datetime) -> Callable[[dict], None]:
         group["approved"] = [value for value in group.get("approved", []) if value != item.key]
         checked = data.setdefault("environment", {}).setdefault("checked", {})
         checked[item.key] = {"kind": item.kind, "answer": "withdrawn", "at": now.strftime("%Y-%m-%dT%H:%MZ"),
+                             "results": {check.name: check.status for check in item.checks}}
+    return change
+
+
+def _recheck(item: Item, now: datetime.datetime) -> Callable[[dict], None]:
+    """An approval kept though a check could not be done again: still approved, with the latest results and when, so
+    that the delivery report names what the latest check could not do (ADR 0155)."""
+    def change(data: dict) -> None:
+        checked = data.setdefault("environment", {}).setdefault("checked", {})
+        checked[item.key] = {"kind": item.kind, "answer": "approved", "at": now.strftime("%Y-%m-%dT%H:%MZ"),
                              "results": {check.name: check.status for check in item.checks}}
     return change
 

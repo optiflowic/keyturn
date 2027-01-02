@@ -39,7 +39,10 @@ INSTALLED_KEYS = {"name", "version", "version_command", "commands"}
 # the gate and its wrappers, the start script, the settings check, the hooks, the roles' scripts, github/scripts, and the
 # gate's scanner. Found from the code: each subprocess call's command and each shutil.which name, and the wrappers' sh.
 RESERVED_COMMANDS = frozenset({"bash", "betterleaks", "bwrap", "claude", "curl", "dirname", "docker", "gh", "git",
-                               "lsof", "ps", "sh", "socat"})
+                               "lsof", "ps", "sh", "socat",
+                               # What those start by name in turn: the sandboxes (macOS's sandbox-exec), the shells the
+                               # AI tool runs commands in, and what git runs (ssh for a push, gpg for a signed commit).
+                               "sandbox-exec", "zsh", "ssh", "gpg"})
 RESERVED_HOW = ("a command keyturn's own scripts run by its name, which a pinned archive may not put on PATH (ADR 0155): "
                 "move the tool from environment.archives to environment.installed, for a person to install it, or pin "
                 "an archive whose folder of commands does not hold it")
@@ -49,16 +52,20 @@ def reserved_command(name: str) -> bool:
     """Whether a name on PATH would replace a command keyturn runs: any python too (python, python3, python3.13), and
     in any letter case, as a file system that ignores case finds Git for git."""
     name = name.lower()
-    return name in RESERVED_COMMANDS or re.fullmatch(r"python[0-9.]*", name) is not None
+    # git looks up git-<command> on PATH (git-lfs, git-credential-*), so every git- name is kept too.
+    return (name in RESERVED_COMMANDS or name.startswith("git-")
+            or re.fullmatch(r"python[0-9.]*", name) is not None)
 
 
 def reserved_files_problems(label: str, folder: Path) -> list[str]:
     """Each file in a folder of commands that would go first on PATH whose name keyturn runs, whatever the profile's
     `commands` say (ADR 0155)."""
+    if not folder.exists() and not folder.is_symlink():
+        return []  # nothing there, so nothing goes on PATH from it
     try:
         names = sorted(entry.name for entry in folder.iterdir() if reserved_command(entry.name))
-    except OSError:
-        return []
+    except OSError as error:  # a folder that cannot be listed may still be searched: never put it on PATH unread
+        return [f"{label}: its folder of commands cannot be listed ({error}), so what it would put on PATH is not known"]
     return [f"{label}: its folder of commands holds {name}, {RESERVED_HOW}" for name in names]
 
 

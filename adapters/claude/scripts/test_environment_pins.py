@@ -377,6 +377,8 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.assertEqual(sandbox["environment"]["approved"], [key])
         self.assertNotIn(start_session.say("pins_withdrawn"), lines)
         self.assertIn(start_session.say("pins_kept_unchecked"), lines)
+        self.assertEqual(sandbox["environment"]["checked"][key]["answer"], "approved")  # the latest results, for the report
+        self.assertEqual(sandbox["environment"]["checked"][key]["results"]["hash"], "could_not_check")
         environments = self.home / ".keyturn" / "environments"
         environment_pins.install(node_item(self.sha), "darwin_arm64", self.published(), environments)
         self.assertEqual(len(environment_pins.session_path(self.root, "darwin_arm64", {key}, "key", environments)), 1)

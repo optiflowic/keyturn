@@ -19,11 +19,11 @@ Separately, the start script's `--ask-again` checks an approved archive again. #
 
 ## Decision
 
-- **Reserved commands.** A pinned archive may not provide a command keyturn's own scripts run by its name: `bash`, `betterleaks` (the gate's scanner), `bwrap`, `claude`, `curl`, `dirname`, `docker`, `gh`, `git`, `lsof`, `ps`, `sh`, `socat`, and any `python` (`python`, `python3`, `python3.13`), in any letter case. The list is `RESERVED_COMMANDS` in `gates/pinned_environment.py`, found from the code: each command a script starts and each name it looks up on `PATH`. A script that starts a new command by name adds it there in the same change.
+- **Reserved commands.** A pinned archive may not provide a command keyturn's own scripts run by its name: `bash`, `betterleaks` (the gate's scanner), `bwrap`, `claude`, `curl`, `dirname`, `docker`, `gh`, `git`, `lsof`, `ps`, `sh`, `socat`, what those start by name in turn (`sandbox-exec`, `zsh`, `ssh`, `gpg`, and every `git-` name, which git looks up on `PATH`), and any `python` (`python`, `python3`, `python3.13`), in any letter case. A folder that cannot be listed is refused too. The list is `RESERVED_COMMANDS` in `gates/pinned_environment.py`, found from the code: each command a script starts and each name it looks up on `PATH`. A script that starts a new command by name adds it there in the same change.
 - **Both the profile and the folder.** A profile whose archive names such a command in `commands` is refused, and so is an installed archive whose folder of commands holds a file of such a name, whatever the profile says.
 - **The start script and the gate both stop**, with the reason and the way out: the start script before anything is asked (for the profile) and before the session starts (for the folder), the gate, and CI's environment step through it, as a setup error. The way out is to move the tool from `environment.archives` to `environment.installed`, for a person to install it (it is then found where the person put it, not on a folder keyturn adds), or to pin an archive whose folder does not hold it.
 - **Moving such a tool to `installed`** is allowed after the base pinned it from an archive, as the only exception to ADR 0150's rule that a tool pinned from an archive stays pinned from one. A base profile from before this decision is still read.
-- **A recheck** (`--ask-again`) takes an earlier approval back only when a check finds a problem. When a check only could not be done, the approval stays, the archive is installed and used as before, and the list says that it could not be checked this time.
+- **A recheck** (`--ask-again`) takes an earlier approval back only when a check finds a problem. When a check only could not be done, the approval stays, the archive is installed and used as before, the list says that it could not be checked this time, and the latest results are recorded with it, so that the delivery report names what could not be checked.
 
 ## Reasons
 
@@ -36,5 +36,7 @@ Separately, the start script's `--ask-again` checks an approved archive again. #
 ## Consequences
 
 - A project that needs a reserved command at a version of its own has it installed by a person, and the delivery report names it as a tool a person installed.
+- Not covered: a package a lock file installs can ship a command of such a name in a folder the gate puts first on its checks' `PATH` (such as `node_modules/.bin`), as before this decision; the probe of #135 and `docs/profile-bypasses.md` are where that is looked at.
+- `conventions` pins such a tool's archive never: it puts the tool in `environment.installed` (`references/pinning-the-environment.md`).
 - The list must follow the scripts: a new command started by name goes into `RESERVED_COMMANDS` in the same change, which the pre-pull-request review checks.
 - A test in the gate's suite and in the start script's covers the profile and the folder; the start script's tests cover a recheck that could not be done.

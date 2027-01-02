@@ -325,7 +325,8 @@ class StartSessionTest(unittest.TestCase):
         item = pins.node_item(sha)
         # Named in the profile: it stops before anything is asked (ADR 0155).
         profile.write_text(json.dumps({"environment": {"archives": [dict(item, commands=["node", "git"])],
-                                                       "installed": [], "locked": []}}), encoding="utf-8")
+                                                       "installed": [], "locked": []},
+                                       "hosts": [{"host": "nodejs.org", "for": "the Node.js archive"}]}), encoding="utf-8")
         self.commit_config([{"path": "app", "profile": "app"}])
         with mock.patch.object(environment_pins, "platform_name", return_value="darwin_arm64"), \
                 self.assertRaisesRegex(start_session.Stop, "provides git"):
