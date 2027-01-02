@@ -876,10 +876,10 @@ VERSION_TOKEN = re.compile(r"(?<![0-9.])[0-9]+(?:\.[0-9]+)+")
 
 def says_version(output: str, version: str) -> bool:
     """The first version-like number in a tool's output is the version, whole: not part of a longer number (1.2 is not
-    1.21 or 1.2.3), and not a pre-release of it (1.2.3-rc1). A tool that prints another version first does not say it."""
-    if "." not in version:
-        return re.search(rf"(?<![0-9A-Za-z.]){re.escape(version)}(?![0-9A-Za-z.-])", output) is not None
-    first = VERSION_TOKEN.search(output)
+    1.21 or 1.2.3, and 26 is not 126 or 26.0.1), and not a pre-release of it (1.2.3-rc1). A tool that prints another
+    version first does not say it. A bare number is compared with the first bare number of the output."""
+    token = VERSION_TOKEN if "." in version else re.compile(r"(?<![0-9.])[0-9]+")
+    first = token.search(output)
     if first is None or not output.startswith(version, first.start()):
         return False
     return re.match(r"(?![0-9A-Za-z-])(?!\.[0-9])", output[first.start() + len(version):]) is not None

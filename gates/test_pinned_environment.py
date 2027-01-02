@@ -133,6 +133,12 @@ class UnpackTest(unittest.TestCase):
         self.assert_refused(tar_archive(self.folder, [(info("bin/tool", mode=0o2755), b"x")]), "set-user")
         self.assert_refused(zip_archive(self.folder, [("bin/tool", stat.S_IFREG | 0o4755, b"x")]), "set-user")
 
+    def test_a_set_group_bit_on_a_folder_is_dropped_not_applied(self):
+        # As in Temurin's JDK archive, whose folders carry it from the machine that built them.
+        archive = tar_archive(self.folder, [info("jdk", tarfile.DIRTYPE, 0o2755), (info("jdk/bin/java", mode=0o755), b"x")])
+        environment.unpack(archive, sha(archive), self.destination)
+        self.assertEqual(stat.S_IMODE((self.destination / "jdk").stat().st_mode), 0o755)
+
     def test_too_large_or_too_many_is_refused(self):
         self.assert_refused(tar_archive(self.folder, [(info("big"), b"x" * 2000)]), "more than the cap", max_bytes=1000)
         self.assert_refused(tar_archive(self.folder, [(info("a"), b"x" * 600), (info("b"), b"x" * 600)]),
@@ -263,7 +269,7 @@ class FieldsTest(unittest.TestCase):
         self.assertTrue(any("commands" in p for p in self.problems({"archives": [item], "installed": [], "locked": []})))
 
     def test_versions_and_version_commands(self):
-        for version in ("v1.2.3", "22", "go1.23.4", "1.2 beta"):
+        for version in ("v1.2.3", "go1.23.4", "1.2 beta", "26."):
             with self.subTest(version=version):
                 item = archive_item(version=version)
                 self.assertTrue(any("version:" in p for p in self.problems({"archives": [item], "installed": [], "locked": []})))
@@ -271,6 +277,7 @@ class FieldsTest(unittest.TestCase):
         self.assertTrue(any("must start with one of the item's commands" in p
                             for p in self.problems({"archives": [item], "installed": [], "locked": []})))
         self.assertEqual(self.problems({"archives": [archive_item(version="1.2.3-rc.1")], "installed": [], "locked": []}), [])
+        self.assertEqual(self.problems({"archives": [archive_item(version="26")], "installed": [], "locked": []}), [])
 
     def test_a_command_is_accounted_for_once(self):
         value = {"archives": [archive_item()], "installed": [], "locked": ["tool"]}

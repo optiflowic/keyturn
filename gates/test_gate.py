@@ -2204,6 +2204,11 @@ class ResolveEnvironmentTest(unittest.TestCase):
         self.assertFalse(self.gate.says_version("tool 1.2.3-rc1", "1.2.3"))
         self.assertFalse(self.gate.says_version("tool 2.0.0 (asked for 1.2.3)", "1.2.3"))
         self.assertTrue(self.gate.says_version("tool 1.2.3+build5", "1.2.3"))
+        self.assertTrue(self.gate.says_version('openjdk version "26" 2026-03-17', "26"))
+        self.assertFalse(self.gate.says_version('openjdk version "26.0.1" 2026-04-21', "26"))
+        self.assertFalse(self.gate.says_version("tool 126", "26"))
+        self.assertFalse(self.gate.says_version("tool 26-ea", "26"))
+        self.assertFalse(self.gate.says_version("tool 1 (26)", "26"))
 
 
 class SecretScanTest(unittest.TestCase):

@@ -35,8 +35,9 @@ ARCHIVE_KEYS = {"name", "version", "version_command", "publisher", "commands", "
 OPTIONAL_ARCHIVE_KEYS = {"release_data"}
 PLATFORM_KEYS = {"url", "sha256", "folder"}
 INSTALLED_KEYS = {"name", "version", "version_command", "commands"}
-# A version as the gate compares it: digits with at least one dot, and an optional pre-release or build part.
-VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)+([-+][0-9A-Za-z.-]+)?")
+# A version as the gate compares it: digits, with dots or not (some official releases are a bare number, such as 26),
+# and an optional pre-release or build part.
+VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?")
 
 # Caps on what one archive may unpack to. A runtime is a few hundred megabytes unpacked.
 MAX_BYTES = 4 << 30
@@ -87,8 +88,8 @@ def item_problems(at: str, item: dict) -> list[str]:
     if not (isinstance(item["name"], str) and NAME_RE.fullmatch(item["name"])):
         problems.append(f"{at}: name: must be a lowercase name")
     if not (isinstance(item["version"], str) and VERSION_RE.fullmatch(item["version"])):
-        problems.append(f"{at}: version: must be the version as the tool prints it, digits with a dot (such as 1.2.3), "
-                        "with no prefix such as v")
+        problems.append(f"{at}: version: must be the version as the tool prints it, digits with or without dots (such as 1.2.3 "
+                        "or 26), with no prefix such as v")
     problems += commands_problems(at, item["commands"])
     command = item["version_command"]
     if not (isinstance(command, list) and command and all(isinstance(word, str) and word for word in command)):
@@ -270,8 +271,10 @@ def place(folder: Path, entry: PurePosixPath) -> Path:
     return folder / entry
 
 
-def check_mode(entry: PurePosixPath, mode: int) -> None:
-    if mode & (stat.S_ISUID | stat.S_ISGID):
+def check_mode(entry: PurePosixPath, mode: int, folder: bool = False) -> None:
+    """A set-user or set-group bit on a file stops the unpacking. On a folder it is dropped, never applied (settle sets
+    every folder to 0755): official archives carry it on folders from the machine that built them (Temurin's JDK)."""
+    if not folder and mode & (stat.S_ISUID | stat.S_ISGID):
         raise UnpackError(f"{entry}: has a set-user or set-group bit")
 
 
@@ -299,7 +302,7 @@ def unpack_tar(file: Path, folder: Path, max_bytes: int, max_entries: int) -> No
         names = {inside(member.name) for member in members}
         for member in members:
             entry = inside(member.name)
-            check_mode(entry, member.mode)
+            check_mode(entry, member.mode, member.isdir())
             target = place(folder, entry)
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
@@ -343,7 +346,7 @@ def unpack_zip(file: Path, folder: Path, max_bytes: int, max_entries: int) -> No
             entry = inside(member.filename)
             mode = member.external_attr >> 16
             kind = stat.S_IFMT(mode)
-            check_mode(entry, mode)
+            check_mode(entry, mode, member.is_dir() or kind == stat.S_IFDIR)
             target = place(folder, entry)
             if member.is_dir() or kind == stat.S_IFDIR:
                 target.mkdir(parents=True, exist_ok=True)
