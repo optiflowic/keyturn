@@ -1,0 +1,228 @@
+"""Tests of environment.py: the pinned environment's fields, and how an archive is checked and unpacked (ADR 0150).
+
+The unpacking runs outside the sandbox on an archive an agent pinned, so most tests here are bad archives, each of which
+must stop the unpacking and leave nothing behind."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import stat
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import environment
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def tar_archive(folder: Path, entries: list[tarfile.TarInfo | tuple[tarfile.TarInfo, bytes]], mode: str = "w:gz",
+                name: str = "a.tar.gz") -> Path:
+    path = folder / name
+    with (tarfile.open(path, "w:xz") if mode == "w:xz" else tarfile.open(path, "w:gz")) as bundle:
+        for entry in entries:
+            if isinstance(entry, tuple):
+                info, data = entry
+                info.size = len(data)
+                bundle.addfile(info, io.BytesIO(data))
+            else:
+                bundle.addfile(entry)
+    return path
+
+
+def info(name: str, kind: bytes = tarfile.REGTYPE, mode: int = 0o644, link: str = "") -> tarfile.TarInfo:
+    entry = tarfile.TarInfo(name)
+    entry.type, entry.mode, entry.linkname = kind, mode, link
+    return entry
+
+
+def zip_archive(folder: Path, entries: list[tuple[str, int, bytes]]) -> Path:
+    path = folder / "a.zip"
+    with zipfile.ZipFile(path, "w") as bundle:
+        for name, mode, data in entries:
+            item = zipfile.ZipInfo(name)
+            item.external_attr = mode << 16
+            bundle.writestr(item, data)
+    return path
+
+
+class UnpackTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.destination = self.folder / "installed" / "x"
+
+    def assert_refused(self, archive: Path, words: str, **limits):
+        with self.assertRaises(environment.UnpackError) as caught:
+            environment.unpack(archive, sha(archive), self.destination, **limits)
+        self.assertIn(words, str(caught.exception))
+        self.assertFalse(self.destination.exists())
+        leftovers = list((self.folder / "installed").iterdir()) if (self.folder / "installed").exists() else []
+        self.assertEqual(leftovers, [], "a refused archive leaves nothing behind")
+
+    def test_a_good_archive_is_unpacked_with_its_commands_runnable(self):
+        archive = tar_archive(self.folder, [info("tool-1.0", tarfile.DIRTYPE, 0o755),
+                                            (info("tool-1.0/bin/tool", mode=0o755), b"#!/bin/sh\necho 1.0\n"),
+                                            (info("tool-1.0/README", mode=0o644), b"read me"),
+                                            info("tool-1.0/bin/alias", tarfile.SYMTYPE, link="tool")])
+        self.assertEqual(environment.unpack(archive, sha(archive), self.destination), self.destination)
+        self.assertTrue(os.access(self.destination / "tool-1.0/bin/tool", os.X_OK))
+        self.assertFalse(os.access(self.destination / "tool-1.0/README", os.X_OK))
+        self.assertEqual(os.readlink(self.destination / "tool-1.0/bin/alias"), "tool")
+
+    def test_tar_xz_and_zip_are_read(self):
+        archive = tar_archive(self.folder, [(info("bin/tool", mode=0o755), b"x")], mode="w:xz", name="a.tar.xz")
+        environment.unpack(archive, sha(archive), self.destination)
+        self.assertTrue((self.destination / "bin/tool").is_file())
+        other = self.folder / "installed" / "y"
+        archive = zip_archive(self.folder, [("bin/tool", stat.S_IFREG | 0o755, b"x")])
+        environment.unpack(archive, sha(archive), other)
+        self.assertTrue(os.access(other / "bin/tool", os.X_OK))
+
+    def test_a_wrong_sha256_unpacks_nothing(self):
+        archive = tar_archive(self.folder, [(info("bin/tool"), b"x")])
+        with self.assertRaises(environment.UnpackError) as caught:
+            environment.unpack(archive, "0" * 64, self.destination)
+        self.assertIn("not the pinned", str(caught.exception))
+        self.assertFalse(self.destination.exists())
+
+    def test_another_kind_of_file_is_refused(self):
+        archive = self.folder / "a.tar.gz"
+        archive.write_bytes(b"#!/bin/sh\necho not an archive\n")
+        self.assert_refused(archive, "not a .tar.gz")
+
+    def test_paths_that_lead_outside_are_refused(self):
+        for name in ("../evil", "bin/../../evil", "/etc/evil"):
+            with self.subTest(name=name):
+                self.assert_refused(tar_archive(self.folder, [(info(name), b"x")]), "outside" if ".." in name else "absolute")
+        self.assert_refused(zip_archive(self.folder, [("../evil", stat.S_IFREG | 0o644, b"x")]), "outside")
+
+    def test_links_that_point_outside_are_refused(self):
+        for target in ("../../etc/passwd", "/etc/passwd", "a/../../x"):
+            with self.subTest(target=target):
+                self.assert_refused(tar_archive(self.folder, [info("link", tarfile.SYMTYPE, link=target)]), "outside")
+        self.assert_refused(zip_archive(self.folder, [("link", stat.S_IFLNK | 0o777, b"../../etc/passwd")]), "outside")
+
+    def test_a_file_written_through_an_earlier_link_is_refused(self):
+        # x/y/z points at the top (inside, read lexically), so x/y/z/../w would land above the folder on disk.
+        archive = tar_archive(self.folder, [info("x/y", tarfile.DIRTYPE, 0o755),
+                                            info("x/y/z", tarfile.SYMTYPE, link="../.."),
+                                            (info("x/y/z/w"), b"x")])
+        self.assert_refused(archive, "through the link")
+
+    def test_hard_links_to_anything_but_an_earlier_file_are_refused(self):
+        self.assert_refused(tar_archive(self.folder, [info("h", tarfile.LNKTYPE, link="/etc/passwd")]), "absolute")
+        self.assert_refused(tar_archive(self.folder, [info("h", tarfile.LNKTYPE, link="missing")]), "hard link")
+
+    def test_a_hard_link_to_an_earlier_file_is_a_copy(self):
+        archive = tar_archive(self.folder, [(info("bin/tool", mode=0o755), b"x"), info("bin/same", tarfile.LNKTYPE, link="bin/tool")])
+        environment.unpack(archive, sha(archive), self.destination)
+        self.assertEqual((self.destination / "bin/same").read_bytes(), b"x")
+        self.assertNotEqual((self.destination / "bin/same").stat().st_ino, (self.destination / "bin/tool").stat().st_ino)
+
+    def test_special_files_and_set_id_bits_are_refused(self):
+        for kind in (tarfile.CHRTYPE, tarfile.BLKTYPE, tarfile.FIFOTYPE):
+            with self.subTest(kind=kind):
+                self.assert_refused(tar_archive(self.folder, [info("dev", kind)]), "special file")
+        self.assert_refused(tar_archive(self.folder, [(info("bin/tool", mode=0o4755), b"x")]), "set-user")
+        self.assert_refused(tar_archive(self.folder, [(info("bin/tool", mode=0o2755), b"x")]), "set-user")
+        self.assert_refused(zip_archive(self.folder, [("bin/tool", stat.S_IFREG | 0o4755, b"x")]), "set-user")
+
+    def test_too_large_or_too_many_is_refused(self):
+        self.assert_refused(tar_archive(self.folder, [(info("big"), b"x" * 2000)]), "more than the cap", max_bytes=1000)
+        self.assert_refused(tar_archive(self.folder, [(info("a"), b"x" * 600), (info("b"), b"x" * 600)]),
+                            "more than the cap", max_bytes=1000)
+        self.assert_refused(zip_archive(self.folder, [("big", stat.S_IFREG | 0o644, b"x" * 2000)]), "more than the cap",
+                            max_bytes=1000)
+        self.assert_refused(tar_archive(self.folder, [(info(f"f{n}"), b"") for n in range(5)]), "entries", max_entries=4)
+
+    def test_a_zip_entry_larger_than_its_header_says_is_refused(self):
+        archive = zip_archive(self.folder, [("big", stat.S_IFREG | 0o644, b"x" * 5000)])
+        data = bytearray(archive.read_bytes())
+        # Lower the sizes the central directory and the local header give, so that only the bytes read can tell.
+        with zipfile.ZipFile(archive) as bundle:
+            member = bundle.infolist()[0]
+        real = (5000).to_bytes(4, "little")
+        data = data.replace(real, (10).to_bytes(4, "little"))
+        archive.write_bytes(bytes(data))
+        with self.assertRaises(environment.UnpackError):
+            environment.unpack(archive, sha(archive), self.destination, max_bytes=1000)
+        self.assertFalse(self.destination.exists())
+        self.assertTrue(member.file_size == 5000)
+
+    def test_duplicate_entries_are_refused(self):
+        self.assert_refused(tar_archive(self.folder, [(info("a"), b"1"), (info("a"), b"2")]), "cannot unpack")
+
+    def test_an_installed_folder_is_kept_as_it_is(self):
+        self.destination.mkdir(parents=True)
+        (self.destination / "marker").write_text("kept")
+        archive = tar_archive(self.folder, [(info("bin/tool"), b"x")])
+        environment.unpack(archive, sha(archive), self.destination)
+        self.assertEqual((self.destination / "marker").read_text(), "kept")
+
+
+GOOD_PIN = {"url": "https://example.org/tool-1.0-linux-x64.tar.gz", "sha256": "a" * 64, "folder": "tool-1.0/bin"}
+
+
+def archive_item(**changes) -> dict:
+    item = {"name": "tool", "version": "1.0", "publisher": "example.org", "commands": ["tool"],
+            "platforms": {"linux_x64": dict(GOOD_PIN)}}
+    item.update(changes)
+    return item
+
+
+class FieldsTest(unittest.TestCase):
+    def problems(self, value) -> list[str]:
+        return environment.environment_problems("profile p", value)
+
+    def test_a_good_environment_passes(self):
+        value = {"archives": [archive_item(release_data="https://example.org/releases.json")],
+                 "installed": [{"name": "other", "version": "2", "commands": ["other"]}], "locked": ["lint"]}
+        self.assertEqual(self.problems(value), [])
+        self.assertEqual(sorted(environment.provided(value)), ["lint", "other", "tool"])
+
+    def test_bad_pins_are_named(self):
+        cases = {
+            "url: must be an https URL": {"url": "http://example.org/a.tar.gz"},
+            "url: must name a .tar.gz": {"url": "https://example.org/installer.pkg"},
+            "sha256": {"sha256": "ABC"},
+            "folder: must be a folder inside": {"folder": "../bin"},
+        }
+        for words, change in cases.items():
+            with self.subTest(words=words):
+                item = archive_item(platforms={"linux_x64": {**GOOD_PIN, **change}})
+                self.assertTrue(any(words in p for p in self.problems({"archives": [item], "installed": [], "locked": []})))
+        item = archive_item(platforms={"windows_x64": dict(GOOD_PIN)})
+        self.assertTrue(any("not a platform" in p for p in self.problems({"archives": [item], "installed": [], "locked": []})))
+        item = archive_item(commands=["bin/tool"])
+        self.assertTrue(any("commands" in p for p in self.problems({"archives": [item], "installed": [], "locked": []})))
+
+    def test_a_command_is_accounted_for_once(self):
+        value = {"archives": [archive_item()], "installed": [], "locked": ["tool"]}
+        self.assertTrue(any("both locked and provided" in p for p in self.problems(value)))
+
+    def test_the_three_lists_are_required(self):
+        self.assertTrue(self.problems({"archives": []}))
+        self.assertTrue(self.problems([]))
+
+    def test_hosts(self):
+        self.assertEqual(environment.hosts_problems("p", [{"host": "registry.example.org", "for": "packages"}]), [])
+        for bad in ([{"host": "Registry.example.org", "for": "x"}], [{"host": "example.org"}],
+                    [{"host": "https://example.org", "for": "x"}], "example.org",
+                    [{"host": "a.example.org", "for": "x"}, {"host": "a.example.org", "for": "y"}]):
+            with self.subTest(bad=bad):
+                self.assertTrue(environment.hosts_problems("p", bad))
+
+    def test_source_host(self):
+        self.assertEqual(environment.source_host("https://Registry.example.org/pkg/-/pkg-1.0.tgz"), "registry.example.org")
+        for line in ("http://registry.example.org/a", "git+ssh://git@example.org/a", "file:../a", "a"):
+            self.assertIsNone(environment.source_host(line))
+
+
+if __name__ == "__main__":
+    unittest.main()
