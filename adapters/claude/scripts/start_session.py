@@ -273,6 +273,9 @@ def read_sandbox_file(path: Path, root: Path) -> dict:
         raise Stop(say("file_unreadable", error=error)) from None
     if not isinstance(data.get("hosts", {}), dict):
         raise Stop(say("file_damaged", path=path, what="hosts"))
+    if not isinstance(data.get("environment", {}), dict) or not all(
+            isinstance(data.get("environment", {}).get(key, []), list) for key in ("approved", "declined")):
+        raise Stop(say("file_damaged", path=path, what="environment"))
     if not isinstance(data.get("docker_socket", {}), dict):
         data.pop("docker_socket")  # asked again, if the task records the decision
     if data and data.get("repository") != str(root.resolve()):
@@ -334,7 +337,7 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
 
     hosts = sandbox["hosts"]
     marked = check_settings.open_hosts(root)
-    listed = {host for host, _, _ in environment_pins.project_hosts(root)}  # asked in the list below (ADR 0150)
+    listed = environment_pins.project_host_names(root)  # asked in the list below, with its checks (ADR 0150)
     for host, profile in check_settings.profile_hosts(root):
         if host in listed:
             continue
@@ -351,6 +354,8 @@ def approve(sandbox: dict, root: Path, ask_again: bool,
                                     lambda line: print(line, file=sys.stderr))
         except ValueError as error:
             raise Stop(say("pins_conflict", error=error)) from None
+        except environment_pins.DamagedAnswers as error:
+            raise Stop(say("file_damaged", path=keyturn_folder() / "sandbox", what=error)) from None
     task = check_settings.current_task(root)
     if task is None or not check_settings.socket_approved(root, task):
         # An answer for another task, or one whose decision is gone, opens nothing (ADR 0134).

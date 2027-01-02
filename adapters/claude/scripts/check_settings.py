@@ -248,8 +248,12 @@ def reference_commit(root: Path) -> str:
             newest = full
     if newest:
         return newest
-    default = (git_ok(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") or "main")
-    return git_ok(root, "merge-base", head, default) or head
+    default = git_ok(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    point = git_ok(root, "merge-base", head, default) if default else None
+    if point is None:  # never HEAD on a task branch (ADR 0150)
+        raise CannotCheck("the default branch is not known, so the task's profiles cannot be read where the task branch "
+                          "left it: run git remote set-head origin --auto, and start again")
+    return point
 
 
 def profile_at(root: Path, name: str, commit: str) -> tuple[dict | None, bool]:

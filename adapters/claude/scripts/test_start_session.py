@@ -217,6 +217,8 @@ class StartSessionTest(unittest.TestCase):
 
     def test_the_socket_is_asked_only_with_the_task_s_decision(self):
         self.commit_config([])
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.git("switch", "-q", "-c", "task/t1")
         state = self.root / "keyturn" / "internal" / "state"
         state.mkdir(parents=True)

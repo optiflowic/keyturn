@@ -81,6 +81,11 @@ class EnvironmentPinsTest(unittest.TestCase):
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
+    def default_branch(self) -> None:
+        """origin/HEAD, as deliver requires (its step 2), at the current commit."""
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
     def commit(self, profile: dict | None, message: str = "conventions") -> str:
         (self.root / "keyturn").mkdir(exist_ok=True)
         (self.root / "keyturn" / "config.json").write_text(json.dumps({"parts": [{"path": "app", "profile": "app"}]}))
@@ -116,9 +121,27 @@ class EnvironmentPinsTest(unittest.TestCase):
         archive, npm, node_host = self.items(self.published())
         self.assertEqual(set(self.statuses(archive).values()), {"ok"})
         self.assertEqual(archive.blocked(), [])
-        self.assertEqual(self.statuses(npm), {"Host of a pinned archive": "not_checked"})
-        self.assertEqual(self.statuses(node_host), {"Host of a pinned archive": "ok"})
+        self.assertEqual(self.statuses(npm), {"Where an archive above comes from": "not_checked"})
+        self.assertEqual(self.statuses(node_host), {"Where an archive above comes from": "ok"})
         self.assertEqual(npm.blocked(), [])
+
+    def test_a_host_of_a_blocked_archive_is_not_vouched_for(self):
+        self.commit(self.profile(node_item(self.sha, publisher="example.org"),
+                                 hosts=[{"host": "nodejs.org", "for": "the archive"}]))
+        host = self.items(self.published())[1]
+        self.assertEqual(self.statuses(host), {"Where an archive above comes from": "not_checked"})
+
+    def test_every_platform_s_url_is_shown_and_its_date_checked(self):
+        item = node_item(self.sha)
+        linux = URL.replace("darwin-arm64.tar.xz", "linux-x64.tar.xz")
+        item["platforms"]["linux_x64"] = {"url": linux, "sha256": self.sha, "folder": "bin"}
+        self.commit(self.profile(item, hosts=[]))
+        fetch = self.published()
+        fetch.texts["https://nodejs.org/dist/v26.15.1/SHASUMS256.txt"] += f"{self.sha}  node-v26.15.1-linux-x64.tar.xz\n"
+        fetch.dates[linux] = NOW - datetime.timedelta(days=1)
+        archive = self.items(fetch)[0]
+        self.assertIn(linux, archive.source)
+        self.assertEqual(self.statuses(archive)["Waiting period (7 days)"], "problem")
 
     def test_a_source_not_under_the_publisher_cannot_be_approved(self):
         for url, publisher in (("https://nodejs.org.example.com/node.tar.xz", "nodejs.org"),
@@ -126,11 +149,18 @@ class EnvironmentPinsTest(unittest.TestCase):
                                ("https://github.com/nodejs/node/releases/download/v1/node.tar.gz", "github.com")):
             self.assertFalse(environment_pins.under_publisher(url, publisher), url)
         self.assertTrue(environment_pins.under_publisher("https://dl.nodejs.org/a.tar.xz", "nodejs.org"))
+        for url, publisher in (("https://github.com/nodejs/node/../../evil/t/releases/download/v1/x.tar.gz", "github.com/nodejs/node"),
+                               ("https://github.com/nodejs/node/%2e%2e/evil/x.tar.gz", "github.com/nodejs/node"),
+                               ("https://evil.com/x.tar.gz", "com"),
+                               ("https://github.com/adoptium/x/releases/download/v1/a.tar.gz", "github.com/adoptium"),
+                               ("https://raw.githubusercontent.com/evil/x/a.tar.gz", "githubusercontent.com"),
+                               ("https://evil.storage.googleapis.com/a.tar.gz", "storage.googleapis.com")):
+            self.assertFalse(environment_pins.under_publisher(url, publisher), url)
         self.assertTrue(environment_pins.under_publisher(
-            "https://github.com/adoptium/temurin27-binaries/releases/download/x/a.tar.gz", "github.com/adoptium"))
+            "https://github.com/adoptium/temurin27-binaries/releases/download/x/a.tar.gz", "github.com/adoptium/temurin27-binaries"))
         self.commit(self.profile(node_item(self.sha, publisher="example.org")))
         archive = self.items(self.published())[0]
-        self.assertEqual(self.statuses(archive)["Source is the publisher's"], "problem")
+        self.assertEqual(self.statuses(archive)["From the publisher's own place"], "problem")
         self.assertTrue(archive.blocked())
 
     def test_nothing_is_fetched_from_a_source_that_is_not_the_publisher_s(self):
@@ -171,7 +201,7 @@ class EnvironmentPinsTest(unittest.TestCase):
     def test_a_hash_that_differs_from_the_publisher_s_cannot_be_approved(self):
         self.commit(self.profile())
         archive = self.items(self.published(sha="0" * 64))[0]
-        self.assertEqual(self.statuses(archive)["Hash"], "problem")
+        self.assertEqual(self.statuses(archive)["Same bytes as the publisher's (SHA-256)"], "problem")
         self.assertTrue(archive.blocked())
 
     def test_with_no_checksum_published_the_archive_is_downloaded_and_compared(self):
@@ -179,18 +209,18 @@ class EnvironmentPinsTest(unittest.TestCase):
         fetch = self.published()
         fetch.texts = {}
         archive = self.items(fetch)[0]
-        self.assertEqual(self.statuses(archive)["Hash"], "none_published")
+        self.assertEqual(self.statuses(archive)["Same bytes as the publisher's (SHA-256)"], "none_published")
         self.assertEqual(fetch.downloads, [URL])
         self.assertEqual(archive.blocked(), [])
         fetch.files = {}
         unreachable = self.items(fetch)[0]
-        self.assertEqual(self.statuses(unreachable)["Hash"], "could_not_check")
+        self.assertEqual(self.statuses(unreachable)["Same bytes as the publisher's (SHA-256)"], "could_not_check")
         self.assertTrue(unreachable.blocked())
 
     def test_a_github_release_gives_its_date_and_its_checksum_asset(self):
         url = "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27%2B4/jdk.tar.gz"
         api = "https://api.github.com/repos/adoptium/temurin27-binaries/releases/tags/jdk-27%2B4"
-        item = node_item(self.sha, url=url, publisher="github.com/adoptium")
+        item = node_item(self.sha, url=url, publisher="github.com/adoptium/temurin27-binaries")
         fetch = StandIn(texts={api: json.dumps({"published_at": "2026-11-17T10:00:00Z", "assets": [
             {"name": "jdk.tar.gz.sha256.txt", "browser_download_url": url + ".sha256.txt"}]}),
             url + ".sha256.txt": f"{self.sha}  jdk.tar.gz\n"})
@@ -208,6 +238,7 @@ class EnvironmentPinsTest(unittest.TestCase):
 
     def test_the_profile_is_read_at_the_newest_conventions_commit_not_at_head(self):
         conventions = self.commit(self.profile(hosts=[]))
+        self.default_branch()
         self.git("switch", "-q", "-c", "task/t1")
         state = self.root / "keyturn" / "internal" / "state"
         state.mkdir(parents=True)
@@ -224,6 +255,7 @@ class EnvironmentPinsTest(unittest.TestCase):
 
     def test_off_a_task_with_no_conventions_commit_the_branch_point_is_read(self):
         base = self.commit(None, "no profile")
+        self.default_branch()
         self.git("switch", "-q", "-c", "task/t2")
         self.commit(self.profile(hosts=[]), "conventions, not recorded yet")
         self.assertEqual(check_settings.reference_commit(self.root), base)
@@ -310,11 +342,21 @@ class EnvironmentPinsTest(unittest.TestCase):
         sandbox.parent.mkdir(parents=True)
         sandbox.write_text(json.dumps({"hosts": {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]}}))
         (self.home / ".keyturn" / "environments" / self.sha).mkdir(parents=True)
-        self.assertIn("node 26.15.1 is not approved", environment_pins.report(self.root, self.home, "darwin_arm64"))
+        self.assertIn("node 26.15.1 is not approved",
+                      environment_pins.report(self.root, self.home, "darwin_arm64", self.home / ".keyturn" / "environments"))
         key = environment_pins.item_key(check_settings.project_key(self.root), node_item(self.sha))
         sandbox.write_text(json.dumps({"hosts": {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]},
                                        "environment": {"approved": [key], "declined": []}}))
-        self.assertEqual(environment_pins.report(self.root, self.home, "darwin_arm64"), "environment: ready")
+        folder = self.home / ".keyturn" / "environments" / self.sha / "node-v26.15.1-darwin-arm64" / "bin"
+        folder.mkdir(parents=True)
+        environments = self.home / ".keyturn" / "environments"
+        line = environment_pins.report(self.root, self.home, "darwin_arm64", environments, "/usr/bin")
+        self.assertIn("installed, but not on this session's PATH", line)
+        self.assertEqual(environment_pins.report(self.root, self.home, "darwin_arm64", environments, str(folder)),
+                         "environment: ready")
+        sandbox.write_text(json.dumps({"hosts": {"approved": ["nodejs.org"], "declined": ["registry.npmjs.org"]},
+                                       "environment": {"approved": [], "declined": [key]}}))
+        self.assertIn("--ask-again", environment_pins.report(self.root, self.home, "darwin_arm64", environments))
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -35,6 +36,10 @@ WAITING_DAYS = 7  # ADR 0054; a project's own accepted ADR may set another, whic
 DOWNLOAD_TIMEOUT = 600
 CHECKSUM_NAMES = re.compile(r"sha256|shasum|checksum", re.IGNORECASE)
 CODE_HOSTS = {"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"}
+# Hosts where anyone can put files: never a publisher's domain by themselves (their subdomains neither).
+SHARED_HOSTS = CODE_HOSTS | {"githubusercontent.com", "github.io", "gitlab.io", "storage.googleapis.com",
+                             "s3.amazonaws.com", "amazonaws.com", "cloudfront.net", "blob.core.windows.net",
+                             "sourceforge.net", "npmjs.org", "pypi.org", "pythonhosted.org"}
 GITHUB_RELEASE = re.compile(r"^/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/]+)$")
 
 # The results, in plain words. Each is shown in Japanese and English.
@@ -44,16 +49,16 @@ WORDS = {
     "ok": ("問題なし", "no problem"),
     "problem": ("問題あり", "problem"),
     "could_not_check": ("確かめられなかった", "could not check"),
-    "none_published": ("発行元が値を出していない", "the publisher publishes none"),
+    "none_published": ("一部だけ確かめた", "partly checked"),
     "not_checked": ("確かめる方法がない", "no way to check"),
 }
 BLOCKING = {"problem"}  # in every check; in a required one (the source, the hash), also could_not_check (ADR 0150)
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
 
 
 def plain(text: str) -> str:
-    """Profile text as it is shown: a control character (a new line, an escape sequence) is shown as `?`, so that what an
-    agent wrote cannot draw a line or a result of its own in the list."""
+    """Profile text as it is shown: a control character (a new line, an escape sequence) or a character that changes the
+    direction or hides text is shown as `?`, so that what an agent wrote cannot draw a line or a result of its own."""
     return CONTROL.sub("?", text)
 
 
@@ -63,7 +68,8 @@ class Check:
     what_en: str
     status: str
     detail: str = ""
-    required: bool = False  # "could not check" blocks it too (ADR 0150: the source and the hash)
+    required: bool = False
+    detail_ja: str = ""  # "could not check" blocks it too (ADR 0150: the source and the hash)
 
 
 @dataclass
@@ -164,12 +170,17 @@ def under_publisher(url: str, publisher: str) -> bool:
     host = (parts.hostname or "").lower()
     if parts.scheme != "https" or not host:
         return False
+    segments = parts.path.split("/")
+    if any(urllib.parse.unquote(segment) in (".", "..") or "/" in urllib.parse.unquote(segment) for segment in segments):
+        return False  # curl would resolve a dot segment to another owner's path
     publisher = publisher.strip().lower().rstrip("/")
-    if publisher in CODE_HOSTS:
-        return False  # a code host alone is anyone's: its owner is the publisher
     if "/" in publisher:
         domain, _, path = publisher.partition("/")
+        if domain in CODE_HOSTS and len(path.split("/")) != 2:
+            return False  # on a code host, the owner and the repository
         return host == domain and parts.path.lower().startswith(f"/{path}/")
+    if "." not in publisher or publisher in SHARED_HOSTS or any(publisher.endswith("." + shared) for shared in SHARED_HOSTS):
+        return False  # a top-level domain, or a host where anyone can put files, is nobody's
     return host == publisher or host.endswith("." + publisher)
 
 
@@ -201,14 +212,24 @@ def release_date(item: dict, url: str, fetch: Fetcher) -> tuple[datetime.datetim
 
 def check_waiting(item: dict, url: str, fetch: Fetcher, now: datetime.datetime) -> Check:
     date, where = release_date(item, url, fetch)
+    what = ("公開から 7 日たったか", "Waiting period (7 days)")
     if date is None:
-        return Check("公開から 7 日たったか", "Waiting period (7 days)", "could_not_check",
-                     "the source gives no release date")
+        return Check(*what, "could_not_check", "the source gives no release date", detail_ja="公開日が分かりません")
     days = (now - date).days
     if days < WAITING_DAYS:
-        return Check("公開から 7 日たったか", "Waiting period (7 days)", "problem",
-                     f"published {date.date()} ({days} days ago, {where})")
-    return Check("公開から 7 日たったか", "Waiting period (7 days)", "ok", f"published {date.date()} ({where})")
+        return Check(*what, "problem", f"published {date.date()} ({days} days ago, {where})",
+                     detail_ja=f"{date.date()} の公開で、まだ {days} 日です")
+    return Check(*what, "ok", f"published {date.date()} ({where})", detail_ja=f"{date.date()} の公開")
+
+
+def check_waiting_all(item: dict, fetch: Fetcher, now: datetime.datetime) -> Check:
+    """The waiting period for every platform's archive: the worst result is shown (a problem, then could not check)."""
+    results = [check_waiting(item, pin["url"], fetch, now) for _, pin in sorted(item["platforms"].items())]
+    for status in ("problem", "could_not_check"):
+        worst = [result for result in results if result.status == status]
+        if worst:
+            return worst[0]
+    return results[0]
 
 
 def checksum_lines(text: str) -> dict[str, str]:
@@ -254,10 +275,13 @@ def published_checksum(url: str, fetch: Fetcher) -> str | None:
 
 def check_hash(item: dict, fetch: Fetcher, work: Path) -> Check:
     """Every platform's pin against the publisher's checksum; with none published, against the archive downloaded."""
-    what = ("ハッシュが公式の値と合うか", "Hash")
+    what = ("中身が発行元の出したものと同じか（SHA-256）", "Same bytes as the publisher's (SHA-256)")
 
     def result(status: str, detail: str) -> Check:
-        return Check(*what, status, detail, required=True)
+        japanese = {"problem": "公式の値と合いません", "could_not_check": "ダウンロードできませんでした",
+                    "none_published": "発行元が値を出していないので、ダウンロードしたものと比べただけです",
+                    "ok": "発行元の出している値と合います"}[status]
+        return Check(*what, status, detail, required=True, detail_ja=japanese)
 
     published, downloaded, wrong, unreachable = [], [], [], []
     for platform_id, pin in sorted(item["platforms"].items()):
@@ -326,6 +350,18 @@ def project_hosts(root: Path) -> list[tuple[str, str, str]]:
     return found
 
 
+def project_host_names(root: Path) -> set[str]:
+    """Every host a project profile's `hosts` field names, even when the field is wrong (the gate stops on it then):
+    such a host is never asked on its own, without the checks (ADR 0150)."""
+    names: set[str] = set()
+    for _, data in project_data(root):
+        value = data.get("hosts")
+        for entry in value if isinstance(value, list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("host"), str):
+                names.add(entry["host"])
+    return names
+
+
 def conflicts(items: list[tuple[str, dict]]) -> list[str]:
     """Commands that two different pinned items provide (ADR 0150: the script stops, and conventions chooses one)."""
     by_command: dict[str, dict] = {}
@@ -339,35 +375,40 @@ def conflicts(items: list[tuple[str, dict]]) -> list[str]:
 
 
 def build_items(root: Path, project: str, platform_id: str, fetch: Fetcher, now: datetime.datetime,
-                work: Path) -> list[Item]:
-    """The archives and the hosts to show, each with its checks done."""
+                work: Path, write_progress: Callable[[str], None] = lambda _: None) -> list[Item]:
+    """The archives and the hosts to show, each with its checks done. Downloads can take minutes: each item is said."""
     items: list[Item] = []
     pinned = pinned_items(root)
-    archive_hosts = {(urllib.parse.urlsplit(pin["url"]).hostname or "").lower()
-                     for _, item in pinned for pin in item["platforms"].values()}
+    archive_hosts: set[str] = set()
     for profile, item in pinned:
         pin = item["platforms"].get(platform_id)
-        url = pin["url"] if pin else next(iter(item["platforms"].values()))["url"]
+        urls = "\n".join(f"{platform}: {value['url']}" for platform, value in sorted(item["platforms"].items()))
         commands = ", ".join(item["commands"])
         source_ok = all(under_publisher(p["url"], item["publisher"]) for p in item["platforms"].values())
-        checks = [Check("入手元が発行元の場所か", "Source is the publisher's", "ok" if source_ok else "problem",
-                        f"publisher {item['publisher']}", required=True)]
+        checks = [Check("発行元の場所から入れるか", "From the publisher's own place", "ok" if source_ok else "problem",
+                        f"publisher {item['publisher']}", required=True, detail_ja=f"発行元: {item['publisher']}")]
         if source_ok:  # nothing is fetched from a source that is not the publisher's
-            checks += [check_waiting(item, url, fetch, now), check_hash(item, fetch, work)]
+            write_progress(f"{item['name']} {item['version']} を確かめています / checking {item['name']} {item['version']}")
+            checks += [check_waiting_all(item, fetch, now), check_hash(item, fetch, work)]
         if pin is None:
-            checks.append(Check("このマシンの版があるか", "A pin for this machine", "problem", f"none for {platform_id}"))
+            checks.append(Check("このマシン用があるか", "A pin for this machine", "problem", f"none for {platform_id}",
+                                detail_ja=f"{platform_id} 用がありません"))
         items.append(Item("archive", item_key(project, item), f"{item['name']} {item['version']}",
                           f"{item['name']} {item['version']} を入れる（コマンド: {commands}）",
-                          f"install {item['name']} {item['version']} (commands: {commands})", url,
+                          f"install {item['name']} {item['version']} (commands: {commands})", urls,
                           f"パート {profile} の検査と、エージェントのコマンド。エージェントが書き換えられない場所に入れます",
                           f"part {profile}'s checks, and the agents' commands; installed where the agents cannot "
                           "change it", checks, item))
+        if not items[-1].blocked():  # only an item that can be approved vouches for its hosts
+            archive_hosts |= {(urllib.parse.urlsplit(value["url"]).hostname or "").lower()
+                              for value in item["platforms"].values()}
     for host, profile, purpose in project_hosts(root):
         known = host in archive_hosts
-        checks = [Check("固定したファイルの入手元か", "Host of a pinned archive", "ok" if known else "not_checked",
-                        "" if known else "what is sent there is not checked")]
+        checks = [Check("上のファイルの入手元か", "Where an archive above comes from", "ok" if known else "not_checked",
+                        "" if known else "what is sent there or fetched from it is not checked",
+                        detail_ja="" if known else "そこへ送るもの、そこから来るものは確かめていません")]
         items.append(Item("host", host, host, f"{host} への接続を許す", f"allow connections to {host}",
-                          f"パート {profile} のプロファイル", f"{purpose}（パート {profile} の道具）",
+                          f"パート {profile} のプロファイル / part {profile}'s profile", f"{purpose}（パート {profile} の道具）",
                           f"{purpose} (part {profile}'s tools)", checks, {"host": host}))
     return items
 
@@ -375,21 +416,25 @@ def build_items(root: Path, project: str, platform_id: str, fetch: Fetcher, now:
 def show(items: list[Item], write: Callable[[str], None]) -> None:
     """The list, for someone who sees it for the first time: each item, what it is, where it comes from, what it is
     for, and each check in plain words, in Japanese and English."""
-    write(f"確かめが要るものが {len(items)} 件あります。1 件ずつ、入れてよいか（つないでよいか）を聞きます。")
-    write(f"{len(items)} item(s) need your approval. You are asked about each one.")
+    write(f"確かめが要るものが {len(items)} 件あります。確かめた結果を見て、1 件ずつ答えてください"
+          "（問題のあるものは聞きません）。")
+    write(f"{len(items)} item(s) need your answer. Read the results, and answer for each (one with a problem is not "
+          "asked).")
     for number, item in enumerate(items, start=1):
         write("")
         write(plain(f"[{number}/{len(items)}] {item.title}"))
         write(plain(f"  何を / What:       {item.what_ja}"))
         write(plain(f"                     {item.what_en}"))
-        write(plain(f"  どこから / From:   {item.source}"))
+        for number_of_line, line in enumerate(item.source.split("\n")):
+            write(plain(("  どこから / From:   " if number_of_line == 0 else "                     ") + line))
         write(plain(f"  何に使う / For:    {item.for_ja}"))
         write(plain(f"                     {item.for_en}"))
         write("  確かめた結果 / Checks:")
         for check in item.checks:
             ja, en = WORDS[check.status]
             detail = f" ({check.detail})" if check.detail else ""
-            write(plain(f"    - {check.what_ja}: {ja}"))
+            detail_ja = f"（{check.detail_ja}）" if check.detail_ja else ""
+            write(plain(f"    - {check.what_ja}: {ja}{detail_ja}"))
             write(plain(f"      {check.what_en}: {en}{detail}"))
         if item.blocked():
             write("  → 問題があるか、確かめられなかったので、今は認められません。時間をおいて始め直すか、タスクを "
@@ -411,9 +456,10 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
     if clash:
         raise ValueError("two pinned items provide " + ", ".join(clash) + ": conventions chooses one")
     answers = sandbox.setdefault("environment", {})
+    if not isinstance(answers, dict) or not all(isinstance(answers.get(key, []), list) for key in ("approved", "declined")):
+        raise DamagedAnswers("environment")
     for key in ("approved", "declined"):
-        if not isinstance(answers.get(key), list):
-            answers[key] = []
+        answers.setdefault(key, [])
     hosts = sandbox["hosts"]
 
     def answered(item: Item) -> bool:
@@ -423,7 +469,7 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
 
     with tempfile.TemporaryDirectory(prefix="keyturn-check-") as work:
         pending = [item for item in build_items(root, project, platform_id, fetch or Fetcher(), now or now_utc(),
-                                                Path(work)) if ask_again or not answered(item)]
+                                                Path(work), write) if ask_again or not answered(item)]
     if not pending:
         return
     show(pending, write)
@@ -431,10 +477,17 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
     for number, item in enumerate(pending, start=1):
         if item.blocked():
             continue
+        group = answers if item.kind == "archive" else hosts
+        now_note = (" （今は許可 / now: approved）" if item.key in group["approved"] else
+                    " （今は不許可 / now: declined）" if item.key in group["declined"] else "")
         question = (f"[{number}/{len(pending)}] {item.title}: 入れてよいですか / install it?" if item.kind == "archive"
-                    else f"[{number}/{len(pending)}] {item.title}: 接続を許しますか / allow it?")
+                    else f"[{number}/{len(pending)}] {item.title}: 接続を許しますか / allow it?") + now_note
         yes = ask(plain(question))
         record(_answer(item, yes))
+
+
+class DamagedAnswers(Exception):
+    """The sandbox file's answers for the pins are not in the form the script writes."""
 
 
 def _answer(item: Item, yes: bool) -> Callable[[dict], None]:
@@ -480,37 +533,47 @@ def session_path(root: Path, platform_id: str, approved: set[str], project: str,
 # --- The line for deliver -------------------------------------------------------------------------------------------
 
 
-def report(root: Path, home: Path, platform_id: str | None = None) -> str:
-    """One line for check_settings.py: `environment: ready`, `environment: none`, or `environment: pending (<items>)`,
-    what a `conventions` commit pinned that this machine has not installed (ADR 0150). Read inside the sandbox, where
-    ~/.keyturn/ can be read."""
-    import check_settings
+def report(root: Path, home: Path, platform_id: str | None = None, environments: Path | None = None,
+           path: str | None = None) -> str:
+    """One line for check_settings.py: `environment: ready`, `environment: none (...)`, or `environment: pending (...)`:
+    what a `conventions` commit pinned or named that this session does not have (ADR 0150). Run inside the session, so
+    an archive is ready only when its folder is on this session's PATH, not only installed."""
+    import check_settings as settings
     platform_id = platform_id or platform_name()
     try:
-        items = pinned_items(root)
-    except check_settings.CannotCheck as error:
-        return f"environment: pending (cannot read the profiles: {error})"
-    hosts = project_hosts(root)
+        items, hosts = pinned_items(root), project_hosts(root)
+        answers = settings.read_json(home / ".keyturn" / "sandbox" / f"{settings.project_key(root)}.json") or {}
+    except settings.CannotCheck as error:
+        return f"environment: pending (cannot read: {error}): fix it, and start the session again with start_session.py"
     if not items and not hosts:
         return "environment: none (no project profile pins an archive or names a host)"
-    import check_settings as settings
-    answers = settings.read_json(home / ".keyturn" / "sandbox" / f"{settings.project_key(root)}.json") or {}
-    approved_hosts = settings.list_at(answers, ("hosts", "approved")) + settings.list_at(answers, ("hosts", "declined"))
-    environments = home / ".keyturn" / "environments"
-    missing = [f"host {host} is not answered" for host, _, _ in hosts if host not in approved_hosts]
+    environments = environments or pinned_environment.environments_root()
+    on_path = (os.environ.get("PATH", "") if path is None else path).split(os.pathsep)
+    answered_hosts = settings.list_at(answers, ("hosts", "approved")) + settings.list_at(answers, ("hosts", "declined"))
     approved = settings.list_at(answers, ("environment", "approved"))
+    declined = settings.list_at(answers, ("environment", "declined"))
     project = settings.project_key(root)
+    missing = [f"host {host} is not answered" for host, _, _ in hosts if host not in answered_hosts]
+    blocked = []
     for _, item in items:
         pin = item["platforms"].get(platform_id)
+        key = item_key(project, item)
+        name = f"{item['name']} {item['version']}"
         if pin is None:
-            missing.append(f"{item['name']} {item['version']} has no pin for {platform_id}")
-        elif item_key(project, item) not in approved:
-            missing.append(f"{item['name']} {item['version']} is not approved")
-        elif not (environments / pin["sha256"]).is_dir():
-            missing.append(f"{item['name']} {item['version']} is not installed")
+            blocked.append(f"{name} has no pin for {platform_id}")
+        elif key in declined:
+            missing.append(f"{name} was declined (start_session.py --ask-again asks again)")
+        elif key not in approved:
+            missing.append(f"{name} is not approved (its checks may have found a problem)")
+        elif not (environments / pin["sha256"] / pin["folder"]).is_dir():
+            missing.append(f"{name} is not installed")
+        elif str(environments / pin["sha256"] / pin["folder"]) not in on_path:
+            missing.append(f"{name} is installed, but not on this session's PATH")
+    if blocked:
+        return (f"environment: pending ({'; '.join(blocked + missing)}): conventions changes the pins")
     if missing:
         return (f"environment: pending ({'; '.join(missing)}): start the session again with start_session.py, and "
-                "answer for each")
+                "answer for each; an item whose checks found a problem is not asked, and conventions changes it")
     return "environment: ready"
 
 
