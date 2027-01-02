@@ -8,6 +8,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -279,6 +280,72 @@ class RunRoleTest(RoleCase):
         args = ["security-review", "--base", self.commits[0], "--head", merged, "--documents", self.commits[1],
                 "--task", "delivery-1"]
         self.assertEqual(self.play(scenario, *args, env=env)[0], 2)
+
+    def test_security_review_names_the_containers_its_gate_and_its_run_leave(self):
+        """A container that began to run during the gate security-review runs, or during its run, is named (#371)."""
+        scenario = self.good()
+        env = self.fake_gate(0, [self.SECRETS_PASSED])
+        ran = Path(env["FAKE_GATE_LOG"] + ".args")  # the fake gate writes it when it runs
+        listings = iter([{"old"}, {"old", "gate-one", "tied-one"}])
+        seen_gate: list[bool] = []
+
+        def listing():
+            seen_gate.append(ran.exists())
+            return next(listings)
+        details = {"gate-one": {"State": {"Running": True}, "Mounts": [{"Source": "/tmp/keyturn-gate-x/head"}]},
+                   "tied-one": {"State": {"Running": True}, "Mounts": [{"Source": str(self.repo / "app")}]}}
+        stopped = []
+
+        def docker(*args):
+            if args[:1] == ("inspect",):
+                return json.dumps([details[args[1]]])
+            if args[:1] == ("stop",):
+                stopped.append(args[-1])
+                return args[-1]
+            return None
+
+        which = shutil.which
+
+        def found(name, *rest, **named):  # docker is there, whatever this machine has
+            return "/bin/x" if name == "docker" else which(name, *rest, **named)
+
+        with mock.patch.object(run_role, "containers", listing), \
+                mock.patch.object(run_role.shutil, "which", found), mock.patch.object(run_role, "docker", docker):
+            code, _, err = self.play(scenario, *self.review_args("security-review", "--task", "delivery-1"), env=env)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen_gate, [False, True])  # listed before the gate ran, and once after the run
+        named = "started during the run, was not stopped: only QA's run stops containers"
+        self.assertEqual(err.count(f"run_role: left running: the container gate-one, {named}"), 1)
+        self.assertEqual(err.count(f"run_role: left running: the container tied-one, {named}"), 1)
+        self.assertEqual(stopped, [])  # named, never stopped: only QA's run stops containers (ADR 0123)
+
+    def test_security_review_names_the_containers_when_it_stops_after_its_gate(self):
+        """A run that stops after the gate ran (here, a log with no line of the secret scan: exit 3) still names what the
+        gate left (#371)."""
+        env = self.fake_gate(0, [])
+        ran = Path(env["FAKE_GATE_LOG"] + ".args")
+        listings = iter([{"old"}, {"old", "gate-one"}])
+        details = {"gate-one": {"State": {"Running": True}, "Mounts": []}}
+        which = shutil.which
+
+        def found(name, *rest, **named):
+            return "/bin/x" if name == "docker" else which(name, *rest, **named)
+
+        def docker(*args):
+            return json.dumps([details[args[1]]]) if args[0] == "inspect" else None
+
+        with mock.patch.object(run_role, "containers", lambda: next(listings)), \
+                mock.patch.object(run_role.shutil, "which", found), mock.patch.object(run_role, "docker", docker):
+            code, _, err = self.play(self.good(), *self.review_args("security-review", "--task", "delivery-1"), env=env)
+        self.assertEqual(code, run_role.EXIT_NOT_NOW, err)
+        self.assertTrue(ran.exists())  # the gate ran
+        self.assertEqual(err.count("left running: the container gate-one"), 1)
+
+    def test_review_takes_no_snapshot_of_the_containers(self):
+        scenario = self.good()
+        with mock.patch.object(run_role, "containers_before", side_effect=AssertionError("no snapshot")):
+            code, _, err = self.play(scenario, *self.review_args("review"))
+        self.assertEqual(code, 0, err)
 
     def test_security_review_gets_the_gate_s_scan_results_from_a_gate_it_runs_itself(self):
         scenario = self.good()
@@ -1249,6 +1316,31 @@ class ContainersTest(unittest.TestCase):
             run_role.stop_containers(repository, {"old"})
         self.assertEqual(sorted(stopped), ["compose", "mount"])
         self.assertIn("left running: the container other", stderr.getvalue())
+
+    def test_a_sandbox_that_keeps_docker_out_is_named_in_one_line_not_as_a_failure(self):
+        folder = Path(tempfile.mkdtemp())
+        for sockets, allowed in (([], False), (["/var/run/docker.sock"], True)):
+            settings = folder / "settings.json"
+            settings.write_text(json.dumps({"sandbox": {"network": {"allowUnixSockets": sockets}}}), encoding="utf-8")
+            stderr = io.StringIO()
+            with mock.patch.dict(os.environ, {run_role.check_settings.SESSION_VARIABLE: str(settings)}), \
+                    mock.patch.object(run_role.shutil, "which", lambda name: "/usr/bin/docker"), \
+                    mock.patch.object(run_role, "docker", lambda *args: None), redirect_stderr(stderr):
+                self.assertIsNone(run_role.containers_before(inside=True))
+                run_role.stop_containers(folder, None)
+            if allowed:
+                self.assertIn("could not list the containers before the run", stderr.getvalue())
+                self.assertNotIn("does not allow Docker", stderr.getvalue())
+            else:
+                self.assertEqual(stderr.getvalue(),
+                                 "run_role: the sandbox does not allow Docker, so the containers were not checked\n")
+
+    def test_outside_the_sandbox_a_listing_that_fails_is_named(self):
+        stderr = io.StringIO()
+        with mock.patch.object(run_role.shutil, "which", lambda name: "/usr/bin/docker"), \
+                mock.patch.object(run_role, "docker", lambda *args: None), redirect_stderr(stderr):
+            self.assertIsNone(run_role.containers_before())
+        self.assertIn("could not list the containers before the run", stderr.getvalue())
 
     def test_no_docker_stops_nothing(self):
         with mock.patch.object(run_role, "docker", lambda *args: None):
