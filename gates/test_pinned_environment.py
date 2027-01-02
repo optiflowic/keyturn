@@ -208,6 +208,12 @@ class UnpackTest(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
 
+    def test_links_that_resolve_outside_only_together_are_refused(self):
+        # Each link reads inside on its own; together, d/l2 leads above the folder. The final walk is what catches it.
+        archive = tar_archive(self.folder, [info("l1", tarfile.SYMTYPE, link="."), info("d", tarfile.DIRTYPE, 0o755),
+                                            info("d/l2", tarfile.SYMTYPE, link="../l1/..")])
+        self.assert_refused(archive, "outside")
+
     def test_duplicate_entries_are_refused(self):
         self.assert_refused(tar_archive(self.folder, [(info("a"), b"1"), (info("a"), b"2")]), "cannot unpack")
 
@@ -223,7 +229,8 @@ GOOD_PIN = {"url": "https://example.org/tool-1.0-linux-x64.tar.gz", "sha256": "a
 
 
 def archive_item(**changes) -> dict:
-    item = {"name": "tool", "version": "1.0", "publisher": "example.org", "commands": ["tool"],
+    item = {"name": "tool", "version": "1.0", "version_command": ["tool", "--version"], "publisher": "example.org",
+            "commands": ["tool"],
             "platforms": {"linux_x64": dict(GOOD_PIN)}}
     item.update(changes)
     return item
@@ -235,7 +242,7 @@ class FieldsTest(unittest.TestCase):
 
     def test_a_good_environment_passes(self):
         value = {"archives": [archive_item(release_data="https://example.org/releases.json")],
-                 "installed": [{"name": "other", "version": "2", "commands": ["other"]}], "locked": ["lint"]}
+                 "installed": [{"name": "other", "version": "2.0", "commands": ["other"], "version_command": ["other", "-v"]}], "locked": ["lint"]}
         self.assertEqual(self.problems(value), [])
         self.assertEqual(sorted(environment.provided(value)), ["lint", "other", "tool"])
 
@@ -255,6 +262,16 @@ class FieldsTest(unittest.TestCase):
         item = archive_item(commands=["bin/tool"])
         self.assertTrue(any("commands" in p for p in self.problems({"archives": [item], "installed": [], "locked": []})))
 
+    def test_versions_and_version_commands(self):
+        for version in ("v1.2.3", "22", "go1.23.4", "1.2 beta"):
+            with self.subTest(version=version):
+                item = archive_item(version=version)
+                self.assertTrue(any("version:" in p for p in self.problems({"archives": [item], "installed": [], "locked": []})))
+        item = archive_item(version_command=["other", "--version"])
+        self.assertTrue(any("must start with one of the item's commands" in p
+                            for p in self.problems({"archives": [item], "installed": [], "locked": []})))
+        self.assertEqual(self.problems({"archives": [archive_item(version="1.2.3-rc.1")], "installed": [], "locked": []}), [])
+
     def test_a_command_is_accounted_for_once(self):
         value = {"archives": [archive_item()], "installed": [], "locked": ["tool"]}
         self.assertTrue(any("both locked and provided" in p for p in self.problems(value)))
@@ -273,6 +290,7 @@ class FieldsTest(unittest.TestCase):
 
     def test_source_host(self):
         self.assertEqual(environment.source_host("https://Registry.example.org/pkg/-/pkg-1.0.tgz"), "registry.example.org")
+        self.assertEqual(environment.source_host("https://registry.example.org:443/a"), "registry.example.org")
         for line in ("http://registry.example.org/a", "git+ssh://git@example.org/a", "file:../a", "a",
                      "https://registry.example.org:8443/a", "https://registry.example.org/a b", "https://x.example.org/a#f",
                      "https://user@registry.example.org/a"):

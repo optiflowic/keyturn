@@ -1918,7 +1918,7 @@ class GateTest(unittest.TestCase):
         pin = {"url": "https://example.org/python.tar.gz", "sha256": "f" * 64, "folder": "bin"}
         platforms = {name: dict(pin) for name in ("darwin_arm64", "darwin_x64", "linux_x64", "linux_arm64")}
         self.write_profile(dict(PROFILE, environment={"archives": [{
-            "name": "python", "version": "3.0", "publisher": "example.org", "commands": [PY], "platforms": platforms}],
+            "name": "python", "version": "3.0", "version_command": [PY, "--version"], "publisher": "example.org", "commands": [PY], "platforms": platforms}],
             "installed": [], "locked": []}))
         result = self.gate()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
@@ -1933,7 +1933,7 @@ class GateTest(unittest.TestCase):
 
     def test_a_tool_installed_by_a_person_is_checked_for_its_recorded_version(self):
         recorded = {"archives": [], "locked": [], "installed": [
-            {"name": "python", "version": platform.python_version(), "commands": [PY]}]}
+            {"name": "python", "version": platform.python_version(), "commands": [PY], "version_command": [PY, "--version"]}]}
         self.write_profile(dict(PROFILE, environment=recorded))
         self.commit_change()
         result = self.gate()
@@ -1941,7 +1941,7 @@ class GateTest(unittest.TestCase):
 
     def test_a_tool_installed_by_a_person_at_another_version_stops_the_gate(self):
         self.write_profile(dict(PROFILE, environment={"archives": [], "locked": [], "installed": [
-            {"name": "python", "version": "0.0.1", "commands": [PY]}]}))
+            {"name": "python", "version": "0.0.1", "commands": [PY], "version_command": [PY, "--version"]}]}))
         self.commit_change()
         result = self.gate()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
@@ -1951,9 +1951,8 @@ class GateTest(unittest.TestCase):
         # The tool's version command reads a file of the part's folder, as a runtime that follows a project file would.
         version = [PY, "-c", "import pathlib, platform; p = pathlib.Path('.toolchain'); "
                              "print(p.read_text().strip() if p.exists() else platform.python_version())"]
-        profile = dict(PROFILE, tools=[dict(PROFILE["tools"][0], version=version)], environment={
-            "archives": [], "locked": [], "installed": [
-                {"name": "python", "version": platform.python_version(), "commands": [PY]}]})
+        profile = dict(PROFILE, environment={"archives": [], "locked": [], "installed": [
+            {"name": "python", "version": platform.python_version(), "commands": [PY], "version_command": version}]})
         self.write_profile(profile)
         self.put("app/.toolchain", "9.9.9\n")
         self.commit("a developer commit names another toolchain")
@@ -1963,13 +1962,13 @@ class GateTest(unittest.TestCase):
 
     def test_taking_the_environment_out_after_the_base_stops_the_gate(self):
         recorded = {"archives": [], "locked": [], "installed": [
-            {"name": "python", "version": platform.python_version(), "commands": [PY]}]}
+            {"name": "python", "version": platform.python_version(), "commands": [PY], "version_command": [PY, "--version"]}]}
         self.write_profile(dict(PROFILE, environment=recorded))
         self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(PROFILE))
         conventions = self.commit("conventions takes the pins out")
         result = self.gate("--others", f"conventions:{conventions}")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn("environment: pinned at the base, and taken out since", result.stderr)
+        self.assertIn("environment: there at the base, and taken out since", result.stderr)
 
     SOURCES = {"lock": "deps.lock", "read": [PY, "-c", "import sys; print(sys.stdin.read())"]}
 
@@ -2004,7 +2003,7 @@ class GateTest(unittest.TestCase):
 
     def test_taking_the_project_s_profile_out_for_keyturn_s_stops_the_gate(self):
         recorded = {"archives": [], "locked": [], "installed": [
-            {"name": "python", "version": platform.python_version(), "commands": [PY]}]}
+            {"name": "python", "version": platform.python_version(), "commands": [PY], "version_command": [PY, "--version"]}]}
         self.write_profile(dict(PROFILE, environment=recorded))
         (self.profiles / "fake").mkdir()
         (self.profiles / "fake" / "profile.json").write_text(json.dumps(PROFILE), encoding="utf-8")
@@ -2012,11 +2011,11 @@ class GateTest(unittest.TestCase):
         conventions = self.commit("conventions falls back to keyturn's profile")
         result = self.gate("--others", f"conventions:{conventions}")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn("environment: pinned at the base, and taken out since", result.stderr)
+        self.assertIn("environment: there at the base, and taken out since", result.stderr)
 
     def test_moving_a_recorded_tool_to_the_lock_file_stops_the_gate(self):
         recorded = {"archives": [], "locked": [], "installed": [
-            {"name": "python", "version": platform.python_version(), "commands": [PY]}]}
+            {"name": "python", "version": platform.python_version(), "commands": [PY], "version_command": [PY, "--version"]}]}
         self.write_profile(dict(PROFILE, environment=recorded))
         moved = dict(PROFILE, environment={"archives": [], "installed": [], "locked": [PY]},
                      pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": [PY, "-c", "pass"]},
@@ -2047,9 +2046,60 @@ class GateTest(unittest.TestCase):
         self.commit("a developer adds a package")
         self.assert_fails(self.gate(), "FAIL package-sources [app]: https://registry.example.org:8443/a.tgz: not an https URL")
 
+    def test_pointing_the_part_at_another_profile_without_pins_stops_the_gate(self):
+        self.write_profile(dict(PROFILE, environment=RECORDED))
+        self.put(f"{PROJECT_PROFILES}/other/profile.json", json.dumps(dict(PROFILE, name="other")))
+        self.put("keyturn/config.json", json.dumps(
+            {"client_language": "en", "english_only": True, "parts": [{"path": "app", "profile": "other"}]}))
+        conventions = self.commit("conventions names another profile for app")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("part app (profile fake at the base, other now): environment: there at the base, and taken out since",
+                      result.stderr)
+
+    def test_taking_hosts_and_sources_out_after_the_base_stops_the_gate(self):
+        self.write_profile(dict(PROFILE, hosts=[], sources={"lock": "sources.lock", "read": [PY, "-c", "pass"]}))
+        self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(PROFILE))
+        conventions = self.commit("conventions takes the sources out")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("hosts: there at the base, and taken out since", result.stderr)
+        self.assertIn("sources: there at the base, and taken out since", result.stderr)
+
+    def test_a_tool_pinned_from_an_archive_is_not_left_to_a_person_later(self):
+        pin = {"url": "https://example.org/python.tar.gz", "sha256": "f" * 64, "folder": "bin"}
+        self.write_profile(dict(PROFILE, environment={"installed": [], "locked": [], "archives": [{
+            "name": "python", "version": "3.0", "version_command": [PY, "--version"], "publisher": "example.org",
+            "commands": [PY], "platforms": {"linux_x64": pin}}]}))
+        self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(dict(PROFILE, environment=RECORDED)))
+        conventions = self.commit("conventions leaves python to a person")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{PY} was pinned from an archive at the base, and is left to a person to install now", result.stderr)
+
+    def test_a_base_profile_that_cannot_be_read_stops_the_check_of_what_it_pinned(self):
+        self.amend_base(lambda: (self.put(f"{PROJECT_PROFILES}/fake/profile.json", "{"),
+                                 self.git("add", "-A")))
+        self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(PROFILE))
+        conventions = self.commit("conventions repairs the profile")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        # The scan ignore files read the same base data first, and stop on it (ADR 0148); base_json stops the same way.
+        self.assertIn(f"{PROJECT_PROFILES}/fake/profile.json at the base is not JSON", result.stderr)
+
+    def test_keyturn_s_own_profile_does_not_pin_an_environment(self):
+        self.write_keyturn_profile(dict(PROFILE, environment=RECORDED))
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("only a project's own profile pins its environment", result.stderr)
+
     def commit_change(self) -> None:
         self.put("app/src/main.py", "print('changed')\n")
         self.commit("a developer change")
+
+
+RECORDED = {"archives": [], "locked": [], "installed": [
+    {"name": "python", "version": platform.python_version(), "commands": [PY], "version_command": [PY, "--version"]}]}
 
 
 class ResolveEnvironmentTest(unittest.TestCase):
@@ -2061,7 +2111,8 @@ class ResolveEnvironmentTest(unittest.TestCase):
 
     def part(self, name: str, sha: str, folder: str = "bin", commands: tuple[str, ...] = ("tool",),
              platform_id: str = "linux_x64") -> Any:
-        item = {"name": "tool", "version": "1.0", "publisher": "example.org", "commands": list(commands),
+        item = {"name": "tool", "version": "1.0", "version_command": [commands[0], "--version"], "publisher": "example.org",
+                "commands": list(commands),
                 "platforms": {platform_id: {"url": "https://example.org/t.tar.gz", "sha256": sha, "folder": folder}}}
         return self.gate.Part(name, dict(PROFILE, name=name, environment={"archives": [item], "installed": [], "locked": []}))
 
@@ -2091,7 +2142,7 @@ class ResolveEnvironmentTest(unittest.TestCase):
     def test_one_command_pinned_as_an_archive_and_recorded_elsewhere_stops(self):
         self.install("a" * 64)
         other = self.gate.Part("two", dict(PROFILE, name="two", environment={
-            "archives": [], "locked": [], "installed": [{"name": "tool", "version": "1.0", "commands": ["tool"]}]}))
+            "archives": [], "locked": [], "installed": [{"name": "tool", "version": "1.0", "commands": ["tool"], "version_command": ["tool", "--version"]}]}))
         with self.assertRaises(self.gate.SetupError) as caught:
             self.gate.resolve_environment([self.part("one", "a" * 64), other], self.root, "linux_x64")
         self.assertIn("tool is pinned differently in the profiles one and two", str(caught.exception))
@@ -2126,6 +2177,23 @@ class ResolveEnvironmentTest(unittest.TestCase):
         with self.assertRaises(self.gate.SetupError) as caught:
             self.gate.check_tools([part])  # python3 is on the caller's PATH, but not in the pinned folder
         self.assertIn(f"{PY} (profile one) is not in the pinned archive of tool", str(caught.exception))
+
+    def test_a_pinned_command_another_archive_s_folder_shadows_is_refused(self):
+        first = self.install("a" * 64)
+        second = self.install("b" * 64)
+        for folder in (first, second):
+            (folder / PY).write_text("#!/bin/sh\n")
+            (folder / PY).chmod(0o755)
+        item_a = {"name": "other", "version": "1.0", "version_command": ["other", "--version"], "publisher": "example.org",
+                  "commands": ["other"], "platforms": {"linux_x64": {"url": "https://example.org/o.tar.gz",
+                                                                       "sha256": "a" * 64, "folder": "bin"}}}
+        part = self.part("one", "b" * 64, commands=(PY,))
+        part.profile["environment"]["archives"].insert(0, item_a)
+        part.profile["tools"] = [dict(PROFILE["tools"][0])]
+        self.gate.resolve_environment([part], self.root, "linux_x64")
+        with self.assertRaises(self.gate.SetupError) as caught:
+            self.gate.check_tools([part])
+        self.assertIn("is found first in another pinned archive's folder", str(caught.exception))
 
     def test_a_version_is_not_found_inside_a_longer_one(self):
         self.assertTrue(self.gate.says_version("go version go1.27.0 darwin/arm64", "1.27.0"))

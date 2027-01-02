@@ -31,10 +31,12 @@ SHA256_RE = re.compile(r"[0-9a-f]{64}")
 PLATFORM_RE = re.compile(r"(darwin|linux)_(x64|arm64)")
 HOST_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+(?![0-9]+$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 ENVIRONMENT_KEYS = {"archives", "installed", "locked"}
-ARCHIVE_KEYS = {"name", "version", "publisher", "commands", "platforms"}
+ARCHIVE_KEYS = {"name", "version", "version_command", "publisher", "commands", "platforms"}
 OPTIONAL_ARCHIVE_KEYS = {"release_data"}
 PLATFORM_KEYS = {"url", "sha256", "folder"}
-INSTALLED_KEYS = {"name", "version", "commands"}
+INSTALLED_KEYS = {"name", "version", "version_command", "commands"}
+# A version as the gate compares it: digits with at least one dot, and an optional pre-release or build part.
+VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)+([-+][0-9A-Za-z.-]+)?")
 
 # Caps on what one archive may unpack to. A runtime is a few hundred megabytes unpacked.
 MAX_BYTES = 4 << 30
@@ -79,6 +81,23 @@ def https_url(value: object) -> bool:
             and not parts.fragment)
 
 
+def item_problems(at: str, item: dict) -> list[str]:
+    """The name, the version, and the version command, which starts with one of the item's own commands."""
+    problems = []
+    if not (isinstance(item["name"], str) and NAME_RE.fullmatch(item["name"])):
+        problems.append(f"{at}: name: must be a lowercase name")
+    if not (isinstance(item["version"], str) and VERSION_RE.fullmatch(item["version"])):
+        problems.append(f"{at}: version: must be the version as the tool prints it, digits with a dot (such as 1.2.3), "
+                        "with no prefix such as v")
+    problems += commands_problems(at, item["commands"])
+    command = item["version_command"]
+    if not (isinstance(command, list) and command and all(isinstance(word, str) and word for word in command)):
+        problems.append(f"{at}: version_command: must be a command, as a non-empty list of words")
+    elif isinstance(item["commands"], list) and command[0] not in item["commands"]:
+        problems.append(f"{at}: version_command: must start with one of the item's commands")
+    return problems
+
+
 def commands_problems(where: str, commands: object) -> list[str]:
     if not isinstance(commands, list) or not commands or not all(
             isinstance(command, str) and COMMAND_RE.fullmatch(command) for command in commands):
@@ -101,17 +120,14 @@ def environment_problems(where: str, value: object) -> list[str]:
     for index, item in enumerate(archives):
         at = f"{where}: archives[{index}]"
         if not isinstance(item, dict) or not ARCHIVE_KEYS <= set(item) <= ARCHIVE_KEYS | OPTIONAL_ARCHIVE_KEYS:
-            problems.append(f"{at}: must be an object with name, version, publisher, commands, and platforms, and may "
-                            "have release_data")
+            problems.append(f"{at}: must be an object with name, version, version_command, publisher, commands, and "
+                            "platforms, and may have release_data")
             continue
-        if not (isinstance(item["name"], str) and NAME_RE.fullmatch(item["name"])):
-            problems.append(f"{at}: name: must be a lowercase name")
-        for key in ("version", "publisher"):
-            if not is_plain_text(item[key]):
-                problems.append(f"{at}: {key}: must be a text")
+        problems += item_problems(at, item)
+        if not is_plain_text(item["publisher"]):
+            problems.append(f"{at}: publisher: must be a text")
         if "release_data" in item and not (item["release_data"] is None or https_url(item["release_data"])):
             problems.append(f"{at}: release_data: must be null or an https URL")
-        problems += commands_problems(at, item["commands"])
         platforms = item["platforms"]
         if not isinstance(platforms, dict) or not platforms:
             problems.append(f"{at}: platforms: must name at least one platform (such as darwin_arm64 or linux_x64)")
@@ -137,13 +153,9 @@ def environment_problems(where: str, value: object) -> list[str]:
     for index, item in enumerate(installed):
         at = f"{where}: installed[{index}]"
         if not isinstance(item, dict) or set(item) != INSTALLED_KEYS:
-            problems.append(f"{at}: must be an object with name, version, and commands")
+            problems.append(f"{at}: must be an object with name, version, version_command, and commands")
             continue
-        if not (isinstance(item["name"], str) and NAME_RE.fullmatch(item["name"])):
-            problems.append(f"{at}: name: must be a lowercase name")
-        if not is_plain_text(item["version"]):
-            problems.append(f"{at}: version: must be a text")
-        problems += commands_problems(at, item["commands"])
+        problems += item_problems(at, item)
     if not isinstance(locked, list) or not all(isinstance(command, str) and COMMAND_RE.fullmatch(command)
                                                for command in locked):
         problems.append(f"{where}: locked: must be a list of command names")
@@ -196,7 +208,7 @@ def installed_folder(sha256: str, root: Path | None = None) -> Path:
 def source_host(line: str) -> str | None:
     """The host of a package source the profile's `sources` command printed, or None when it is not an https URL on the
     default port: a recorded host is a name, and a port would make it another service."""
-    if not https_url(line) or urllib.parse.urlsplit(line).port is not None:
+    if not https_url(line) or urllib.parse.urlsplit(line).port not in (None, 443):
         return None
     return (urllib.parse.urlsplit(line).hostname or "").lower() or None
 
