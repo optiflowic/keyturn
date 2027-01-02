@@ -936,6 +936,12 @@ def check_locked(root: Path, reference: str, where: str, head: str, parts: list[
         raise SetupError(sorted(problems))
 
 
+def shown_source(line: str) -> str:
+    """A source as a result shows it: without a user or a password before the host, and without a query or a fragment,
+    any of which may hold a token."""
+    return re.sub(r"[?#].*", "?***", re.sub(r"//[^/@]*@", "//***@", line), count=1)
+
+
 def check_sources(root: Path, head: str, parts: list[Part], timeout: float) -> list[Result]:
     """Every package source the lock file at the head names is on a host the profile records (ADR 0150). CI has no
     sandbox, so this is where a source nobody recorded is refused there."""
@@ -964,10 +970,10 @@ def check_sources(root: Path, head: str, parts: list[Part], timeout: float) -> l
         bad = []
         for line in sorted({line.strip() for line in output.splitlines() if line.strip()}):
             host = pinned_environment.source_host(line)
-            if host is None:  # without what may be a user or a password before the host
-                bad.append(f"{re.sub(r'//[^/@]*@', '//***@', line)}: not an https URL on the default port, with no user")
+            if host is None:
+                bad.append(f"{shown_source(line)}: not an https URL on the default port, with no user")
             elif host not in hosts:
-                bad.append(f"{line}: {host} is not a host the profile records")
+                bad.append(f"{shown_source(line)}: {host} is not a host the profile records")
         results.append(Result("package-sources", part.path, not bad, bad))
     return results
 

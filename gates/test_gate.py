@@ -2041,13 +2041,18 @@ class GateTest(unittest.TestCase):
         self.commit("a developer adds a package")
         self.assert_fails(self.gate(), "FAIL package-sources [app]: app/deps.lock has text, and its reader printed no source")
 
-    def test_a_rejected_source_is_shown_without_its_user_or_password(self):
+    def test_a_rejected_source_is_shown_without_its_user_password_or_query(self):
         self.sources_profile(["registry.example.org"])
-        self.put("app/deps.lock", "https://user:s3cr3t@registry.example.org/a.tgz\n")
-        self.commit("a developer adds a package")
+        self.put("app/deps.lock", "https://user:s3cr3t@registry.example.org/a.tgz?token=t0k3n\n"
+                                  "https://evil.example.com/b.tgz?sig=s1g\n")
+        self.commit("a developer adds packages")
         result = self.gate()
-        self.assert_fails(result, "FAIL package-sources [app]: https://***@registry.example.org/a.tgz: not an https URL")
-        self.assertNotIn("s3cr3t", result.stdout + result.stderr)
+        self.assert_fails(result, "FAIL package-sources [app]: https://evil.example.com/b.tgz?***: evil.example.com is "
+                                  "not a host the profile records; https://***@registry.example.org/a.tgz?***: not an "
+                                  "https URL")
+        for secret in ("s3cr3t", "t0k3n", "s1g"):
+            self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assertEqual(load_gate().shown_source("https://registry.example.org/a.tgz#x"), "https://registry.example.org/a.tgz?***")
 
     def test_a_locked_command_the_lock_file_does_not_pin_fails(self):
         self.write_profile(dict(PROFILE, environment={"archives": [], "installed": [], "locked": [PY]},
