@@ -114,9 +114,11 @@ class Fetcher:
             return None
         found = None
         for line in result.stdout.decode("latin-1").splitlines():
+            if line.startswith("HTTP/"):
+                found = None  # a new response: after redirects, only the final response's date counts
             name, _, value = line.partition(":")
             if name.strip().lower() == "last-modified":
-                found = value.strip()  # the last one: after redirects, the final response's
+                found = value.strip()
         return parse_http_date(found) if found else None
 
     def download(self, url: str, destination: Path) -> bool:
@@ -471,6 +473,11 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
         write("")
         show_item(item, number, len(pending), say, write)
         if item.blocked():
+            if item.key in group(item)["approved"]:
+                # Checked again (--ask-again) and failed: a release that fails a check is not taken, so the earlier
+                # approval goes, and the item is neither installed nor on the session's PATH until it is approved again.
+                write(say("pins_withdrawn"))
+                record(_withdraw(item, now))
             continue
         now_note = (say("now_allowed") if item.key in group(item)["approved"] else
                     say("now_declined") if item.key in group(item)["declined"] else "")
@@ -493,6 +500,17 @@ def _answer(item: Item, yes: bool, now: datetime.datetime) -> Callable[[dict], N
         checked = data.setdefault("environment", {}).setdefault("checked", {})
         checked[item.key] = {"kind": item.kind, "answer": "approved" if yes else "declined",
                              "at": now.strftime("%Y-%m-%dT%H:%MZ"),
+                             "results": {check.name: check.status for check in item.checks}}
+    return change
+
+
+def _withdraw(item: Item, now: datetime.datetime) -> Callable[[dict], None]:
+    """An earlier approval taken back, because the item fails a check now, with what the checks found and when."""
+    def change(data: dict) -> None:
+        group = data.setdefault("environment", {}) if item.kind == "archive" else data["hosts"]
+        group["approved"] = [value for value in group.get("approved", []) if value != item.key]
+        checked = data.setdefault("environment", {}).setdefault("checked", {})
+        checked[item.key] = {"kind": item.kind, "answer": "withdrawn", "at": now.strftime("%Y-%m-%dT%H:%MZ"),
                              "results": {check.name: check.status for check in item.checks}}
     return change
 

@@ -150,6 +150,8 @@ MESSAGES: dict[str, dict[str, str]] = {
                                     "downloaded ({platforms})",
         "pins_platform_missing": "nothing is pinned for this machine ({platform})",
         "pins_question_archive": "Install it?",
+        "pins_withdrawn": "  Approved earlier: that approval is taken back, and it is not installed or used in this session. "
+                          "Answer it again once it passes.",
         "pins_question_host": "Allow connections to it?",
         "pins_conflict": "the project's profiles pin the same command twice ({error}): the session does not start",
         "pin_installed": "{name} {version} is installed in {folder}",
@@ -247,6 +249,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pins_hash_none_published": "発行元が値を出していないので、ダウンロードしたものと比べただけです（{platforms}）",
         "pins_platform_missing": "このマシン用（{platform}）の指定がありません",
         "pins_question_archive": "入れてよいですか？",
+        "pins_withdrawn": "  前に許可したものですが、その許可を取り消しました。このセッションでは入れず、使いません。"
+                          "問題がなくなったら、もう一度答えてください。",
         "pins_question_host": "接続を許しますか？",
         "pins_conflict": "プロジェクトのプロファイルが、同じコマンドを 2 回固定しています（詳しくは英語で: {error}）。始めません",
         "pin_installed": "{name} {version} を {folder} に入れました",

@@ -333,6 +333,36 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.commit(self.profile(hosts=[]))
         self.assertEqual(self.review({"hosts": {"approved": [], "declined": []}}, [], self.published(sha="0" * 64)), [])
 
+    def test_an_approval_that_fails_a_check_again_is_taken_back(self):
+        self.commit(self.profile(hosts=[]))
+        key = environment_pins.item_key("key", node_item(self.sha))
+        sandbox: dict = {"hosts": {"approved": [], "declined": []}, "environment": {"approved": [key], "declined": []}}
+        lines: list[str] = []
+        recent = self.published(date=NOW - datetime.timedelta(days=2))
+        environment_pins.review(self.root, "key", sandbox, True, mock.Mock(side_effect=AssertionError("asked")),
+                                lambda change: change(sandbox), lines.append, start_session.say, recent, NOW,
+                                "darwin_arm64")
+        self.assertEqual(sandbox["environment"]["approved"], [])
+        self.assertEqual(sandbox["environment"]["declined"], [])
+        self.assertEqual(sandbox["environment"]["checked"][key]["answer"], "withdrawn")
+        self.assertEqual(sandbox["environment"]["checked"][key]["results"]["waiting"], "problem")
+        self.assertIn(start_session.say("pins_withdrawn"), lines)
+        environments = self.home / ".keyturn" / "environments"
+        environment_pins.install(node_item(self.sha), "darwin_arm64", self.published(), environments)
+        self.assertEqual(environment_pins.session_path(self.root, "darwin_arm64", set(sandbox["environment"]["approved"]),
+                                                       "key", environments), [])
+
+    def test_only_the_final_response_s_date_counts(self):
+        fetch = environment_pins.Fetcher()
+        headers = (b"HTTP/2 302\r\nlocation: https://example.org/b\r\nlast-modified: Tue, 01 Dec 2026 00:00:00 GMT\r\n\r\n"
+                   b"HTTP/2 200\r\ncontent-length: 3\r\n\r\n")
+        with mock.patch.object(fetch, "_curl", return_value=subprocess.CompletedProcess([], 0, headers, b"")):
+            self.assertIsNone(fetch.last_modified("https://example.org/a"))
+        dated = headers + b"last-modified: Wed, 02 Dec 2026 00:00:00 GMT\r\n"
+        with mock.patch.object(fetch, "_curl", return_value=subprocess.CompletedProcess([], 0, dated, b"")):
+            self.assertEqual(fetch.last_modified("https://example.org/a"),
+                             datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc))
+
     def test_only_the_unanswered_item_is_checked(self):
         self.commit(self.profile())
         key = environment_pins.item_key("key", node_item(self.sha))
