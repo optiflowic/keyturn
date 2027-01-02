@@ -730,15 +730,17 @@ def check_tools(parts: list[Part]) -> None:
     missing = []
     for part in parts:
         pinned = pinned_commands(part)
+        for command, item in pinned.items():  # every command a pin provides, whether or not `tools` lists it
+            own = shutil.which(command, path=part.bin_of.get(command, ""))
+            if own is None:
+                missing.append(f"{command} (profile {part.profile['name']}) is not in the pinned archive of "
+                               f"{item['name']}: the pin's folder does not hold it")
+            elif shutil.which(command, path=os.pathsep.join(part.bins)) != own:
+                missing.append(f"{command} (profile {part.profile['name']}) is found first in another pinned "
+                               f"archive's folder, not in {item['name']}'s")
         for tool in part.profile["tools"]:
             if tool["command"] in pinned:
-                own = shutil.which(tool["command"], path=part.bin_of.get(tool["command"], ""))
-                if own is None:
-                    missing.append(f"{tool['command']} (profile {part.profile['name']}) is not in the pinned archive of "
-                                   f"{pinned[tool['command']]['name']}: the pin's folder does not hold it")
-                elif shutil.which(tool["command"], path=os.pathsep.join(part.bins)) != own:
-                    missing.append(f"{tool['command']} (profile {part.profile['name']}) is found first in another pinned "
-                                   f"archive's folder, not in {pinned[tool['command']]['name']}'s")
+                continue
             elif shutil.which(tool["command"], path=command_env(part, Path.home()).get("PATH")) is None:
                 missing.append(f"{tool['command']} (profile {part.profile['name']}) is not installed: {tool['install']}")
     if missing:
@@ -878,7 +880,8 @@ def says_version(output: str, version: str) -> bool:
     """The first version-like number in a tool's output is the version, whole: not part of a longer number (1.2 is not
     1.21 or 1.2.3, and 26 is not 126 or 26.0.1), and not a pre-release of it (1.2.3-rc1). A tool that prints another
     version first does not say it. A bare number is compared with the first bare number of the output."""
-    token = VERSION_TOKEN if "." in version else re.compile(r"(?<![0-9.])[0-9]+")
+    number = re.match(r"[0-9]+(\.[0-9]+)*", version)
+    token = VERSION_TOKEN if number and "." in number.group() else re.compile(r"(?<![0-9.])[0-9]+")
     first = token.search(output)
     if first is None or not output.startswith(version, first.start()):
         return False
@@ -899,6 +902,10 @@ def check_pinned_environment(trees: Trees, parts: list[Part]) -> None:
                 for name in ("base", "head"):
                     folder = trees.paths[name] / part.path
                     if not folder.is_dir():
+                        continue
+                    if not folder.resolve().is_relative_to(trees.paths[name].resolve()):
+                        problems.append(f"{part.path} at the {name} leads outside the checkout, so {item['name']}'s "
+                                        "version was not asked there")
                         continue
                     code, output = run(item["version_command"], folder, trees.timeout, trees.env(name, part))
                     if code != 0 or not says_version(output, item["version"]):
@@ -936,8 +943,8 @@ def check_sources(root: Path, head: str, parts: list[Part], timeout: float) -> l
         bad = []
         for line in sorted({line.strip() for line in output.splitlines() if line.strip()}):
             host = pinned_environment.source_host(line)
-            if host is None:
-                bad.append(f"{line}: not an https URL")
+            if host is None:  # without what may be a user or a password before the host
+                bad.append(f"{re.sub(r'//[^/@]*@', '//***@', line)}: not an https URL on the default port, with no user")
             elif host not in hosts:
                 bad.append(f"{line}: {host} is not a host the profile records")
         results.append(Result("package-sources", part.path, not bad, bad))
@@ -1776,6 +1783,10 @@ def check_pinned(root: Path, reference: str, where: str, head: str, parts: list[
             continue
         changed = [f"{name}: {before.get(name) or 'not installed'} at {where}, {after.get(name) or 'not installed'} at the head"
                    for name in sorted(set(before) | set(after)) if (before.get(name) or "") != (after.get(name) or "")]
+        environment = part.profile.get("environment") or {}
+        # ADR 0150: `locked` is only for a command the lock file pins.
+        changed += [f"{command}: the profile leaves it to the lock file (environment: locked), and {lock} at {where} does "
+                    "not pin it" for command in environment.get("locked", []) if command not in before]
         results.append(Result("pinned-tools", part.path, not changed, changed))
     return results
 

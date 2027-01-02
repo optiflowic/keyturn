@@ -133,6 +133,12 @@ class UnpackTest(unittest.TestCase):
         self.assert_refused(tar_archive(self.folder, [(info("bin/tool", mode=0o2755), b"x")]), "set-user")
         self.assert_refused(zip_archive(self.folder, [("bin/tool", stat.S_IFREG | 0o4755, b"x")]), "set-user")
 
+    def test_a_folder_that_cannot_hold_the_install_is_an_unpack_error(self):
+        archive = tar_archive(self.folder, [(info("a/b"), b"x")])
+        (self.folder / "installed").write_text("a file where the folder goes")
+        with self.assertRaises(environment.UnpackError):
+            environment.unpack(archive, sha(archive), self.destination)
+
     def test_a_set_group_bit_on_a_folder_is_dropped_not_applied(self):
         # As in Temurin's JDK archive, whose folders carry it from the machine that built them.
         archive = tar_archive(self.folder, [info("jdk", tarfile.DIRTYPE, 0o2755), (info("jdk/bin/java", mode=0o755), b"x")])
@@ -258,6 +264,7 @@ class FieldsTest(unittest.TestCase):
             "url: must name a .tar.gz": {"url": "https://example.org/installer.pkg"},
             "sha256": {"sha256": "ABC"},
             "folder: must be a folder inside": {"folder": "../bin"},
+            "folder: must be a folder inside ": {"folder": "tools:bin"},  # two PATH entries
         }
         for words, change in cases.items():
             with self.subTest(words=words):

@@ -1981,8 +1981,9 @@ class GateTest(unittest.TestCase):
                                   "git+ssh://git@example.org/c\n")
         self.commit("a developer adds packages")
         result = self.gate()
-        self.assert_fails(result, "FAIL package-sources [app]: git+ssh://git@example.org/c: not an https URL; "
-                                  "https://evil.example.com/b-1.0.tgz: evil.example.com is not a host the profile records")
+        self.assert_fails(result, "FAIL package-sources [app]: git+ssh://***@example.org/c: not an https URL on the default "
+                                  "port, with no user; https://evil.example.com/b-1.0.tgz: evil.example.com is not a host "
+                                  "the profile records")
 
     def test_packages_from_recorded_sources_pass(self):
         self.sources_profile(["registry.example.org"])
@@ -2039,6 +2040,32 @@ class GateTest(unittest.TestCase):
         self.put("app/deps.lock", "https://registry.example.org/a.tgz\n")
         self.commit("a developer adds a package")
         self.assert_fails(self.gate(), "FAIL package-sources [app]: app/deps.lock has text, and its reader printed no source")
+
+    def test_a_rejected_source_is_shown_without_its_user_or_password(self):
+        self.sources_profile(["registry.example.org"])
+        self.put("app/deps.lock", "https://user:s3cr3t@registry.example.org/a.tgz\n")
+        self.commit("a developer adds a package")
+        result = self.gate()
+        self.assert_fails(result, "FAIL package-sources [app]: https://***@registry.example.org/a.tgz: not an https URL")
+        self.assertNotIn("s3cr3t", result.stdout + result.stderr)
+
+    def test_a_locked_command_the_lock_file_does_not_pin_fails(self):
+        self.write_profile(dict(PROFILE, environment={"archives": [], "installed": [], "locked": [PY]},
+                                pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": [PY, "-c", "pass"]}))
+        self.commit_change()
+        self.assert_fails(self.gate(), f"FAIL pinned-tools [app]: {PY}: the profile leaves it to the lock file")
+
+    def test_a_part_folder_that_leads_outside_is_not_where_a_version_is_asked(self):
+        self.write_profile(dict(PROFILE, environment=RECORDED))
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        self.git("rm", "-q", "-r", "app")
+        os.symlink(outside, self.root / "app")
+        self.git("add", "app")
+        self.commit("the part's folder becomes a link")
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("app at the head leads outside the checkout", result.stderr)
 
     def test_a_source_on_another_port_is_not_the_recorded_host(self):
         self.sources_profile(["registry.example.org"])
@@ -2195,7 +2222,19 @@ class ResolveEnvironmentTest(unittest.TestCase):
             self.gate.check_tools([part])
         self.assertIn("is found first in another pinned archive's folder", str(caught.exception))
 
+    def test_every_command_a_pin_provides_is_checked_not_only_the_tools(self):
+        self.install("a" * 64)
+        part = self.part("one", "a" * 64, commands=("java",))
+        part.profile["tools"] = []
+        self.gate.resolve_environment([part], self.root, "linux_x64")
+        with self.assertRaises(self.gate.SetupError) as caught:
+            self.gate.check_tools([part])
+        self.assertIn("java (profile one) is not in the pinned archive of tool", str(caught.exception))
+
     def test_a_version_is_not_found_inside_a_longer_one(self):
+        self.assertTrue(self.gate.says_version("tool 26-rc.1", "26-rc.1"))
+        self.assertTrue(self.gate.says_version("tool 26+35.1 (build)", "26+35.1"))
+        self.assertFalse(self.gate.says_version("tool 26.0.1", "26-rc.1"))
         self.assertTrue(self.gate.says_version("go version go1.27.0 darwin/arm64", "1.27.0"))
         self.assertTrue(self.gate.says_version("v24.1.0", "24.1.0"))
         self.assertFalse(self.gate.says_version("Python 3.12.10", "3.12.1"))
