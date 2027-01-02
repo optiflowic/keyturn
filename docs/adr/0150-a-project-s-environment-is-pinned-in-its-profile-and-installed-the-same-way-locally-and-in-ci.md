@@ -1,6 +1,6 @@
 # 0150. A project's environment is pinned in its profile, and installed the same way on the machine and in CI, with no tool named by keyturn
 
-- Status: accepted; in the list of what stops the unpacking, "a set-user or set-group bit" superseded by [0151](0151-a-set-group-bit-on-a-folder-of-a-pinned-archive-is-dropped.md) (only on a file; on a folder it is dropped)
+- Status: accepted; in the list of what stops the unpacking, "a set-user or set-group bit" superseded by [0151](0151-a-set-group-bit-on-a-folder-of-a-pinned-archive-is-dropped.md) (only on a file; on a folder it is dropped); that the browser tool comes from the registry the script fixes superseded by [0154](0154-the-tool-for-each-check-is-chosen-recorded-probed-and-fixed-per-project.md) (the approved registry)
 - Date: 2027-01-02
 
 ## Context
