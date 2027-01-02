@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import io
 import json
+import plistlib
+import pwd
 import os
 import shutil
 import subprocess
@@ -24,6 +26,7 @@ import check_settings  # noqa: E402
 SHIPPED = json.loads(check_settings.ENVIRONMENT.read_text(encoding="utf-8"))
 ENV = SHIPPED["env"]
 REQUIRED = check_settings.required_rules()
+LOGIN = pwd.getpwuid(os.getuid()).pw_name
 
 
 class CheckSettingsTest(unittest.TestCase):
@@ -33,9 +36,11 @@ class CheckSettingsTest(unittest.TestCase):
         self.home, self.root = self.temp / "home", self.temp / "project"
         (self.home / ".claude").mkdir(parents=True)
         (self.root / ".claude").mkdir(parents=True)
-        self.managed = mock.patch.dict(check_settings.MANAGED, {}, clear=True)
-        self.managed.start()
-        self.addCleanup(self.managed.stop)
+        # Never this machine's managed sources: only files the test writes.
+        for table in (check_settings.MANAGED, check_settings.MANAGED_PLISTS):
+            patcher = mock.patch.dict(table, {}, clear=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.cache = self.home / ".cache" / "keyturn-gate"
         self.tmpdir = self.temp / "tmp"
         self.tmpdir.mkdir()
@@ -304,6 +309,203 @@ class CheckSettingsTest(unittest.TestCase):
         with mock.patch.dict(check_settings.MANAGED, {check_settings.platform.system(): managed}):
             env = dict(ENV, CLAUDE_CONFIG_DIR=str(config))
             self.assertEqual(self.run_check(env)[0], 0)
+
+    # Every managed source (#376)
+
+    def managed_sources(self):
+        """A made-up managed file, its drop-in folder, and a configuration profile, as this machine would have them."""
+        folder = self.temp / "ClaudeCode"
+        (folder / "managed-settings.d").mkdir(parents=True)
+        profiles = self.temp / "Managed Preferences"
+        (profiles / LOGIN).mkdir(parents=True)
+        system = check_settings.platform.system()
+        patches = [mock.patch.dict(check_settings.MANAGED, {system: folder / "managed-settings.json"}),
+                   mock.patch.dict(check_settings.MANAGED_PLISTS, {system: [
+                       profiles / "com.anthropic.claudecode.plist",
+                       profiles / "{user}" / "com.anthropic.claudecode.plist"]})]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return folder, profiles
+
+    def test_each_managed_source_that_weakens_the_sandbox_is_found(self):
+        self.in_place()
+        folder, profiles = self.managed_sources()
+        weak = {"sandbox": {"allowUnsandboxedCommands": True}}
+        sources = [folder / "managed-settings.d" / "10-policy.json", profiles / "com.anthropic.claudecode.plist",
+                   profiles / LOGIN / "com.anthropic.claudecode.plist", self.home / ".claude" / "remote-settings.json"]
+        for source in sources:
+            with self.subTest(source=source.name):
+                if source.suffix == ".plist":
+                    source.write_bytes(plistlib.dumps(weak))
+                else:
+                    source.write_text(json.dumps(weak), encoding="utf-8")
+                code, out, _ = self.run_check(dict(ENV, USER="someone-else"))  # the login counts, not $USER
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{source} sets sandbox.allowUnsandboxedCommands to true, over the session's settings", out)
+                source.unlink()
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_the_remote_cache_s_settings_object_is_read_too(self):
+        self.in_place()
+        cache = self.home / ".claude" / "remote-settings.json"
+        cache.write_text(json.dumps({"settings": {"sandbox": {"enabled": False}}}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{cache} sets sandbox.enabled to false", out)
+
+    def test_a_drop_in_s_weakening_key_and_its_rules_only_policy_are_read(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        drop_ins = folder / "managed-settings.d"
+        (drop_ins / "20-net.json").write_text(json.dumps({"sandbox": {"network": {"allowAllUnixSockets": True}}}),
+                                              encoding="utf-8")
+        (drop_ins / ".hidden.json").write_text(json.dumps({"sandbox": {"excludedCommands": ["docker"]}}), encoding="utf-8")
+        (drop_ins / "notes.txt").write_text("{", encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertIn("20-net.json sets sandbox.network.allowAllUnixSockets, which weakens the sandbox", out)
+        self.assertNotIn("excludedCommands", out)  # hidden files and other names are not Claude Code's
+        (drop_ins / "20-net.json").write_text(json.dumps({"allowManagedPermissionRulesOnly": True}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing: deny rule", out)  # the project's rules no longer count
+
+    def test_a_managed_source_it_cannot_read_is_said_and_does_not_stop_it(self):
+        self.in_place()
+        _, profiles = self.managed_sources()
+        plist = profiles / "com.anthropic.claudecode.plist"
+        plist.write_bytes(b"not a property list")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"managed settings not checked: {plist} cannot be read", out)
+
+    def test_a_drop_in_that_is_not_json_cannot_be_checked(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.d" / "10-bad.json").write_text("{", encoding="utf-8")
+        code, out, err = self.run_check()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("10-bad.json is not JSON", out)
+
+    def test_only_the_highest_managed_source_s_deny_rules_count(self):
+        """Claude Code applies only the highest managed source that sets a policy key, so a lower one's rules are not
+        counted."""
+        folder, _ = self.managed_sources()
+        self.write(folder / "managed-settings.json", REQUIRED)
+        self.assertEqual(self.run_check()[0], 0)
+        self.write(self.home / ".claude" / "remote-settings.json", ["Read(~/.other/**)"])
+        self.write(self.root / ".claude" / "settings.local.json", [])
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing: deny rule", out)
+        (self.home / ".claude" / "remote-settings.json").write_text(json.dumps({"managedSourcesBehavior": "merge"}),
+                                                                      encoding="utf-8")
+        self.assertEqual(self.run_check()[0], 0)  # a control key alone is not a policy
+
+    def test_a_drop_in_folder_it_cannot_list_and_a_profile_that_is_not_a_dictionary_are_said(self):
+        self.in_place()
+        folder, profiles = self.managed_sources()
+        (profiles / "com.anthropic.claudecode.plist").write_bytes(plistlib.dumps(["a list"]))
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+            code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("com.anthropic.claudecode.plist is not a dictionary of settings", out)
+        self.assertIn(f"{folder / 'managed-settings.d'} cannot be listed", out)
+
+    def test_rules_below_a_managed_source_it_cannot_read_do_not_count(self):
+        """The source it cannot read may be the one Claude Code applies, so the lower ones' rules do not count."""
+        self.in_place()
+        folder, profiles = self.managed_sources()
+        self.write(folder / "managed-settings.json", REQUIRED)
+        (self.root / ".claude" / "settings.local.json").unlink()
+        self.assertEqual(self.run_check()[0], 0)
+        (profiles / "com.anthropic.claudecode.plist").write_bytes(b"<?xml version='1.0'?><plist><dict><key>a</key>")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("managed settings not checked:", out)  # a cut XML file is a source not read, not a crash
+        self.assertIn("missing: deny rule", out)
+
+    def test_the_managed_file_and_its_drop_ins_are_one_source(self):
+        """Claude Code merges them: rules in a drop-in count with a rules-only policy in the file."""
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"allowManagedPermissionRulesOnly": True}),
+                                                      encoding="utf-8")
+        self.write(folder / "managed-settings.d" / "10-credentials.json", REQUIRED)
+        (self.root / ".claude" / "settings.local.json").unlink()
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_of_two_configuration_profiles_only_the_rules_of_both_count(self):
+        self.in_place()
+        _, profiles = self.managed_sources()
+        (self.root / ".claude" / "settings.local.json").unlink()
+        computer, user = profiles / "com.anthropic.claudecode.plist", profiles / LOGIN / "com.anthropic.claudecode.plist"
+        computer.write_bytes(plistlib.dumps({"permissions": {"deny": REQUIRED}}))
+        self.assertEqual(self.run_check()[0], 0)
+        user.write_bytes(plistlib.dumps({"permissions": {"deny": REQUIRED[1:]}}))
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"missing: deny rule {REQUIRED[0]}", out)
+
+    def test_the_remote_cache_s_metadata_is_not_a_policy(self):
+        """Only its settings object is read for the policy: an empty one with metadata beside it leaves the managed
+        file's rules in force."""
+        self.in_place()
+        folder, _ = self.managed_sources()
+        self.write(folder / "managed-settings.json", REQUIRED)
+        (self.root / ".claude" / "settings.local.json").unlink()
+        (self.home / ".claude" / "remote-settings.json").write_text(
+            json.dumps({"settings": {}, "etag": "x", "permissions": ["scope"]}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+
+    def test_a_managed_source_with_permissions_claude_code_cannot_read_is_a_source_not_read(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"permissions": []}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("managed settings not checked:", out)
+
+    def test_a_file_named_like_the_drop_in_folder_is_not_read(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.d").rmdir()
+        (folder / "managed-settings.d").write_text(json.dumps({"sandbox": {"excludedCommands": ["x"]}}),
+                                                   encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("managed-settings.d", out)
+
+    def test_a_user_with_no_login_name_is_said_and_does_not_crash(self):
+        self.in_place()
+        self.managed_sources()
+        with mock.patch.object(check_settings.pwd, "getpwuid", side_effect=KeyError("uid not found")):
+            code, out, _ = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("this user has no login name", out)
+
+    def test_with_merge_a_lock_in_a_lower_source_stops_the_user_s_rules_counting(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"allowManagedPermissionRulesOnly": True}),
+                                                      encoding="utf-8")
+        self.write(self.home / ".claude" / "remote-settings.json", ["Read(~/.other/**)"])
+        self.assertEqual(self.run_check()[0], 0)  # first-wins: the cache applies, and the file's lock does not
+        (self.home / ".claude" / "remote-settings.json").write_text(json.dumps(
+            {"managedSourcesBehavior": "merge", "permissions": {"deny": ["Read(~/.other/**)"]}}), encoding="utf-8")
+        code, out, _ = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("missing: deny rule", out)
+        self.write(folder / "managed-settings.d" / "10-credentials.json", REQUIRED)
+        self.assertEqual(self.run_check()[0], 0)  # merge: every group's rules count
+
+    def test_a_managed_sources_behavior_that_is_not_text_does_not_crash(self):
+        self.in_place()
+        folder, _ = self.managed_sources()
+        (folder / "managed-settings.json").write_text(json.dumps({"managedSourcesBehavior": ["merge"]}),
+                                                      encoding="utf-8")
+        self.assertEqual(self.run_check()[0], 0)
 
     def test_a_settings_file_that_is_not_json(self):
         (self.root / ".claude" / "settings.json").write_text("{", encoding="utf-8")
