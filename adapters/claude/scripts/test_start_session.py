@@ -314,6 +314,38 @@ class StartSessionTest(unittest.TestCase):
         self.assertEqual(command[:2], ["claude", "--settings"])
         self.assertEqual(command[3:], ["--plugin-dir", "/p"])
 
+    def test_a_pin_that_would_replace_a_command_keyturn_runs_stops_the_session(self):
+        import environment_pins
+        import test_environment_pins as pins
+        archive = pins.archive_bytes()
+        sha = hashlib.sha256(archive).hexdigest()
+        folder = self.root / "keyturn" / "internal" / "profiles" / "app"
+        folder.mkdir(parents=True)
+        profile = folder / "profile.json"
+        item = pins.node_item(sha)
+        # Named in the profile: it stops before anything is asked (ADR 0155).
+        profile.write_text(json.dumps({"environment": {"archives": [dict(item, commands=["node", "git"])],
+                                                       "installed": [], "locked": []}}), encoding="utf-8")
+        self.commit_config([{"path": "app", "profile": "app"}])
+        with mock.patch.object(environment_pins, "platform_name", return_value="darwin_arm64"), \
+                self.assertRaisesRegex(start_session.Stop, "provides git"):
+            self.prepare()
+        self.assertEqual(self.questions, [])
+        # Not named, but in the folder that would go first on PATH: it stops too, after the install.
+        profile.write_text(json.dumps({"environment": {"archives": [item], "installed": [], "locked": []}}),
+                           encoding="utf-8")
+        self.commit_config([{"path": "app", "profile": "app"}])
+        environments = self.home / ".keyturn" / "environments"
+        installed = environments / sha / "node-v26.15.1-darwin-arm64" / "bin"
+        installed.mkdir(parents=True)
+        (installed / "node").write_text("")
+        (installed / "sh").write_text("")
+        key = environment_pins.item_key(check_settings.project_key(self.root), item)
+        with mock.patch.object(environment_pins.pinned_environment, "environments_root", return_value=environments), \
+                mock.patch.object(environment_pins, "platform_name", return_value="darwin_arm64"), \
+                self.assertRaisesRegex(start_session.Stop, "holds sh"):
+            start_session.install_pins(self.root, {"environment": {"approved": [key], "declined": []}})
+
     def test_main_puts_the_pins_first_on_path_in_the_session_s_settings_and_says_only_a_new_install(self):
         self.commit_config([])
         pinned = self.temp / "pinned-bin"
@@ -327,7 +359,7 @@ class StartSessionTest(unittest.TestCase):
 
     def test_the_install_is_said_only_when_it_is_new(self):
         import environment_pins
-        item = {"name": "node", "version": "26.15.1", "platforms": {"darwin_arm64": {}}}
+        item = {"name": "node", "version": "26.15.1", "platforms": {"darwin_arm64": {"folder": "bin"}}}
         sandbox = {"environment": {"approved": [environment_pins.item_key(check_settings.project_key(self.root), item)]}}
         said = []
         for new in (True, False):

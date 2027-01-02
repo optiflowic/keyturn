@@ -258,6 +258,30 @@ class FieldsTest(unittest.TestCase):
         self.assertEqual(self.problems(value), [])
         self.assertEqual(sorted(environment.provided(value)), ["lint", "other", "tool"])
 
+    def test_an_archive_may_not_provide_a_command_keyturn_runs(self):
+        for command in ("git", "python3", "Python3.13", "curl", "sh", "gh"):
+            with self.subTest(command=command):
+                item = archive_item(commands=["tool", command])
+                value = {"archives": [item], "installed": [], "locked": []}
+                self.assertEqual(self.problems(value), [])  # the field itself is right: a base from before still reads
+                problems = environment.reserved_problems("profile p", value)
+                self.assertTrue(any(f"tool provides {command}, a command keyturn's own scripts run" in p for p in problems),
+                                problems)
+                self.assertTrue(any("environment.installed" in p for p in problems))
+        # Left to a person, the same command is allowed: keyturn does not put it on PATH.
+        installed = [{"name": "python", "version": "3.13", "commands": ["python3"], "version_command": ["python3", "-V"]}]
+        self.assertEqual(environment.reserved_problems("profile p", {"archives": [archive_item()], "installed": installed,
+                                                                     "locked": []}), [])
+
+    def test_a_folder_of_commands_is_read_for_names_keyturn_runs(self):
+        folder = Path(tempfile.mkdtemp())
+        for name in ("tool", "Git", "python3.12"):
+            (folder / name).write_text("")
+        problems = environment.reserved_files_problems("tool 1.0", folder)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(problems[0].startswith("tool 1.0: its folder of commands holds Git"))
+        self.assertEqual(environment.reserved_files_problems("tool 1.0", folder / "missing"), [])
+
     def test_bad_pins_are_named(self):
         cases = {
             "url: must be an https URL": {"url": "http://example.org/a.tar.gz"},

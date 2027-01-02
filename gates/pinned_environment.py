@@ -35,6 +35,33 @@ ARCHIVE_KEYS = {"name", "version", "version_command", "publisher", "commands", "
 OPTIONAL_ARCHIVE_KEYS = {"release_data"}
 PLATFORM_KEYS = {"url", "sha256", "folder"}
 INSTALLED_KEYS = {"name", "version", "version_command", "commands"}
+# The commands keyturn's own scripts run by their name, so that a folder first on PATH would replace them (ADR 0155):
+# the gate and its wrappers, the start script, the settings check, the hooks, the roles' scripts, github/scripts, and the
+# gate's scanner. Found from the code: each subprocess call's command and each shutil.which name, and the wrappers' sh.
+RESERVED_COMMANDS = frozenset({"bash", "betterleaks", "bwrap", "claude", "curl", "dirname", "docker", "gh", "git",
+                               "lsof", "ps", "sh", "socat"})
+RESERVED_HOW = ("a command keyturn's own scripts run by its name, which a pinned archive may not put on PATH (ADR 0155): "
+                "move the tool from environment.archives to environment.installed, for a person to install it, or pin "
+                "an archive whose folder of commands does not hold it")
+
+
+def reserved_command(name: str) -> bool:
+    """Whether a name on PATH would replace a command keyturn runs: any python too (python, python3, python3.13), and
+    in any letter case, as a file system that ignores case finds Git for git."""
+    name = name.lower()
+    return name in RESERVED_COMMANDS or re.fullmatch(r"python[0-9.]*", name) is not None
+
+
+def reserved_files_problems(label: str, folder: Path) -> list[str]:
+    """Each file in a folder of commands that would go first on PATH whose name keyturn runs, whatever the profile's
+    `commands` say (ADR 0155)."""
+    try:
+        names = sorted(entry.name for entry in folder.iterdir() if reserved_command(entry.name))
+    except OSError:
+        return []
+    return [f"{label}: its folder of commands holds {name}, {RESERVED_HOW}" for name in names]
+
+
 # A version as the gate compares it: digits, with dots or not (some official releases are a bare number, such as 26),
 # and an optional pre-release or build part.
 VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?")
@@ -173,6 +200,19 @@ def environment_problems(where: str, value: object) -> list[str]:
             if command in seen:
                 problems.append(f"{where}: {command} is both locked and provided by {seen[command]}")
             seen[command] = "the lock file"
+    return problems
+
+
+def reserved_problems(where: str, value: object) -> list[str]:
+    """Each command a profile's archives provide whose name keyturn's scripts run (ADR 0155). Apart from
+    environment_problems, so that a base from before the rule is still read, and its tool can move to `installed`."""
+    archives = value.get("archives") if isinstance(value, dict) else None
+    problems: list[str] = []
+    for item in archives if isinstance(archives, list) else []:
+        commands = item.get("commands") if isinstance(item, dict) else None
+        problems += [f"{where}: environment: {item.get('name')} provides {command}, {RESERVED_HOW}"
+                     for command in (commands if isinstance(commands, list) else [])
+                     if isinstance(command, str) and reserved_command(command)]
     return problems
 
 

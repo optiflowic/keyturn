@@ -426,6 +426,7 @@ def profile_problems(name: str, profile: object) -> list[str]:
         problems.append(f"{where}: browser_server: must be an object (see the adapter's browser_server.py)")
     if "environment" in profile:
         problems += pinned_environment.environment_problems(where, profile["environment"])
+        problems += pinned_environment.reserved_problems(where, profile["environment"])
     if "hosts" in profile:
         problems += pinned_environment.hosts_problems(where, profile["hosts"])
     sources = profile.get("sources")
@@ -797,6 +798,8 @@ def resolve_environment(parts: list[Part], root: Path | None = None, platform_id
                                 "or, in CI, run the environment step first")
             elif not commands.is_dir() or folder.resolve() not in (commands.resolve(), *commands.resolve().parents):
                 problems.append(f"{label}: {pin['folder']} is not a folder of the installed archive")
+            elif reserved := pinned_environment.reserved_files_problems(label, commands):
+                problems += reserved  # what is in the folder counts, not only the profile's `commands` (ADR 0155)
             else:
                 if str(commands) not in part.bins:
                     part.bins.append(str(commands))
@@ -864,6 +867,8 @@ def check_environment_kept(root: Path, base: str, reference: str, parts: list[Pa
                 continue
             after = now.get(command, ("", {}))[0]
             allowed = ("archive",) if kind == "archive" else ("archive", "installed")
+            if kind == "archive" and pinned_environment.reserved_command(command):
+                allowed = ("archive", "installed")  # the way out ADR 0155 gives: no archive may provide it now
             if after not in allowed:
                 was = "pinned from an archive" if kind == "archive" else "recorded"
                 became = {"": "no longer accounted for", "locked": "left to the lock file",

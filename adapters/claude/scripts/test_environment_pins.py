@@ -365,6 +365,22 @@ class EnvironmentPinsTest(unittest.TestCase):
         self.assertEqual(environment_pins.session_path(self.root, "darwin_arm64", set(sandbox["environment"]["approved"]),
                                                        "key", environments), [])
 
+    def test_an_approval_whose_check_could_not_be_done_again_is_kept(self):
+        self.commit(self.profile(hosts=[]))
+        key = environment_pins.item_key("key", node_item(self.sha))
+        sandbox: dict = {"hosts": {"approved": [], "declined": []}, "environment": {"approved": [key], "declined": []}}
+        lines: list[str] = []
+        offline = StandIn()  # no checksum file, no date: the hash check, which is required, could not be done
+        environment_pins.review(self.root, "key", sandbox, True, mock.Mock(side_effect=AssertionError("asked")),
+                                lambda change: change(sandbox), lines.append, start_session.say, offline, NOW,
+                                "darwin_arm64")
+        self.assertEqual(sandbox["environment"]["approved"], [key])
+        self.assertNotIn(start_session.say("pins_withdrawn"), lines)
+        self.assertIn(start_session.say("pins_kept_unchecked"), lines)
+        environments = self.home / ".keyturn" / "environments"
+        environment_pins.install(node_item(self.sha), "darwin_arm64", self.published(), environments)
+        self.assertEqual(len(environment_pins.session_path(self.root, "darwin_arm64", {key}, "key", environments)), 1)
+
     def test_only_the_final_response_s_date_counts(self):
         fetch = environment_pins.Fetcher()
         headers = (b"HTTP/2 302\r\nlocation: https://example.org/b\r\nlast-modified: Tue, 01 Dec 2026 00:00:00 GMT\r\n\r\n"

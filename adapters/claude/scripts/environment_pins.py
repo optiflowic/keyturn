@@ -317,6 +317,12 @@ def pinned_items(root: Path) -> list[tuple[str, dict]]:
     return found
 
 
+def reserved_problems(root: Path) -> list[str]:
+    """Each command a part's project profile pins from an archive whose name keyturn's scripts run (ADR 0155)."""
+    return [problem for name, data in project_data(root)
+            for problem in pinned_environment.reserved_problems(f"profile {name}", data.get("environment"))]
+
+
 def project_hosts(root: Path) -> list[tuple[str, str, str]]:
     """(host, profile name, what it is for) from each part's project profile's `hosts` field."""
     found: list[tuple[str, str, str]] = []
@@ -477,10 +483,16 @@ def review(root: Path, project: str, sandbox: dict, ask_again: bool, ask: Callab
         show_item(item, number, len(pending), say, write)
         if item.blocked():
             if item.key in group(item)["approved"]:
-                # Checked again (--ask-again) and failed: a release that fails a check is not taken, so the earlier
-                # approval goes, and the item is neither installed nor on the session's PATH until it is approved again.
-                write(say("pins_withdrawn"))
-                record(_withdraw(item, now))
+                if any(check.status in BLOCKING for check in item.checks):
+                    # Checked again (--ask-again) and a check found a problem: a release that fails a check is not
+                    # taken, so the earlier approval goes, and the item is neither installed nor on the session's PATH
+                    # until it is approved again.
+                    write(say("pins_withdrawn"))
+                    record(_withdraw(item, now))
+                else:
+                    # Only "could not check" (the network, for example): nothing was found against it, so the earlier
+                    # approval stays, and the person is told (the maintainer's decision on #392).
+                    write(say("pins_kept_unchecked"))
             continue
         now_note = (say("now_allowed") if item.key in group(item)["approved"] else
                     say("now_declined") if item.key in group(item)["declined"] else "")
