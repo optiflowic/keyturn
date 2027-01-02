@@ -2053,7 +2053,10 @@ class GateTest(unittest.TestCase):
         self.write_profile(dict(PROFILE, environment={"archives": [], "installed": [], "locked": [PY]},
                                 pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": [PY, "-c", "pass"]}))
         self.commit_change()
-        self.assert_fails(self.gate(), f"FAIL pinned-tools [app]: {PY}: the profile leaves it to the lock file")
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{PY} (profile fake): left to the lock file (environment: locked), and app/deps.lock at the base "
+                      "does not pin it", result.stderr)
 
     def test_a_part_folder_that_leads_outside_is_not_where_a_version_is_asked(self):
         self.write_profile(dict(PROFILE, environment=RECORDED))

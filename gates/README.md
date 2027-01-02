@@ -17,7 +17,7 @@ A project's profile may pin its environment ([ADR 0150](../docs/adr/0150-a-proje
 - `environment`: `{"archives", "installed", "locked"}`, each a list.
   - `archives`: each runtime or tool that has an official release archive which works once unpacked: its `name`, `version` (digits, with dots or without, such as `1.2.3` or `26`, as the tool prints it, with no prefix such as `v`), `version_command` (which starts with one of its commands), `publisher` (the official domain, or the owner and repository on a code host), the `commands` it provides, an optional `release_data` URL under the publisher (where the start script reads the release date when the source itself gives none), and, for each platform the gate runs on (`darwin_arm64`, `darwin_x64`, `linux_x64`, `linux_arm64`), the archive's `url` (`.tar.gz`, `.tar.xz`, or `.zip`, over HTTPS), its `sha256`, and the `folder` inside it that holds the commands.
   - `installed`: each one a person installs (no official archive, or one that needs an installer run or a build): its `name`, `version`, `version_command`, and `commands`.
-  - `locked`: the commands the package manager installs, pinned by the lock file: `pinned-tools` fails one that the lock file at the reference does not pin.
+  - `locked`: the commands the package manager installs, pinned by the lock file: the gate stops (exit 2) on one that the lock file at the reference does not pin.
 - `hosts`: `[{"host", "for"}]`, each host the tools reach, package sources among them.
 - `sources`: `{"lock", "read"}`: a lock file in the part's folder, and a command that reads its text on standard input and prints each package's source, one https URL a line.
 
