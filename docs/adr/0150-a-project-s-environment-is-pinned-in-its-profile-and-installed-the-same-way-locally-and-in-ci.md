@@ -1,6 +1,6 @@
 # 0150. A project's environment is pinned in its profile, and installed the same way on the machine and in CI, with no tool named by keyturn
 
-- Status: accepted
+- Status: accepted; in the list of what stops the unpacking, "a set-user or set-group bit" superseded by [0151](0151-a-set-group-bit-on-a-folder-of-a-pinned-archive-is-dropped.md) (only on a file; on a folder it is dropped)
 - Date: 2027-01-02
 
 ## Context

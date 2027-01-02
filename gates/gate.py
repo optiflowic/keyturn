@@ -80,6 +80,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # loaded by path too (github/scripts), not only run
+import pinned_environment  # noqa: E402
+
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 PROJECT_CONFIG = PLUGIN_ROOT / "skills" / "project-config" / "scripts" / "project_config.py"
 CONFIG_PATH = "keyturn/config.json"
@@ -139,6 +142,9 @@ PROFILE_FIELDS = {"name", "tools", "setup", "checks", "count_tests", "versions",
 # Fields the gate does not use, which a profile may leave out: how its browser tool serves browsers to QA's tests, read by
 # the adapter's start script (ADR 0135), which checks the rest of it.
 OPTIONAL_PROFILE_FIELDS = {"browser_server"}
+# A project's pinned environment, the hosts its tools reach, and how its packages' sources are read (ADR 0150): fields a
+# profile may leave out, which a project's own profile must have once it pins anything or has a lock file.
+ENVIRONMENT_FIELDS = {"environment", "hosts", "sources"}
 # The kinds of security scan every profile answers for (ADR 0104): each names the check that runs it, or null when the
 # profile has none, which the gate reports as a gap, never as a pass. The secret scan is not one of them: it is the
 # gate's own, one for every stack (ADR 0130).
@@ -213,6 +219,9 @@ class Part:
     profile: dict
     # Where the profile was found: the project's keyturn/internal/profiles/, or keyturn's own profiles/ (ADR 0131).
     project: bool = False
+    # The folders of the pinned archives' commands, first on the checks' PATH, and the folder of each (ADR 0150).
+    bins: list[str] = field(default_factory=list)
+    bin_of: dict[str, str] = field(default_factory=dict)
 
     def contains(self, path: str) -> bool:
         return self.path == "." or path == self.path or path.startswith(self.path + "/")
@@ -411,9 +420,20 @@ def profile_problems(name: str, profile: object) -> list[str]:
     where = f"profile {name}"
     if not isinstance(profile, dict):
         return [f"{where}: must be a JSON object"]
-    problems = [f"{where}: {key}: unknown field" for key in sorted(set(profile) - PROFILE_FIELDS - OPTIONAL_PROFILE_FIELDS)]
+    problems = [f"{where}: {key}: unknown field" for key in sorted(set(profile) - PROFILE_FIELDS - OPTIONAL_PROFILE_FIELDS
+                                                                   - ENVIRONMENT_FIELDS)]
     if "browser_server" in profile and not isinstance(profile["browser_server"], dict):
         problems.append(f"{where}: browser_server: must be an object (see the adapter's browser_server.py)")
+    if "environment" in profile:
+        problems += pinned_environment.environment_problems(where, profile["environment"])
+    if "hosts" in profile:
+        problems += pinned_environment.hosts_problems(where, profile["hosts"])
+    sources = profile.get("sources")
+    if "sources" in profile and not (
+            isinstance(sources, dict) and set(sources) == {"lock", "read"} and is_command(sources["read"])
+            and isinstance(sources["lock"], str) and is_plain_name(sources["lock"])):
+        problems.append(f"{where}: sources: must be {{\"lock\", \"read\"}}: a file name in the part's folder, and a command "
+                        "that reads that file's text on standard input and prints one package source (an https URL) a line")
     problems += [f"{where}: {key}: missing" for key in sorted(PROFILE_FIELDS - set(profile))]
     if problems:
         return problems
@@ -518,11 +538,32 @@ def command_problems(name: str, profile: dict) -> list[str]:
     if profile["install_scripts"] is not None:
         commands += [("install_scripts: read", profile["install_scripts"]["read"]),
                      ("install_scripts: installed", profile["install_scripts"]["installed"])]
+    if "sources" in profile:
+        commands.append(("sources: read", profile["sources"]["read"]))
+    problems += environment_rules(where, profile, tools)
     for field_name, command in commands:
         first = command[0]
         if "/" in first or first not in tools:
             problems.append(f"{where}: {field_name}: {json.dumps(first)} is not the command of one of its tools; a project's "
                             "profile runs only the tools it names, never a file of the repository")
+    return problems
+
+
+def environment_rules(where: str, profile: dict, tools: set[str]) -> list[str]:
+    """For a project's profile (ADR 0150): once it has `environment`, every tool is a command the environment accounts for,
+    so that taking an item out never sends a tool back to whatever PATH finds; and a part with a lock file records its
+    package sources, so that taking `hosts` or `sources` out never turns the source check off."""
+    problems = []
+    if "environment" in profile:
+        accounted = pinned_environment.provided(profile["environment"])
+        problems += [f"{where}: tools: {command}: not a command its environment pins, records as installed by a person, or "
+                     "leaves to the lock file" for command in sorted(tools) if command not in accounted]
+    has_lock = profile["pinned"] is not None or profile["install_scripts"] is not None or "sources" in profile
+    if "environment" in profile and profile["environment"]["locked"] and profile["pinned"] is None:
+        problems.append(f"{where}: environment: locked: the lock file pins these commands, so the profile has `pinned`")
+    if has_lock:
+        problems += [f"{where}: {key}: missing: a project's profile with a lock file records its package sources (hosts) "
+                     "and how to read them from the lock file (sources)" for key in ("hosts", "sources") if key not in profile]
     return problems
 
 
@@ -571,6 +612,8 @@ def load_parts(root: Path, reference: str, where: str, profiles_dir: Path, temp:
             problems.append(f"profile {name}: cannot read {source}: {error}")
             continue
         found = profile_problems(name, profile)
+        if not found and data is None and (fields := sorted(ENVIRONMENT_FIELDS & set(profile))):
+            found = [f"profile {name}: {', '.join(fields)}: only a project's own profile pins its environment (ADR 0150)"]
         if not found and data is not None:
             found = command_problems(name, profile)
         problems += found
@@ -687,11 +730,252 @@ def qa_folders(root: Path, base: str) -> list[str]:
 def check_tools(parts: list[Part]) -> None:
     missing = []
     for part in parts:
+        pinned = pinned_commands(part)
+        for command, item in pinned.items():  # every command a pin provides, whether or not `tools` lists it
+            own = shutil.which(command, path=part.bin_of.get(command, ""))
+            if own is None:
+                missing.append(f"{command} (profile {part.profile['name']}) is not in the pinned archive of "
+                               f"{item['name']}: the pin's folder does not hold it")
+            elif shutil.which(command, path=os.pathsep.join(part.bins)) != own:
+                missing.append(f"{command} (profile {part.profile['name']}) is found first in another pinned "
+                               f"archive's folder, not in {item['name']}'s")
         for tool in part.profile["tools"]:
-            if shutil.which(tool["command"]) is None:
+            if tool["command"] in pinned:
+                continue
+            elif shutil.which(tool["command"], path=command_env(part, Path.home()).get("PATH")) is None:
                 missing.append(f"{tool['command']} (profile {part.profile['name']}) is not installed: {tool['install']}")
     if missing:
         raise SetupError(sorted(set(missing)))
+
+
+# --- A project's pinned environment (ADR 0150) ----------------------------------------------------
+
+def pinned_commands(part: Part) -> dict[str, dict]:
+    """The commands the part's pinned archives provide, with the item that provides each."""
+    value = part.profile.get("environment")
+    return {command: item for item in (value["archives"] if value else []) for command in item["commands"]}
+
+
+def resolve_environment(parts: list[Part], root: Path | None = None, platform_id: str | None = None) -> None:
+    """Find each pinned archive's installed folder, by its SHA-256, and set each part's folders of commands. An archive
+    not installed, a platform with no pin, and two parts whose pins give one command from different archives stop the
+    gate: the checks never fall back to whatever PATH finds for a pinned command."""
+    platform_id = platform_name() if platform_id is None else platform_id
+    problems: list[str] = []
+    given: dict[str, tuple[str, str]] = {}  # command: (what provides it, the profile that says so)
+    for part in parts:
+        value = part.profile.get("environment")
+        if not value:
+            continue
+        for item in value["installed"]:
+            for command in item["commands"]:
+                earlier = given.setdefault(command, (f"installed {item['version']}", part.profile["name"]))
+                if earlier[0] != f"installed {item['version']}":
+                    problems.append(f"{command} is pinned differently in the profiles {earlier[1]} and "
+                                    f"{part.profile['name']}: a project pins one for each command (ADR 0150)")
+        for command in value["locked"]:
+            earlier = given.setdefault(command, (f"locked {part.profile['name']}", part.profile["name"]))
+            if not earlier[0].startswith("locked"):
+                problems.append(f"{command} is pinned differently in the profiles {earlier[1]} and "
+                                f"{part.profile['name']}: a project pins one for each command (ADR 0150)")
+        for item in value["archives"]:
+            label = f"{item['name']} {item['version']} (profile {part.profile['name']})"
+            pin = item["platforms"].get(platform_id)
+            if pin is None:
+                problems.append(f"{label} has no pin for this platform ({platform_id or platform.platform()}): it is pinned "
+                                f"for {', '.join(sorted(item['platforms']))}")
+                continue
+            for command in item["commands"]:
+                earlier = given.setdefault(command, (f"archive {pin['sha256']}", part.profile["name"]))
+                if earlier[0] != f"archive {pin['sha256']}":
+                    problems.append(f"{command} is pinned differently in the profiles {earlier[1]} and "
+                                    f"{part.profile['name']}: a project pins one for each command (ADR 0150)")
+            folder = pinned_environment.installed_folder(pin["sha256"], root)
+            commands = folder / pin["folder"]
+            if folder.is_symlink() or not folder.is_dir():
+                problems.append(f"{label} is not installed ({folder}): start the session again with the start script, "
+                                "or, in CI, run the environment step first")
+            elif not commands.is_dir() or folder.resolve() not in (commands.resolve(), *commands.resolve().parents):
+                problems.append(f"{label}: {pin['folder']} is not a folder of the installed archive")
+            else:
+                if str(commands) not in part.bins:
+                    part.bins.append(str(commands))
+                for command in item["commands"]:
+                    part.bin_of[command] = str(commands)
+    if problems:
+        raise SetupError(sorted(set(problems)))
+
+
+def base_json(root: Path, base: str, path: str, why: str) -> dict | None:
+    """A JSON object at the base, or None when the file is not there. Data that is there but cannot be read stops the
+    gate, as ADR 0148 has it for the base's scan ignore files: a link, a file that is not a regular one, or bad JSON."""
+    if symlink_on(root, base, path):
+        raise SetupError([f"{path} at the base is a link, {why}"])
+    entry_line = git(root, "ls-tree", base, "--", path).strip()
+    if not entry_line:
+        return None
+    data = bytes_at(root, base, path) if entry_line.split()[0] in ("100644", "100755") else None
+    try:
+        value = json.loads(data.decode("utf-8")) if data is not None else None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        value = None
+    if not isinstance(value, dict):
+        raise SetupError([f"{path} at the base is there but cannot be read as a JSON object, {why}"])
+    return value
+
+
+def check_environment_kept(root: Path, base: str, reference: str, parts: list[Part]) -> None:
+    """What a part's project profile pinned and recorded at the base, it still does at the reference commit, whatever
+    profile the part's folder names now (ADR 0150): `environment`, `hosts`, and `sources` do not disappear, and a tool
+    the base pinned from an archive stays pinned from one, and one it recorded is not left to the lock file or dropped,
+    so that no tool is sent back to whatever PATH finds and the source check is not turned off."""
+    if reference == base:
+        return
+    why = "so what the base pinned cannot be read"
+    config = base_json(root, base, CONFIG_PATH, why)
+    if config is None:
+        return
+    entries = config.get("parts")
+    if not isinstance(entries, list) or not all(
+            isinstance(entry, dict) and isinstance(entry.get("path"), str) and isinstance(entry.get("profile"), str)
+            and NAME_RE.fullmatch(entry["profile"]) for entry in entries):
+        raise SetupError([f"{CONFIG_PATH} at the base has no readable list of parts, {why}"])
+    by_path = {part.path: part for part in parts}
+    problems = []
+    for entry in entries:
+        earlier = base_json(root, base, f"{PROJECT_PROFILES}/{entry['profile']}/profile.json", why)
+        part = by_path.get(entry["path"])
+        if earlier is None or part is None:
+            continue  # keyturn's own profile at the base pins nothing; a part taken out has no checks to run
+        label = f"part {entry['path']} (profile {entry['profile']} at the base, {part.profile['name']} now)"
+        for key in ("environment", "hosts", "sources"):
+            if key in earlier and key not in part.profile:
+                problems.append(f"{label}: {key}: there at the base, and taken out since; it may change, but not "
+                                "disappear (ADR 0150)")
+        if "environment" not in earlier or "environment" not in part.profile:
+            continue
+        if pinned_environment.environment_problems(f"profile {entry['profile']} at the base", earlier["environment"]):
+            raise SetupError([f"{label}: environment at the base cannot be read, {why}"])
+        before = pinned_environment.provided(earlier["environment"])
+        now = pinned_environment.provided(part.profile["environment"])
+        tools = {tool["command"] for tool in part.profile["tools"]}
+        for command, (kind, _) in sorted(before.items()):
+            if kind == "locked" or command not in tools:
+                continue
+            after = now.get(command, ("", {}))[0]
+            allowed = ("archive",) if kind == "archive" else ("archive", "installed")
+            if after not in allowed:
+                was = "pinned from an archive" if kind == "archive" else "recorded"
+                became = {"": "no longer accounted for", "locked": "left to the lock file",
+                          "installed": "left to a person to install"}[after]
+                problems.append(f"{label}: environment: {command} was {was} at the base, and is {became} now; a tool is "
+                                "never sent back to whatever PATH finds (ADR 0150)")
+    if problems:
+        raise SetupError(problems)
+
+
+VERSION_TOKEN = re.compile(r"(?<![0-9.])[0-9]+(?:\.[0-9]+)+")
+
+
+def says_version(output: str, version: str) -> bool:
+    """The first version-like number in a tool's output is the version, whole: not part of a longer number (1.2 is not
+    1.21 or 1.2.3, and 26 is not 126 or 26.0.1), and not a pre-release of it (1.2.3-rc1). A tool that prints another
+    version first does not say it. A bare number is compared with the first bare number of the output."""
+    number = re.match(r"[0-9]+(\.[0-9]+)*", version)
+    token = VERSION_TOKEN if number and "." in number.group() else re.compile(r"(?<![0-9.])[0-9]+")
+    first = token.search(output)
+    if first is None or not output.startswith(version, first.start()):
+        return False
+    return re.match(r"(?![0-9A-Za-z-])(?!\.[0-9])", output[first.start() + len(version):]) is not None
+
+
+def check_pinned_environment(trees: Trees, parts: list[Part]) -> None:
+    """Each pinned or recorded item's version command says its version in each part's folder of the base and the head,
+    as the checks run: a runtime that switches itself to another version named in a project file is caught here
+    (ADR 0150)."""
+    problems = []
+    for part in parts:
+        value = part.profile.get("environment")
+        if not value:
+            continue
+        for kind, items in (("pinned", value["archives"]), ("recorded (installed by a person)", value["installed"])):
+            for item in items:
+                for name in ("base", "head"):
+                    folder = trees.paths[name] / part.path
+                    if not folder.is_dir():
+                        continue
+                    if not folder.resolve().is_relative_to(trees.paths[name].resolve()):
+                        problems.append(f"{part.path} at the {name} leads outside the checkout, so {item['name']}'s "
+                                        "version was not asked there")
+                        continue
+                    code, output = run(item["version_command"], folder, trees.timeout, trees.env(name, part))
+                    if code != 0 or not says_version(output, item["version"]):
+                        problems.append(f"{item['name']} says {output or 'nothing'} (exit {code}) in {part.path} at the "
+                                        f"{name}, not the {kind} version {item['version']}")
+    if problems:
+        raise SetupError(sorted(set(problems)))
+
+
+def check_locked(root: Path, reference: str, where: str, head: str, parts: list[Part], timeout: float) -> None:
+    """Each command a profile leaves to the lock file (`environment.locked`) is one the lock file pins, at the reference
+    and at the head (ADR 0150): any other would run from whatever PATH finds, so the gate stops before any check."""
+    problems = []
+    for part in parts:
+        locked = (part.profile.get("environment") or {}).get("locked") or []
+        if not locked or part.profile["pinned"] is None:
+            continue
+        lock = in_part(part, part.profile["pinned"]["lock"])
+        for named, commit in ((where, reference), ("the head", head)):
+            versions, why = pinned_versions(part, file_at(root, commit, lock) or "", timeout)
+            if versions is None:
+                problems.append(f"{lock} at {named} cannot be read for the commands left to it: {why}")
+                continue
+            problems += [f"{command} (profile {part.profile['name']}): left to the lock file (environment: locked), and "
+                         f"{lock} at {named} does not pin it" for command in locked if command not in versions]
+    if problems:
+        raise SetupError(sorted(problems))
+
+
+def shown_source(line: str) -> str:
+    """A source as a result shows it: without a user or a password before the host, and without a query or a fragment,
+    any of which may hold a token."""
+    return re.sub(r"[?#].*", "?***", re.sub(r"//[^/@]*@", "//***@", line), count=1)
+
+
+def check_sources(root: Path, head: str, parts: list[Part], timeout: float) -> list[Result]:
+    """Every package source the lock file at the head names is on a host the profile records (ADR 0150). CI has no
+    sandbox, so this is where a source nobody recorded is refused there."""
+    results = []
+    for part in parts:
+        if "sources" not in part.profile:
+            continue
+        lock = in_part(part, part.profile["sources"]["lock"])
+        if link := symlink_on(root, head, lock):
+            results.append(Result("package-sources", part.path, False, [f"{lock}: {link} is a symbolic link, not read"]))
+            continue
+        text = file_at(root, head, lock)
+        if text is None:
+            results.append(Result("package-sources", part.path, False, [f"{lock} is not there at the head, so no source "
+                                                                         "was read"]))
+            continue
+        output, why = read_lock(part, part.profile["sources"]["read"], text, timeout)
+        if output is None:
+            results.append(Result("package-sources", part.path, False, [f"{lock}: {why}"]))
+            continue
+        if text.strip() and not output.strip():
+            results.append(Result("package-sources", part.path, False, [f"{lock} has text, and its reader printed no "
+                                                                         "source"]))
+            continue
+        hosts = {item["host"] for item in part.profile["hosts"]}
+        bad = []
+        for line in sorted({line.strip() for line in output.splitlines() if line.strip()}):
+            host = pinned_environment.source_host(line)
+            if host is None:
+                bad.append(f"{shown_source(line)}: not an https URL on the default port, with no user")
+            elif host not in hosts:
+                bad.append(f"{shown_source(line)}: {host} is not a host the profile records")
+        results.append(Result("package-sources", part.path, not bad, bad))
+    return results
 
 
 # --- The environment of the profiles' commands (ADR 0089) ------------------------------------------
@@ -727,9 +1011,12 @@ def cache_folder() -> Path:
 
 
 def command_env(part: Part, home: Path) -> dict[str, str]:
-    """The environment of a profile's command, with `home` as its home folder."""
+    """The environment of a profile's command, with `home` as its home folder, and its pinned commands first on PATH."""
     caches = {name: str(cache_folder() / folder) for name, folder in part.profile["caches"].items()}
-    return {**shared_env(), **caches, "HOME": str(home)}
+    env = {**shared_env(), **caches, "HOME": str(home)}
+    if part.bins:
+        env["PATH"] = os.pathsep.join([*part.bins, *([env["PATH"]] if env.get("PATH") else [])])
+    return env
 
 
 def make_caches(parts: list[Part]) -> None:
@@ -753,7 +1040,10 @@ def check_versions(parts: list[Part], temp: Path, timeout: float) -> None:
     # environment without the variables whose names say they hold a secret.
     plain = {name: value for name, value in ENV.items() if not SECRET_NAME.search(name)}
     for part in parts:
+        pinned = pinned_commands(part)
         for tool in part.profile["tools"]:
+            if tool["command"] in pinned:
+                continue  # run from its pinned folder, whatever the caller's PATH finds; checked by check_pinned_environment
             code, expected = version_of(tool, folder, timeout, plain if part.project else ENV)
             if code != 0:
                 problems.append(f"{tool['command']} does not say its version (exit {code}): {expected or 'no output'}")
@@ -1914,11 +2204,15 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             evidence = [EVIDENCE.format(task=task)] if task is not None else []
             scan_ignores = [f"**/{pattern}" for part in parts for pattern in part.profile["scan_ignores"]] + [SECRET_IGNORE]
             earlier_ignores = base_scan_ignores(root, base, reference, profiles_dir)
+            check_environment_kept(root, base, reference, parts)  # after the scan ignores, which read the same base data
+            resolve_environment(parts)
             scan_ignores += earlier_ignores
             check_others(root, base, head, others, qa, configs, evidence, scan_ignores)
             check_tools(parts)
             make_caches(parts)
             check_versions(parts, Path(temp), timeout)
+            check_pinned_environment(trees, parts)
+            check_locked(root, reference, where, head, parts, timeout)
             pin = load_pin(SECRET_SCANNER)
             scanner = install_scanner(SECRET_SCANNER, pin, cache_folder(), Path(temp))
             skip = set(others)
@@ -1929,6 +2223,7 @@ def gate(base_rev: str, head_rev: str, profiles_dir: Path, timeout: float,
             unscanned = {"files": files, "evidence_images": images}
             results += check_suppressions(root, base, head, parts, others, documents, qa)
             results += check_pinned(root, reference, where, head, parts, timeout)
+            results += check_sources(root, head, parts, timeout)
             results += check_install_scripts(root, base, head, parts, others, trees)
             results += check_test_count(trees, parts)
             profile_results = check_profile(trees, parts)
