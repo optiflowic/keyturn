@@ -2058,6 +2058,20 @@ class GateTest(unittest.TestCase):
         self.assertIn(f"{PY} (profile fake): left to the lock file (environment: locked), and app/deps.lock at the base "
                       "does not pin it", result.stderr)
 
+    def test_a_locked_command_the_head_s_lock_file_drops_stops_the_gate(self):
+        reader = [PY, "-c", "import sys; [print(line.strip(), '1.0') for line in sys.stdin if line.strip()]"]
+        self.write_profile(dict(PROFILE, environment={"archives": [], "installed": [], "locked": [PY]},
+                                pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": reader}))
+        self.put("app/deps.lock", f"{PY}\n")
+        self.amend_base(lambda: self.git("add", "-A"))
+        self.put("app/deps.lock", "other\n")
+        self.commit("a developer drops the package")
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{PY} (profile fake): left to the lock file (environment: locked), and app/deps.lock at the head "
+                      "does not pin it", result.stderr)
+        self.assertNotIn("at the base does not pin it", result.stderr)
+
     def test_a_part_folder_that_leads_outside_is_not_where_a_version_is_asked(self):
         self.write_profile(dict(PROFILE, environment=RECORDED))
         outside = Path(tempfile.mkdtemp())
