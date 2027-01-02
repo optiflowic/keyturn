@@ -1,4 +1,4 @@
-"""Tests of environment.py: the pinned environment's fields, and how an archive is checked and unpacked (ADR 0150).
+"""Tests of pinned_environment.py: the pinned environment's fields, and how an archive is checked and unpacked (ADR 0150).
 
 The unpacking runs outside the sandbox on an archive an agent pinned, so most tests here are bad archives, each of which
 must stop the unpacking and leave nothing behind."""
@@ -15,7 +15,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-import environment
+import pinned_environment as environment
 
 
 def sha(path: Path) -> str:
@@ -155,6 +155,59 @@ class UnpackTest(unittest.TestCase):
         self.assertFalse(self.destination.exists())
         self.assertTrue(member.file_size == 5000)
 
+    def test_a_corrupt_stream_an_encrypted_member_and_a_link_loop_are_refusals(self):
+        archive = tar_archive(self.folder, [(info("bin/tool"), os.urandom(50000))])
+        archive.write_bytes(archive.read_bytes()[:len(archive.read_bytes()) // 2])  # a stream cut in the middle
+        self.assert_refused(archive, "cannot unpack")
+        path = self.folder / "a.zip"
+        with zipfile.ZipFile(path, "w") as bundle:
+            item = zipfile.ZipInfo("bin/tool")
+            item.external_attr = (stat.S_IFREG | 0o755) << 16
+            bundle.writestr(item, b"x")
+        data = bytearray(path.read_bytes())  # mark the member encrypted, in its local header and the central directory
+        data[6] |= 0x1
+        central = data.index(b"PK\x01\x02")
+        data[central + 8] |= 0x1
+        path.write_bytes(bytes(data))
+        self.assert_refused(path, "cannot unpack")
+        loop = tar_archive(self.folder, [info("a", tarfile.SYMTYPE, link="b"), info("b", tarfile.SYMTYPE, link="a")])
+        self.assert_refused(loop, "leads nowhere, or in a loop")
+        self.assert_refused(tar_archive(self.folder, [info("a", tarfile.SYMTYPE, link="missing")]), "leads nowhere")
+
+    def test_no_folder_or_file_can_be_written_by_others_whatever_the_umask(self):
+        archive = tar_archive(self.folder, [info("d", tarfile.DIRTYPE, 0o777), (info("d/sub/tool", mode=0o777), b"x"),
+                                            (info("d/data", mode=0o666), b"y")])
+        old = os.umask(0)
+        try:
+            environment.unpack(archive, sha(archive), self.destination)
+        finally:
+            os.umask(old)
+        for path in [self.destination, self.destination / "d", self.destination / "d/sub"]:
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755, path)
+        self.assertEqual(stat.S_IMODE((self.destination / "d/sub/tool").stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((self.destination / "d/data").stat().st_mode), 0o644)
+
+    def test_an_installed_folder_that_is_a_link_is_refused(self):
+        target = self.folder / "elsewhere"
+        target.mkdir()
+        self.destination.parent.mkdir(parents=True)
+        os.symlink(target, self.destination)
+        archive = tar_archive(self.folder, [(info("bin/tool"), b"x")])
+        with self.assertRaises(environment.UnpackError):
+            environment.unpack(archive, sha(archive), self.destination)
+
+    def test_a_leftover_of_a_killed_run_is_removed_after_a_day(self):
+        self.destination.parent.mkdir(parents=True)
+        old = self.destination.parent / f".{self.destination.name}.abc"
+        old.mkdir()
+        os.utime(old, (0, 0))
+        recent = self.destination.parent / f".{self.destination.name}.def"
+        recent.mkdir()
+        archive = tar_archive(self.folder, [(info("bin/tool"), b"x")])
+        environment.unpack(archive, sha(archive), self.destination)
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+
     def test_duplicate_entries_are_refused(self):
         self.assert_refused(tar_archive(self.folder, [(info("a"), b"1"), (info("a"), b"2")]), "cannot unpack")
 
@@ -212,7 +265,7 @@ class FieldsTest(unittest.TestCase):
 
     def test_hosts(self):
         self.assertEqual(environment.hosts_problems("p", [{"host": "registry.example.org", "for": "packages"}]), [])
-        for bad in ([{"host": "Registry.example.org", "for": "x"}], [{"host": "example.org"}],
+        for bad in ([{"host": "Registry.example.org", "for": "x"}], [{"host": "example.org"}], [{"host": "10.0.0.1", "for": "x"}],
                     [{"host": "https://example.org", "for": "x"}], "example.org",
                     [{"host": "a.example.org", "for": "x"}, {"host": "a.example.org", "for": "y"}]):
             with self.subTest(bad=bad):
@@ -220,7 +273,9 @@ class FieldsTest(unittest.TestCase):
 
     def test_source_host(self):
         self.assertEqual(environment.source_host("https://Registry.example.org/pkg/-/pkg-1.0.tgz"), "registry.example.org")
-        for line in ("http://registry.example.org/a", "git+ssh://git@example.org/a", "file:../a", "a"):
+        for line in ("http://registry.example.org/a", "git+ssh://git@example.org/a", "file:../a", "a",
+                     "https://registry.example.org:8443/a", "https://registry.example.org/a b", "https://x.example.org/a#f",
+                     "https://user@registry.example.org/a"):
             self.assertIsNone(environment.source_host(line))
 
 

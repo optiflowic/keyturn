@@ -20,6 +20,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import time
 import urllib.parse
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -28,7 +29,7 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 COMMAND_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 PLATFORM_RE = re.compile(r"(darwin|linux)_(x64|arm64)")
-HOST_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+")
+HOST_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+(?![0-9]+$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 ENVIRONMENT_KEYS = {"archives", "installed", "locked"}
 ARCHIVE_KEYS = {"name", "version", "publisher", "commands", "platforms"}
 OPTIONAL_ARCHIVE_KEYS = {"release_data"}
@@ -65,13 +66,17 @@ def relative_folder(value: object) -> bool:
 
 
 def https_url(value: object) -> bool:
-    if not isinstance(value, str):
+    """An https URL with a host, and no user, password, fragment, whitespace, or control character."""
+    if not isinstance(value, str) or any(character.isspace() or ord(character) < 32 or ord(character) == 127
+                                         for character in value):
         return False
     try:
         parts = urllib.parse.urlsplit(value)
-        return parts.scheme == "https" and bool(parts.hostname) and not parts.username and not parts.password
+        parts.port  # an invalid port raises here
     except ValueError:
         return False
+    return (parts.scheme == "https" and bool(parts.hostname) and not parts.username and not parts.password
+            and not parts.fragment)
 
 
 def commands_problems(where: str, commands: object) -> list[str]:
@@ -189,8 +194,9 @@ def installed_folder(sha256: str, root: Path | None = None) -> Path:
 
 
 def source_host(line: str) -> str | None:
-    """The host of a package source the profile's `sources` command printed, or None when it is not an https URL."""
-    if not https_url(line):
+    """The host of a package source the profile's `sources` command printed, or None when it is not an https URL on the
+    default port: a recorded host is a name, and a port would make it another service."""
+    if not https_url(line) or urllib.parse.urlsplit(line).port is not None:
         return None
     return (urllib.parse.urlsplit(line).hostname or "").lower() or None
 
@@ -346,51 +352,81 @@ def unpack_zip(file: Path, folder: Path, max_bytes: int, max_entries: int) -> No
                 raise UnpackError(f"{entry}: a device file, a pipe, or another special file")
 
 
-def no_link_on_the_way(folder: Path) -> None:
-    """After unpacking: no file was written through a link. Entries are written in order, so a link made by an earlier
-    entry could be the folder of a later one; every real path must stay inside."""
+def settle(folder: Path) -> None:
+    """After unpacking: every link leads to something that is there, inside the folder (a loop, or a link to nothing, is
+    refused), and no folder or file can be written by anyone but its owner, whatever the umask or the archive said."""
     top = folder.resolve()
     for current, folders, files in os.walk(folder):
         for name in folders + files:
             path = Path(current) / name
-            resolved = path.resolve()
-            if resolved != top and top not in resolved.parents:
-                raise UnpackError(f"{path.relative_to(folder)}: leads outside the archive's folder")
+            if path.is_symlink():
+                try:
+                    resolved = path.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    raise UnpackError(f"{path.relative_to(folder)}: a link that leads nowhere, or in a loop") from None
+                if resolved != top and top not in resolved.parents:
+                    raise UnpackError(f"{path.relative_to(folder)}: leads outside the archive's folder")
+            elif path.is_dir():
+                path.chmod(0o755)
+            else:
+                path.chmod(0o755 if path.stat().st_mode & 0o100 else 0o644)
+    folder.chmod(0o755)
+
+
+def remove_leftovers(parent: Path, name: str, older_than: float = 86400) -> None:
+    """Remove what an unpacking killed before it finished left next to `name` a day or more ago."""
+    try:
+        entries = list(parent.glob(f".{name}.*"))
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_dir() and not entry.is_symlink() and time.time() - entry.stat().st_mtime > older_than:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            continue
 
 
 def unpack(archive: Path, sha256: str, destination: Path, max_bytes: int = MAX_BYTES,
            max_entries: int = MAX_ENTRIES) -> Path:
-    """Check the archive against the pinned SHA-256, unpack it into a new temporary folder next to `destination`, and move
-    that folder to `destination` only when every entry passed. An existing `destination` is kept as it is (it was moved
-    into place whole, so it is complete). Raises UnpackError, leaving nothing behind."""
+    """Copy the archive into a new private folder, check the copy against the pinned SHA-256, unpack it into a new
+    temporary folder next to `destination`, and move that folder to `destination` only when every entry passed. The copy
+    is what is checked and read, so the archive cannot change between the two. An existing `destination` (a real
+    folder, not a link) is kept as it is: it was moved into place whole, so it is complete. Raises UnpackError, leaving
+    nothing behind. The decompression itself is not capped in time: a stream that expands hugely costs time, not disk."""
     if not SHA256_RE.fullmatch(sha256):
         raise UnpackError("the pinned SHA-256 is not 64 lowercase hexadecimal digits")
+    if destination.is_symlink():
+        raise UnpackError(f"{destination} is a link, not an installed archive")
     if destination.is_dir():
         return destination
-    actual = file_sha256(archive)
-    if actual != sha256:
-        raise UnpackError(f"the archive's SHA-256 is {actual}, not the pinned {sha256}")
-    kind = archive_kind(archive)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", dir=destination.parent))
+    remove_leftovers(destination.parent, destination.name)
+    private = Path(tempfile.mkdtemp(prefix=f".{destination.name}.copy.", dir=destination.parent))  # mode 0700
+    work = None
     try:
-        (unpack_tar if kind == "tar" else unpack_zip)(archive, work, max_bytes, max_entries)
-        no_link_on_the_way(work)
-        os.chmod(work, 0o755)
+        copy = private / "archive"
+        shutil.copyfile(archive, copy)
+        actual = file_sha256(copy)
+        if actual != sha256:
+            raise UnpackError(f"the archive's SHA-256 is {actual}, not the pinned {sha256}")
+        kind = archive_kind(copy)
+        work = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", dir=destination.parent))
+        (unpack_tar if kind == "tar" else unpack_zip)(copy, work, max_bytes, max_entries)
+        settle(work)
         try:
             os.rename(work, destination)
         except OSError:
-            if destination.is_dir():  # another run moved the same archive into place first
-                shutil.rmtree(work, ignore_errors=True)
+            if destination.is_dir() and not destination.is_symlink():  # another run moved the same archive first
                 return destination
             raise
+        work = None
     except UnpackError:
-        shutil.rmtree(work, ignore_errors=True)
         raise
-    except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile, UnicodeDecodeError) as error:
-        shutil.rmtree(work, ignore_errors=True)
-        raise UnpackError(f"cannot unpack the archive: {error}") from None
-    except BaseException:
-        shutil.rmtree(work, ignore_errors=True)
-        raise
+    except Exception as error:  # a corrupt stream, an encrypted or unsupported member, a loop: all refusals
+        raise UnpackError(f"cannot unpack the archive: {type(error).__name__}: {error}") from None
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
     return destination

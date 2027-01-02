@@ -138,6 +138,7 @@ class GateTest(unittest.TestCase):
         self.put("app/src/main.py", "print('hello')\n")
         self.put("app/src/test_one.txt", "")
         self.put("app/qa/test_qa.txt", "")
+        self.put("app/sources.lock", "")  # what the stand-in profile's default `sources` reads (ADR 0150)
         self.write_profile(PROFILE)
         self.base = self.commit("base")
 
@@ -2001,6 +2002,51 @@ class GateTest(unittest.TestCase):
         self.assertIn("hosts: missing", result.stderr)
         self.assertIn("sources: missing", result.stderr)
 
+    def test_taking_the_project_s_profile_out_for_keyturn_s_stops_the_gate(self):
+        recorded = {"archives": [], "locked": [], "installed": [
+            {"name": "python", "version": platform.python_version(), "commands": [PY]}]}
+        self.write_profile(dict(PROFILE, environment=recorded))
+        (self.profiles / "fake").mkdir()
+        (self.profiles / "fake" / "profile.json").write_text(json.dumps(PROFILE), encoding="utf-8")
+        self.git("rm", "-q", "-r", f"{PROJECT_PROFILES}/fake")
+        conventions = self.commit("conventions falls back to keyturn's profile")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("environment: pinned at the base, and taken out since", result.stderr)
+
+    def test_moving_a_recorded_tool_to_the_lock_file_stops_the_gate(self):
+        recorded = {"archives": [], "locked": [], "installed": [
+            {"name": "python", "version": platform.python_version(), "commands": [PY]}]}
+        self.write_profile(dict(PROFILE, environment=recorded))
+        moved = dict(PROFILE, environment={"archives": [], "installed": [], "locked": [PY]},
+                     pinned={"files": ["deps.lock"], "lock": "deps.lock", "read": [PY, "-c", "pass"]},
+                     hosts=[], sources={"lock": "sources.lock", "read": [PY, "-c", "pass"]})
+        self.put(f"{PROJECT_PROFILES}/fake/profile.json", json.dumps(moved))
+        conventions = self.commit("conventions leaves python to the lock file")
+        result = self.gate("--others", f"conventions:{conventions}")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"{PY} was recorded at the base, and is left to the lock file now", result.stderr)
+
+    def test_locked_commands_need_a_lock_file(self):
+        self.write_profile(dict(PROFILE, environment={"archives": [], "installed": [], "locked": [PY]}))
+        result = self.gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("locked: the lock file pins these commands, so the profile has `pinned`", result.stderr)
+
+    def test_a_missing_lock_file_or_a_reader_that_prints_nothing_fails_the_source_check(self):
+        self.write_profile(dict(PROFILE, hosts=[], sources={"lock": "deps.lock", "read": [PY, "-c", "pass"]}))
+        self.commit_change()
+        self.assert_fails(self.gate(), "FAIL package-sources [app]: app/deps.lock is not there at the head")
+        self.put("app/deps.lock", "https://registry.example.org/a.tgz\n")
+        self.commit("a developer adds a package")
+        self.assert_fails(self.gate(), "FAIL package-sources [app]: app/deps.lock has text, and its reader printed no source")
+
+    def test_a_source_on_another_port_is_not_the_recorded_host(self):
+        self.sources_profile(["registry.example.org"])
+        self.put("app/deps.lock", "https://registry.example.org:8443/a.tgz\n")
+        self.commit("a developer adds a package")
+        self.assert_fails(self.gate(), "FAIL package-sources [app]: https://registry.example.org:8443/a.tgz: not an https URL")
+
     def commit_change(self) -> None:
         self.put("app/src/main.py", "print('changed')\n")
         self.commit("a developer change")
@@ -2040,7 +2086,23 @@ class ResolveEnvironmentTest(unittest.TestCase):
         self.install("b" * 64)
         with self.assertRaises(self.gate.SetupError) as caught:
             self.gate.resolve_environment([self.part("one", "a" * 64), self.part("two", "b" * 64)], self.root, "linux_x64")
-        self.assertIn("tool is pinned from different archives in the profiles one and two", str(caught.exception))
+        self.assertIn("tool is pinned differently in the profiles one and two", str(caught.exception))
+
+    def test_one_command_pinned_as_an_archive_and_recorded_elsewhere_stops(self):
+        self.install("a" * 64)
+        other = self.gate.Part("two", dict(PROFILE, name="two", environment={
+            "archives": [], "locked": [], "installed": [{"name": "tool", "version": "1.0", "commands": ["tool"]}]}))
+        with self.assertRaises(self.gate.SetupError) as caught:
+            self.gate.resolve_environment([self.part("one", "a" * 64), other], self.root, "linux_x64")
+        self.assertIn("tool is pinned differently in the profiles one and two", str(caught.exception))
+
+    def test_an_installed_folder_that_is_a_link_is_not_installed(self):
+        target = Path(tempfile.mkdtemp())
+        (target / "bin").mkdir()
+        os.symlink(target, self.root / ("d" * 64))
+        with self.assertRaises(self.gate.SetupError) as caught:
+            self.gate.resolve_environment([self.part("one", "d" * 64)], self.root, "linux_x64")
+        self.assertIn("is not installed", str(caught.exception))
 
     def test_two_parts_pinning_the_same_archive_share_it(self):
         self.install("a" * 64)
@@ -2071,6 +2133,9 @@ class ResolveEnvironmentTest(unittest.TestCase):
         self.assertFalse(self.gate.says_version("Python 3.12.10", "3.12.1"))
         self.assertFalse(self.gate.says_version("tool 11.2", "1.2"))
         self.assertFalse(self.gate.says_version("tool 1.2.3", "1.2"))
+        self.assertFalse(self.gate.says_version("tool 1.2.3-rc1", "1.2.3"))
+        self.assertFalse(self.gate.says_version("tool 2.0.0 (asked for 1.2.3)", "1.2.3"))
+        self.assertTrue(self.gate.says_version("tool 1.2.3+build5", "1.2.3"))
 
 
 class SecretScanTest(unittest.TestCase):
