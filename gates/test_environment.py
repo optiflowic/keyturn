@@ -152,13 +152,12 @@ class MainTest(unittest.TestCase):
         self.assertIn("environment: no part's profile pins an environment at the base: nothing to install", out)
         self.assertFalse((self.folder / "path").exists())
 
-    def test_the_folders_are_written_for_the_later_steps_with_the_first_part_s_first(self):
+    def test_the_folders_are_not_put_on_the_job_s_path(self):
         part = gate.Part(".", dict(PROFILE, environment={"archives": [{}], "installed": [], "locked": []}), project=True)
         with mock.patch.dict(os.environ, {"GITHUB_PATH": str(self.folder / "path")}):
-            code, out, _ = self.run_main([part], ["/e/a/bin", "/e/b/bin"])
+            code, out, _ = self.run_main([part], ["/e/a/bin"])
         self.assertEqual(code, 0)
-        # GitHub puts each line first on PATH in turn, so the last line written comes first.
-        self.assertEqual((self.folder / "path").read_text(), "/e/b/bin\n/e/a/bin\n")
+        self.assertFalse((self.folder / "path").exists())
         self.assertRegex(out, r"environment: ready at the base, in [0-9.]+ s")
 
     def test_a_setup_error_exits_2(self):

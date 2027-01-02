@@ -4,8 +4,9 @@ The workflow template calls this one script, so it names no language. It finds t
 as the gate does (the newest conventions commit the state file records, or else the base), reads the parts' profiles
 there, and, for each archive a project's own profile pins in `environment`, downloads the runner's platform's archive,
 checks it against the pinned SHA-256, and unpacks it with the gate's limits into `~/.keyturn/environments/<sha256>/` of
-the runner's account, where the gate finds it. It writes each commands folder to $GITHUB_PATH, when that is set, for the
-steps after it. A profile with no `environment` (keyturn's own profiles, and a project's until `conventions` writes one)
+the runner's account, where the gate finds it and puts each commands folder first on its checks' PATH. It does not put
+them on the job's PATH: a pin an agent wrote could then provide a command the later steps run, such as the python3 that
+runs the gate itself, before the gate has checked anything. A profile with no `environment` (keyturn's own profiles, and a project's until `conventions` writes one)
 pins nothing, and nothing is installed: the tools come from the steps the person added, as before.
 
 Exit 0: installed, or nothing to install; 2: it could not install (the gate would stop on the same problem). It asks
@@ -18,7 +19,6 @@ Standard library only, Python 3.9 or later, like the gate.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import tempfile
 import time
@@ -72,7 +72,7 @@ def set_up(parts: list[gate.Part], platform_id: str, root: Path | None = None,
             done.add(pin["sha256"])
             started = time.monotonic()
             try:
-                _, new = install(item, pin, Path(folder), root)
+                new = install(item, pin, Path(folder), root)[1]
             except OSError as error:
                 raise gate.SetupError([f"cannot install {item['name']} {item['version']} from {pin['url']}: {error}"])
             took = f" in {time.monotonic() - started:.1f} s" if new else " (installed already)"
@@ -106,11 +106,7 @@ def main() -> int:
         if not any(part.profile.get("environment") for part in parts):
             print(f"environment: no part's profile pins an environment at {where}: nothing to install")
             return gate.EXIT_PASS
-        folders = set_up(parts, gate.platform_name())
-        if path_file := os.environ.get("GITHUB_PATH"):
-            with open(path_file, "a", encoding="utf-8") as stream:
-                # GitHub puts the last line first: written in reverse, the first part's folders come first.
-                stream.writelines(f"{folder}\n" for folder in reversed(folders))
+        set_up(parts, gate.platform_name())
     except gate.SetupError as error:
         for problem in error.problems:
             print(f"setup error: {problem}", file=sys.stderr)
