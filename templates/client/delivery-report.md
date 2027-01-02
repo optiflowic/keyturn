@@ -83,6 +83,8 @@ and say that its independence is not guaranteed: the tool may have given it what
 The checks made in separate processes did not get those messages, but the session chose the commits they read and wrote the documents they judge the change against: say so too.
 When the agents' sandbox was checked, say what it does not stop: quote the AI tool's own sentence that it is not a security boundary, say that the tool's file operations and hooks ran outside it,
 list the internet hosts the agents' commands could reach, and say plainly when an exception was made for the project (Docker opened to the agents' commands, or the browsers the tests drove run outside it, in a sandbox of their own).
+For each `environment note:` line of that check, say in plain words what it means for the client: a development tool a person installed, whose origin and contents nothing checked, only the version it reports;
+or a tool or an internet host the maintainer approved although a check could not confirm it (for example, its maker publishes no fingerprint to compare it with, or only its name could be checked), with which check. Name no hash or address.
 When it was not checked, say that the agents ran without a checked sandbox. Either way, say that the records do not show which sessions were checked.
 Never leave this section empty: if everything listed in the stack profile ran, say what the profile itself cannot check.
 -->

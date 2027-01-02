@@ -742,6 +742,8 @@ def main(argv: list | None = None) -> int:
               "session again with start_session.py --ask-again, and answer y for it)")
     print(browser_server.report(root))
     print(environment_pins.report(root, Path.home()))
+    for note in environment_pins.report_notes(root, Path.home()):
+        print(note)
     return 0
 
 

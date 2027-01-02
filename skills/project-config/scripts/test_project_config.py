@@ -98,6 +98,30 @@ class ProjectConfigTest(unittest.TestCase):
                 self.write(b'{"client_language": "ja", "english_only": false, "rework_limit": ' + value + b"}")
                 self.assert_problems(f"rework_limit: must be a whole number from 0 to 10, not {value.decode()}")
 
+    def test_environment_is_optional_and_checked_when_set(self):
+        for value in ('"keyturn"', '"project"', '{"runtime": "Node.js 24"}',
+                      '{"runtime": "Python", "package_manager": "uv", "version_file": ".python-version"}'):
+            self.write(('{"client_language": "ja", "english_only": false, "environment": %s}' % value).encode())
+            self.assertEqual(self.run_script("check").stdout, "ok\n", value)
+        self.assertEqual(self.run_script("get", "environment").stdout,
+                         '{"runtime": "Python", "package_manager": "uv", "version_file": ".python-version"}\n')
+        self.write(b'{"client_language": "ja", "english_only": false, "environment": "keyturn"}')
+        self.assertEqual(self.run_script("get", "environment").stdout, "keyturn\n")
+
+    def test_environment_must_be_a_word_or_the_client_s_choices(self):
+        for value, problem in (('"mine"', 'environment: must be "keyturn", "project", or an object'),
+                               ('{}', 'environment: must be "keyturn"'),
+                               ('{"language": "Go"}', 'environment: must be "keyturn"'),
+                               ('{"runtime": ""}', "environment: runtime: must be one line of text"),
+                               ('{"runtime": " Go"}', "environment: runtime: must be one line of text"),
+                               ('{"runtime": "Go\\nand more"}', "environment: runtime: must be one line of text"),
+                               ('{"package_manager": 3}', "environment: package_manager: must be one line of text"),
+                               ('{"version_file": "%s"}' % ("x" * 201), "environment: version_file: must be one line")):
+            self.write(('{"client_language": "ja", "english_only": false, "environment": %s}' % value).encode())
+            result = self.run_script("check")
+            self.assertEqual(result.returncode, 1, value)
+            self.assertIn(problem, result.stderr, value)
+
     def test_get_prints_one_setting(self):
         self.write(VALID)
         self.assertEqual(self.run_script("get", "client_language").stdout, "ja\n")

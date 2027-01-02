@@ -26,12 +26,17 @@ CONFIG_PATH = Path("keyturn") / "config.json"
 LANG_RE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
 
 # Every setting, in the order problems are reported. Add a setting here, and to the tests, in the pull request that uses it.
-SETTINGS = ("client_language", "english_only", "parts", "rework_limit")
+SETTINGS = ("client_language", "english_only", "parts", "rework_limit", "environment")
 # Settings a configuration may leave out. Only what reads them needs them: the gate stops without "parts" (ADR 0028),
-# and deliver uses 3 rounds without "rework_limit" (ADR 0030).
-OPTIONAL = ("parts", "rework_limit")
+# deliver uses 3 rounds without "rework_limit" (ADR 0030), and stops before conventions without "environment" (ADR 0153).
+OPTIONAL = ("parts", "rework_limit", "environment")
 MAX_REWORK_LIMIT = 10
 PROFILE_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+# How the project's environment is chosen (ADR 0153): left to keyturn, kept as an existing project has it, or what the
+# client chose on the card, in their words, for any of these three; what they left blank is keyturn's to choose.
+ENVIRONMENT_WORDS = ("keyturn", "project")
+ENVIRONMENT_CHOICES = ("runtime", "package_manager", "version_file")
+MAX_CHOICE_LENGTH = 200
 
 
 class ConfigError(Exception):
@@ -59,11 +64,32 @@ def setting_problems(name: str, value: object) -> list[str]:
             return [f"english_only: must be true or false, not {json.dumps(value)}"]
     elif name == "parts":
         return parts_problems(value)
+    elif name == "environment":
+        return environment_problems(value)
     elif name == "rework_limit":
         # bool is a subclass of int in Python, so true and false are refused explicitly.
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_REWORK_LIMIT:
             return [f"rework_limit: must be a whole number from 0 to {MAX_REWORK_LIMIT}, not {json.dumps(value)}"]
     return []
+
+
+def environment_problems(value: object) -> list[str]:
+    """Problems with "environment": "keyturn", "project", or the client's choices, one to three of runtime,
+    package_manager, and version_file, each a line of plain text."""
+    if isinstance(value, str) and value in ENVIRONMENT_WORDS:
+        return []
+    usage = ('environment: must be "keyturn", "project", or an object with one or more of '
+             f"{', '.join(ENVIRONMENT_CHOICES)}, not {json.dumps(value, ensure_ascii=False)}")
+    if not isinstance(value, dict) or not value or set(value) - set(ENVIRONMENT_CHOICES):
+        return [usage]
+    problems = []
+    for key in ENVIRONMENT_CHOICES:
+        choice = value.get(key)
+        if key in value and not (isinstance(choice, str) and choice.strip() and choice == choice.strip()
+                                 and len(choice) <= MAX_CHOICE_LENGTH and choice.isprintable()):
+            problems.append(f"environment: {key}: must be one line of text, with no space at either end, at most "
+                            f"{MAX_CHOICE_LENGTH} characters, not {json.dumps(choice, ensure_ascii=False)}")
+    return problems
 
 
 def parts_problems(value: object) -> list[str]:

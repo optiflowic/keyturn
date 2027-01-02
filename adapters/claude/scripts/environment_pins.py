@@ -598,6 +598,48 @@ def report(root: Path, home: Path, platform_id: str | None = None, environments:
     return "environment: ready"
 
 
+def report_notes(root: Path, home: Path) -> list[str]:
+    """Lines for the delivery report's "What was not verified" (ADR 0153): each pin or host the maintainer approved
+    without every check passing, with what the checks found, and each tool a project profile leaves to a person."""
+    import check_settings as settings
+    try:
+        answers = settings.read_json(home / ".keyturn" / "sandbox" / f"{settings.project_key(root)}.json") or {}
+        data = project_data(root)
+    except settings.CannotCheck:
+        return []
+    checked = answers.get("environment", {}).get("checked", {}) if isinstance(answers.get("environment"), dict) else {}
+    checked = checked if isinstance(checked, dict) else {}
+    approved = set(settings.list_at(answers, ("environment", "approved")))
+    hosts_approved = set(settings.list_at(answers, ("hosts", "approved")))
+    project = settings.project_key(root)
+
+    def not_passed(key: str) -> str:
+        record = checked.get(key)
+        results = record.get("results") if isinstance(record, dict) else None
+        if not isinstance(results, dict):
+            return "what the checks found was not recorded"
+        return ", ".join(f"{name}: {status}" for name, status in sorted(results.items()) if status != "ok")
+
+    notes: list[str] = []
+    for _, item in pinned_items(root):
+        key = item_key(project, item)
+        if key in approved and (found := not_passed(key)):
+            notes.append(f"environment note: {item['name']} {item['version']} was approved without every check passing "
+                         f"({found})")
+    for host, profile, purpose in project_hosts(root):
+        if host in hosts_approved and (found := not_passed(host)):
+            notes.append(f"environment note: host {host} ({purpose}, profile {profile}) was approved without every "
+                         f"check passing ({found})")
+    for name, profile in data:
+        value = profile.get("environment")
+        if value is None or pinned_environment.environment_problems(f"profile {name}", value):
+            continue
+        for item in value["installed"]:
+            notes.append(f"environment note: {item['name']} {item['version']} (profile {name}) is installed by a person: "
+                         "only the version it says is checked, not where it came from or its contents")
+    return [plain(note) for note in notes]
+
+
 def platform_name() -> str:
     import platform
     system = platform.system().lower()

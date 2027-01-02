@@ -395,6 +395,30 @@ class EnvironmentPinsTest(unittest.TestCase):
             environment_pins.install(item, "darwin_arm64", self.published(), self.home / "environments")
         self.assertFalse((self.home / "environments" / ("1" * 64)).exists())
 
+    def test_the_notes_for_the_delivery_report(self):
+        profile = self.profile()
+        profile["environment"]["installed"] = [{"name": "tool", "version": "2", "version_command": ["tool", "-v"],
+                                                "commands": ["tool"]}]
+        self.commit(profile)
+        project = check_settings.project_key(self.root)
+        key = environment_pins.item_key(project, node_item(self.sha))
+        sandbox = self.home / ".keyturn" / "sandbox" / f"{project}.json"
+        sandbox.parent.mkdir(parents=True)
+        sandbox.write_text(json.dumps({
+            "hosts": {"approved": ["nodejs.org", "registry.npmjs.org"], "declined": []},
+            "environment": {"approved": [key], "declined": [], "checked": {
+                key: {"kind": "archive", "answer": "approved", "results": {"source": "ok", "waiting": "could_not_check",
+                                                                            "hash": "none_published"}},
+                "nodejs.org": {"kind": "host", "answer": "approved", "results": {"host": "ok"}},
+                "registry.npmjs.org": {"kind": "host", "answer": "approved", "results": {"host": "not_checked"}}}}}))
+        self.assertEqual(environment_pins.report_notes(self.root, self.home), [
+            "environment note: node 26.15.1 was approved without every check passing (hash: none_published, "
+            "waiting: could_not_check)",
+            "environment note: host registry.npmjs.org (npm packages, profile app) was approved without every check "
+            "passing (host: not_checked)",
+            "environment note: tool 2 (profile app) is installed by a person: only the version it says is checked, not "
+            "where it came from or its contents"])
+
     def test_the_report_line_for_deliver(self):
         self.assertTrue(environment_pins.report(self.root, self.home, "darwin_arm64").startswith("environment: none"))
         self.commit(self.profile())

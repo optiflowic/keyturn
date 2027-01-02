@@ -31,6 +31,7 @@ Make the project's coding conventions checkable. Everything a tool can check bec
 - `keyturn/internal/conventions.md`, in English, committed.
 - The tool configs it lists, the `.gitignore` files of step 4, and, when the profile says so, the manifest and lock file its tools are installed with (step 4), in the project, committed in the same commit.
 - For a change: an ADR in `keyturn/internal/adr/`, committed with the change.
+- For a part with the project's own profile, in a first run: its `environment` and `hosts`, with the project's ADR, in a commit of their own, and nothing else (`references/pinning-the-environment.md`).
 
 ## Procedure
 
@@ -48,6 +49,8 @@ Run `project_config.py check` from inside the project's repository.
 ### 2. Read the inputs
 
 If `keyturn/internal/conventions.md` already exists, this is a change: follow "Changing conventions" below instead of steps 3 to 7.
+
+When a part's profile is the project's own (`keyturn/internal/profiles/<name>/`), read `references/pinning-the-environment.md` first and follow it: in a first run it commits the pins and ends this run there (ADR 0153 in keyturn's `docs/adr/`).
 
 From the design document, note for each part: its location, its language, and every statement about what it may or may not do ("handlers never query the database directly"). From the threat model, note every mitigation whose "How it is verified" names a lint or static-analysis rule, or that forbids a pattern in code. Search the ADRs for decisions that constrain conventions, and follow them.
 
